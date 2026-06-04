@@ -1,4 +1,4 @@
-// Copyright (C) 2026 CF Makers
+// Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package reconcile contains the desired-state engine: it reads entitlement from

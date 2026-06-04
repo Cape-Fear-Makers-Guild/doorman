@@ -1,4 +1,4 @@
-// Copyright (C) 2026 CF Makers
+// Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package unifi is a REST client for the UniFi Access developer API. It creates

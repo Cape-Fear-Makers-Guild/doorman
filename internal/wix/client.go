@@ -1,4 +1,4 @@
-// Copyright (C) 2026 CF Makers
+// Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package wix is a thin REST client for the Wix Pricing Plans and Members APIs.
