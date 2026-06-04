@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package wix is a thin REST client for the Wix Pricing Plans and Members APIs.
 // Wix is the billing source of truth; this client only reads.
 package wix

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package config loads and validates Doorman's runtime configuration from the
 // environment. It fails fast: a missing required value is a startup error, not a
 // surprise at the first API call.

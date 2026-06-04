@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package wix
 
 // DTOs mirroring the subset of the Wix Pricing Plans + Members REST responses

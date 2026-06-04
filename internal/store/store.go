@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package store is the cross-system correlation table: one row per person, joining
 // Wix membership to the provisioned Google and UniFi identities. The Store
 // interface keeps the reconcile engine testable against an in-memory fake.

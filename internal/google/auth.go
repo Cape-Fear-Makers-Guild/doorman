@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package google wraps the Google Workspace Admin Directory and Gmail APIs behind
 // small, intention-revealing methods. Authentication uses a service account with
 // domain-wide delegation, impersonating an automation admin.

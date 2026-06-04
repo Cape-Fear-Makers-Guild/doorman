@@ -96,3 +96,15 @@ Phased rollout (each phase runs via its own CLI verb before the daemon exists):
 2. Google provisioning + welcome email, gated by `--dry-run` then live on a test account.
 3. UniFi create/deactivate + base policy on a test door user.
 4. Full `ReconcileOnce` + manual guard + welcome retry; `run` daemon; deploy.
+
+## License
+
+Doorman is licensed under the **GNU Affero General Public License v3.0 or later**
+(AGPL-3.0-or-later). See [LICENSE](LICENSE) for the full text; each source file
+carries an `SPDX-License-Identifier` header.
+
+The AGPL's §13 network-use clause means that if you run a modified version of
+Doorman and let others interact with it over a network, you must offer them the
+corresponding source. All third-party dependencies are permissively licensed
+(Apache-2.0, BSD-3-Clause, MIT, ISC, MPL-2.0) and compatible with this license;
+they remain under their own terms.

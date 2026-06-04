@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package unifi is a REST client for the UniFi Access developer API. It creates
 // and deactivates door users and assigns the base access policy. PIN management is
 // intentionally left manual (PLAN §8) and not called here.

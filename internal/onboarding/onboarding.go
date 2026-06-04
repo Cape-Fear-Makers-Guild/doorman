@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package onboarding owns the temp-password generation used during provisioning.
 // The password lives only in the provisioning call stack — it is emailed once and
 // never persisted (PLAN §9).

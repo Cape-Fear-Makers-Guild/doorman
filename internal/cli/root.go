@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package cli wires Doorman's configuration and clients into cobra commands.
 package cli
 

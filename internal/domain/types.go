@@ -1,3 +1,6 @@
+// Copyright (C) 2026 CF Makers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package domain holds the core types shared across Doorman: members, orders,
 // and the entitlement enums. These types are deliberately free of any I/O or
 // vendor-specific concerns so the reconcile engine can be unit-tested in isolation.
