@@ -1,0 +1,28 @@
+services:
+  doorman:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: doorman:latest
+    restart: unless-stopped
+    read_only: true
+    environment:
+      # --- non-secret config (safe to commit) ---
+      WIX_SITE_ID: ${WIX_SITE_ID:?set WIX_SITE_ID}
+      WORKSPACE_DOMAIN: cfmakers.com
+      GOOGLE_IMPERSONATE: automation@cfmakers.com
+      GOOGLE_SA_JSON_PATH: /secrets/sa.json
+      UNIFI_BASE_URL: https://10.0.0.10:12445
+      STATE_DB_PATH: /data/doorman.db
+      POLL_INTERVAL: 10m
+      LOG_LEVEL: info
+      # --- secrets: provided via .env / host environment, never committed ---
+      WIX_API_KEY: ${WIX_API_KEY:?set WIX_API_KEY}
+      UNIFI_BEARER_TOKEN: ${UNIFI_BEARER_TOKEN:?set UNIFI_BEARER_TOKEN}
+      UNIFI_BASE_ACCESS_POLICY_ID: ${UNIFI_BASE_ACCESS_POLICY_ID:?set UNIFI_BASE_ACCESS_POLICY_ID}
+    volumes:
+      - doorman-data:/data
+      - ./secrets/sa.json:/secrets/sa.json:ro
+
+volumes:
+  doorman-data: {}

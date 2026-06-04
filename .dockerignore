@@ -1,0 +1,8 @@
+.git
+.gitignore
+*.md
+deploy/secrets
+*.db
+*.db-wal
+*.db-shm
+.env

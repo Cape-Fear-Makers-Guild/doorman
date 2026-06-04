@@ -1,0 +1,117 @@
+package wix
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// newTestClient points the client at the test server's URLs so we can assert the
+// real URL/query/header construction.
+func newTestClient(srv *httptest.Server) *HTTPClient {
+	c := New("test-api-key", "test-site-id")
+	c.http = srv.Client()
+	c.ordersURL = srv.URL + "/orders"
+	c.membersURL = srv.URL + "/members/"
+	return c
+}
+
+func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
+	page := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// auth + site headers must be present, never logged but always sent
+		if got := r.Header.Get("Authorization"); got != "test-api-key" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if got := r.Header.Get("wix-site-id"); got != "test-site-id" {
+			t.Errorf("wix-site-id = %q", got)
+		}
+		q := r.URL.Query()
+		if statuses := q["orderStatuses"]; len(statuses) != 2 || statuses[0] != "ACTIVE" || statuses[1] != "CANCELED" {
+			t.Errorf("orderStatuses = %v, want [ACTIVE CANCELED]", statuses)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if page == 0 {
+			page++
+			w.Write([]byte(`{
+				"orders":[
+					{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"},"pricingPlan":{"name":"Maker"}},
+					{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"},"pricingPlan":{"name":"Maker"}}
+				],
+				"pagingMetadata":{"count":2,"offset":0,"total":3,"hasNext":true}
+			}`))
+			return
+		}
+		w.Write([]byte(`{
+			"orders":[{"id":"o3","status":"ACTIVE","buyer":{"memberId":"m3"},"pricingPlan":{"name":"Pro"}}],
+			"pagingMetadata":{"count":1,"offset":2,"total":3,"hasNext":false}
+		}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv)
+	orders, err := c.ListEntitlementOrders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orders) != 3 {
+		t.Fatalf("got %d orders across pages, want 3", len(orders))
+	}
+	if orders[0].Status != domain.StatusActive || orders[0].BuyerMemberID != "m1" {
+		t.Errorf("order[0] decoded wrong: %+v", orders[0])
+	}
+	if orders[1].EndDate == nil {
+		t.Errorf("canceled order should have an end date")
+	}
+	if orders[1].PlanName != "Maker" {
+		t.Errorf("plan name decode wrong: %q", orders[1].PlanName)
+	}
+}
+
+func TestGetMember_Decode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"member":{"id":"m1","loginEmail":"jane@personal.com","contact":{"firstName":"Jane","lastName":"Smith","emails":["alt@personal.com"]}}}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv)
+	m, err := c.GetMember(context.Background(), "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.FirstName != "Jane" || m.LastName != "Smith" {
+		t.Errorf("name decode wrong: %+v", m)
+	}
+	if m.PersonalEmail() != "jane@personal.com" {
+		t.Errorf("personal email = %q, want login email", m.PersonalEmail())
+	}
+}
+
+func TestAPIError_NoCredentialsLeaked(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"message":"forbidden"}`))
+	}))
+	defer srv.Close()
+
+	c := newTestClient(srv)
+	_, err := c.ListEntitlementOrders(context.Background())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if got := err.Error(); !contains(got, "403") || contains(got, "test-api-key") {
+		t.Errorf("error must include status but not the api key: %q", got)
+	}
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

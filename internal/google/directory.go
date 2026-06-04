@@ -1,0 +1,87 @@
+package google
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	admin "google.golang.org/api/admin/directory/v1"
+	"google.golang.org/api/googleapi"
+)
+
+// CreateUser provisions a new Workspace user with a temp password the member must
+// change on first login, and a recovery email pointing at their personal address.
+// Returns the immutable Directory user id.
+func (s *Services) CreateUser(ctx context.Context, first, last, email, tempPassword, recoveryEmail string) (string, error) {
+	u := &admin.User{
+		PrimaryEmail: email,
+		Name: &admin.UserName{
+			GivenName:  first,
+			FamilyName: last,
+		},
+		Password:                  tempPassword,
+		ChangePasswordAtNextLogin: true,
+	}
+	if recoveryEmail != "" {
+		u.RecoveryEmail = recoveryEmail
+	}
+
+	created, err := s.Directory.Users.Insert(u).Context(ctx).Do()
+	if err != nil {
+		return "", fmt.Errorf("create user %s: %w", email, err)
+	}
+	return created.Id, nil
+}
+
+// SetPassword resets a user's password (used by the welcome re-send path, since the
+// original temp password is never persisted).
+func (s *Services) SetPassword(ctx context.Context, email, password string) error {
+	_, err := s.Directory.Users.Update(email, &admin.User{
+		Password:                  password,
+		ChangePasswordAtNextLogin: true,
+	}).Context(ctx).Do()
+	if err != nil {
+		return fmt.Errorf("set password for %s: %w", email, err)
+	}
+	return nil
+}
+
+// SuspendUser suspends a user (cuts access without deleting — PLAN §7).
+func (s *Services) SuspendUser(ctx context.Context, email string) error {
+	_, err := s.Directory.Users.Update(email, &admin.User{
+		Suspended:       true,
+		ForceSendFields: []string{"Suspended"},
+	}).Context(ctx).Do()
+	if err != nil {
+		return fmt.Errorf("suspend user %s: %w", email, err)
+	}
+	return nil
+}
+
+// Reactivate un-suspends a previously suspended user. Suspended:false is the zero
+// value, so ForceSendFields is required for it to be sent.
+func (s *Services) Reactivate(ctx context.Context, email string) error {
+	_, err := s.Directory.Users.Update(email, &admin.User{
+		Suspended:       false,
+		ForceSendFields: []string{"Suspended"},
+	}).Context(ctx).Do()
+	if err != nil {
+		return fmt.Errorf("reactivate user %s: %w", email, err)
+	}
+	return nil
+}
+
+// UserExists reports whether a user with the given email exists. A 404 is a
+// definitive "no"; other errors propagate.
+func (s *Services) UserExists(ctx context.Context, email string) (bool, error) {
+	_, err := s.Directory.Users.Get(email).Context(ctx).Do()
+	if err == nil {
+		return true, nil
+	}
+	var gerr *googleapi.Error
+	if errors.As(err, &gerr) && gerr.Code == http.StatusNotFound {
+		return false, nil
+	}
+	return false, fmt.Errorf("get user %s: %w", email, err)
+}

@@ -1,0 +1,13 @@
+# binaries
+/doorman
+/dist/
+
+# secrets & local state — never commit
+deploy/secrets/
+*.db
+*.db-wal
+*.db-shm
+.env
+
+# editor / OS
+.DS_Store

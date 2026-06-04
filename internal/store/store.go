@@ -1,0 +1,39 @@
+// Package store is the cross-system correlation table: one row per person, joining
+// Wix membership to the provisioned Google and UniFi identities. The Store
+// interface keeps the reconcile engine testable against an in-memory fake.
+package store
+
+import (
+	"context"
+	"errors"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// ErrNotFound is returned by the Get* methods when no matching row exists.
+var ErrNotFound = errors.New("member not found")
+
+// Store persists the correlation rows. Implementations must be safe for use by a
+// single reconcile loop (this is a single-instance service).
+type Store interface {
+	// GetByWixID returns the member with the given Wix member id, or ErrNotFound.
+	GetByWixID(ctx context.Context, wixID string) (*domain.Member, error)
+	// GetByEmail returns the member with the given Google email, or ErrNotFound.
+	GetByEmail(ctx context.Context, email string) (*domain.Member, error)
+	// Upsert inserts or updates a member, keyed by ID. It assigns ID/CreatedAt for
+	// new rows and refreshes UpdatedAt on every call.
+	Upsert(ctx context.Context, m *domain.Member) error
+	// ListManagedActive returns active rows managed by the given system. The
+	// reconcile diff calls this with ManagedByWix; manual rows are structurally
+	// excluded so they can never be auto-deprovisioned.
+	ListManagedActive(ctx context.Context, managedBy string) ([]*domain.Member, error)
+	// SetStatus updates only the status (and UpdatedAt) for a row.
+	SetStatus(ctx context.Context, id, status string) error
+	// MarkWelcomeSent flags the welcome email as delivered.
+	MarkWelcomeSent(ctx context.Context, id string) error
+	// ListWelcomePending returns active rows whose welcome email has not been sent,
+	// driving the automatic re-send.
+	ListWelcomePending(ctx context.Context) ([]*domain.Member, error)
+	// Close releases any underlying resources.
+	Close() error
+}

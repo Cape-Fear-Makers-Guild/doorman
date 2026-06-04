@@ -1,0 +1,108 @@
+// Package cli wires Doorman's configuration and clients into cobra commands.
+package cli
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+
+	"github.com/cfmakers/doorman/internal/config"
+	"github.com/cfmakers/doorman/internal/google"
+	"github.com/cfmakers/doorman/internal/reconcile"
+	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/wix"
+	"github.com/spf13/cobra"
+)
+
+// app holds shared, lazily-built dependencies for the commands.
+type app struct {
+	cfg *config.Config
+	log *slog.Logger
+
+	dryRunFlag bool // --dry-run override on per-pass commands
+}
+
+// NewRootCmd builds the `doorman` root command and its subcommands.
+func NewRootCmd() *cobra.Command {
+	a := &app{}
+
+	root := &cobra.Command{
+		Use:           "doorman",
+		Short:         "Reconcile Wix membership into Google Workspace and UniFi Access",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			a.cfg = cfg
+			a.log = newLogger(cfg.LogLevel)
+			return nil
+		},
+	}
+
+	root.AddCommand(
+		a.runCmd(),
+		a.reconcileOnceCmd(),
+		a.membersCmd(),
+		a.doctorCmd(),
+	)
+	return root
+}
+
+func newLogger(level string) *slog.Logger {
+	var lvl slog.Level
+	switch strings.ToLower(level) {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+}
+
+// deps bundles the constructed clients + store + engine.
+type deps struct {
+	store  store.Store
+	wix    *wix.HTTPClient
+	google *google.Services
+	unifi  *unifi.HTTPClient
+	engine *reconcile.Engine
+}
+
+// build constructs all clients and the engine from config. dryRun ORs with the
+// config DRY_RUN setting. The caller is responsible for closing deps.store.
+func (a *app) build(ctx context.Context, dryRun bool) (*deps, error) {
+	st, err := store.OpenSQLite(a.cfg.StateDBPath)
+	if err != nil {
+		return nil, err
+	}
+
+	gsvc, err := google.NewServices(ctx, a.cfg.GoogleSAJSONPath, a.cfg.GoogleImpersonate)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+
+	wc := wix.New(a.cfg.WixAPIKey, a.cfg.WixSiteID)
+	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, a.cfg.UnifiTLSInsecure)
+
+	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{
+		WorkspaceDomain:    a.cfg.WorkspaceDomain,
+		BaseAccessPolicyID: a.cfg.UnifiBaseAccessPolicyID,
+		DryRun:             dryRun || a.cfg.DryRun,
+	})
+
+	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng}, nil
+}
+
+// errf is a small helper for returning a formatted command error.
+func errf(format string, args ...any) error { return fmt.Errorf(format, args...) }
