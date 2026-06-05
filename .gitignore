@@ -1,5 +1,6 @@
 # binaries
 /doorman
+/wix-check
 /dist/
 
 # secrets & local state — never commit
@@ -11,3 +12,4 @@ deploy/secrets/
 
 # editor / OS
 .DS_Store
+\#*\#

@@ -43,12 +43,13 @@ type Member struct {
 type OrderStatus string
 
 const (
-	StatusActive   OrderStatus = "ACTIVE"
-	StatusCanceled OrderStatus = "CANCELED"
-	StatusPaused   OrderStatus = "PAUSED"
-	StatusEnded    OrderStatus = "ENDED"
-	StatusDraft    OrderStatus = "DRAFT"
-	StatusPending  OrderStatus = "PENDING"
+	StatusActive    OrderStatus = "ACTIVE"
+	StatusCanceled  OrderStatus = "CANCELED"
+	StatusPaused    OrderStatus = "PAUSED"
+	StatusEnded     OrderStatus = "ENDED"
+	StatusDraft     OrderStatus = "DRAFT"
+	StatusPending   OrderStatus = "PENDING"
+	StatusUndefined OrderStatus = "UNDEFINED"
 )
 
 // Order is a single Wix pricing-plan order. Entitlement is computed from these.

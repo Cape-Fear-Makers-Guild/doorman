@@ -35,10 +35,17 @@ type wixOrder struct {
 }
 
 type pagingMetadataV2 struct {
-	Count   int  `json:"count"`
-	Offset  int  `json:"offset"`
-	Total   int  `json:"total"`
-	HasNext bool `json:"hasNext"`
+	Count          int     `json:"count"`
+	Offset         int     `json:"offset"`
+	Total          int     `json:"total"`
+	HasNext        bool    `json:"hasNext"`
+	TooManyToCount bool    `json:"tooManyToCount"`
+	Cursors        cursors `json:"cursors"`
+}
+
+type cursors struct {
+	Next string `json:"next"`
+	Prev string `json:"prev"`
 }
 
 type memberResponse struct {

@@ -12,7 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
+	"os"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -26,7 +26,7 @@ const (
 
 // Client reads membership state from Wix.
 type Client interface {
-	// ListEntitlementOrders returns all ACTIVE and CANCELED orders, paged.
+	// ListEntitlementOrders returns all orders in any non-draft status, paged.
 	ListEntitlementOrders(ctx context.Context) ([]domain.Order, error)
 	// GetMember returns name + emails for a Wix member id.
 	GetMember(ctx context.Context, memberID string) (Member, error)
@@ -40,6 +40,8 @@ type HTTPClient struct {
 	ordersURL  string
 	membersURL string
 	http       *http.Client
+	// Verbose prints each outgoing request URL (never credentials) to stderr.
+	Verbose bool
 }
 
 // New returns a Wix client. apiKey and siteID are sent on every request and must
@@ -67,6 +69,9 @@ func (e *APIError) Error() string {
 }
 
 func (c *HTTPClient) do(ctx context.Context, op, rawURL string, out any) error {
+	if c.Verbose {
+		fmt.Fprintf(os.Stderr, "wix %s: GET %s\n", op, rawURL)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
@@ -92,34 +97,49 @@ func (c *HTTPClient) do(ctx context.Context, op, rawURL string, out any) error {
 	return nil
 }
 
+var orderStatuses = []string{"ACTIVE", "CANCELED", "PAUSED", "ENDED", "PENDING"}
+
 func (c *HTTPClient) ListEntitlementOrders(ctx context.Context) ([]domain.Order, error) {
 	var all []domain.Order
+	seen := make(map[string]struct{})
 	offset := 0
 	for {
 		q := url.Values{}
-		q.Add("orderStatuses", "ACTIVE")
-		q.Add("orderStatuses", "CANCELED")
-		q.Set("paging.limit", strconv.Itoa(pageLimit))
-		q.Set("paging.offset", strconv.Itoa(offset))
+		for _, s := range orderStatuses {
+			q.Add("orderStatuses", s)
+		}
+		q.Set("limit", fmt.Sprintf("%d", pageLimit))
+		q.Set("offset", fmt.Sprintf("%d", offset))
 
 		var page ordersResponse
 		if err := c.do(ctx, "ListOrders", c.ordersURL+"?"+q.Encode(), &page); err != nil {
 			return nil, err
 		}
 		for _, o := range page.Orders {
-			all = append(all, toDomainOrder(o))
+			if _, dup := seen[o.ID]; !dup {
+				seen[o.ID] = struct{}{}
+				all = append(all, toDomainOrder(o))
+			}
 		}
+		if c.Verbose {
+			m := page.PagingMetadata
+			fmt.Fprintf(os.Stderr, "  paging: count=%d offset=%d total=%d hasNext=%v\n",
+				m.Count, offset, m.Total, m.HasNext)
+		}
+		offset += len(page.Orders)
 		if !page.PagingMetadata.HasNext || len(page.Orders) == 0 {
 			break
 		}
-		offset += len(page.Orders)
 	}
 	return all, nil
 }
 
 func (c *HTTPClient) GetMember(ctx context.Context, memberID string) (Member, error) {
 	var resp memberResponse
-	if err := c.do(ctx, "GetMember", c.membersURL+url.PathEscape(memberID), &resp); err != nil {
+	// fieldsets=FULL is required to get contact (name, emails) and loginEmail.
+	// Without it Wix returns only the PUBLIC fieldset (id + profile slug).
+	rawURL := c.membersURL + url.PathEscape(memberID) + "?fieldsets=FULL"
+	if err := c.do(ctx, "GetMember", rawURL, &resp); err != nil {
 		return Member{}, err
 	}
 	m := Member{

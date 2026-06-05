@@ -25,7 +25,6 @@ func newTestClient(srv *httptest.Server) *HTTPClient {
 func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 	page := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// auth + site headers must be present, never logged but always sent
 		if got := r.Header.Get("Authorization"); got != "test-api-key" {
 			t.Errorf("Authorization = %q", got)
 		}
@@ -33,8 +32,13 @@ func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 			t.Errorf("wix-site-id = %q", got)
 		}
 		q := r.URL.Query()
-		if statuses := q["orderStatuses"]; len(statuses) != 2 || statuses[0] != "ACTIVE" || statuses[1] != "CANCELED" {
-			t.Errorf("orderStatuses = %v, want [ACTIVE CANCELED]", statuses)
+		want := []string{"ACTIVE", "CANCELED", "PAUSED", "ENDED", "PENDING"}
+		if statuses := q["orderStatuses"]; !equalSlice(statuses, want) {
+			t.Errorf("orderStatuses = %v, want %v", statuses, want)
+		}
+		// Second page must have offset=2 (count of orders from first page).
+		if page == 1 && q.Get("offset") != "2" {
+			t.Errorf("second page offset = %q, want 2", q.Get("offset"))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if page == 0 {
@@ -44,13 +48,13 @@ func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 					{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"},"pricingPlan":{"name":"Maker"}},
 					{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"},"pricingPlan":{"name":"Maker"}}
 				],
-				"pagingMetadata":{"count":2,"offset":0,"total":3,"hasNext":true}
+				"pagingMetadata":{"count":2,"total":3,"hasNext":true,"cursors":{"next":"cursor-abc"}}
 			}`))
 			return
 		}
 		w.Write([]byte(`{
 			"orders":[{"id":"o3","status":"ACTIVE","buyer":{"memberId":"m3"},"pricingPlan":{"name":"Pro"}}],
-			"pagingMetadata":{"count":1,"offset":2,"total":3,"hasNext":false}
+			"pagingMetadata":{"count":1,"total":3,"hasNext":false,"cursors":{}}
 		}`))
 	}))
 	defer srv.Close()
@@ -117,4 +121,16 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func equalSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
