@@ -2,7 +2,7 @@ services:
   doorman:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile
+      dockerfile: Dockerfile
     image: doorman:latest
     restart: unless-stopped
     read_only: true
