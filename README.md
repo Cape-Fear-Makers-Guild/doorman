@@ -67,6 +67,74 @@ All config comes from the environment; required values are validated at startup.
 
 Secrets must never be logged. See [.env.example](.env.example).
 
+## Smoke-test binaries
+
+One-shot binaries for validating integrations against the real APIs — no mocks, no daemon required.
+
+```sh
+# Validate the Wix integration: lists all pricing-plan orders and resolves member names.
+WIX_API_KEY=... WIX_SITE_ID=... go run ./cmd/wix-check
+
+# Validate the Google Workspace integration: lists all domain users (active + suspended).
+GOOGLE_SA_JSON=/path/to/sa.json GOOGLE_ADMIN_EMAIL=admin@cfmakers.com go run ./cmd/gws-check
+```
+
+Both binaries exit non-zero on any API error.
+
+## Google Workspace setup
+
+Doorman uses a **GCP service account with domain-wide delegation** (DWD) to manage
+Workspace users without requiring interactive OAuth logins.
+
+### 1. Create a GCP project and service account
+
+1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create or select a project.
+2. Navigate to **APIs & Services → Library** and enable the **Admin SDK API**.
+3. Navigate to **IAM & Admin → Service Accounts → Create Service Account**.
+   - Name it something like `doorman`.
+   - Skip the optional IAM role and user-access steps — this account needs no GCP permissions.
+4. Click the new service account → **Keys → Add Key → Create new key → JSON**.
+   The JSON file downloads automatically; this is your `GOOGLE_SA_JSON` path.
+5. Click **Edit** on the service account → check **Enable Google Workspace Domain-wide Delegation** → Save.
+   Note the **OAuth Client ID** (a long numeric string shown on the service account detail page).
+
+> **Why no GCP IAM roles?** The Admin SDK is a Workspace API, not a GCP resource.
+> GCP IAM controls Cloud Storage, BigQuery, Compute, etc. — it has no effect on
+> Workspace user data. All access is controlled by the DWD scopes below.
+
+### 2. Grant domain-wide delegation scopes in Google Workspace
+
+1. Go to [admin.google.com](https://admin.google.com) → **Security → Access and data control → API controls → Domain-wide delegation**.
+2. Click **Add new** and enter the OAuth Client ID from step 1.
+3. Add the following scopes (comma-separated):
+
+| Binary / use case | Scope |
+|---|---|
+| `gws-check` (read-only smoke test) | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
+| Full doorman reconciler | `https://www.googleapis.com/auth/admin.directory.user` and `https://www.googleapis.com/auth/gmail.send` |
+
+Start with the read-only scope to validate connectivity, then add the write scopes when
+you are ready to enable provisioning.
+
+### 3. Set environment variables
+
+```sh
+GOOGLE_SA_JSON=/path/to/downloaded-key.json
+GOOGLE_ADMIN_EMAIL=admin@cfmakers.com   # a real Workspace admin account in your domain
+```
+
+`GOOGLE_ADMIN_EMAIL` is the account the service account impersonates. Use a dedicated
+automation admin (e.g. `tech@cfmakers.com`) in production so that audit logs clearly
+show automated actions and the service doesn't break if a personal account changes.
+
+### 4. Verify
+
+```sh
+go run ./cmd/gws-check
+```
+
+A successful run prints a table of active and suspended Workspace users and exits 0.
+
 ## Develop
 
 ```sh

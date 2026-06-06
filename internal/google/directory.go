@@ -88,3 +88,16 @@ func (s *Services) UserExists(ctx context.Context, email string) (bool, error) {
 	}
 	return false, fmt.Errorf("get user %s: %w", email, err)
 }
+
+// ListUsers returns all users in the domain, paginating automatically.
+func (s *Services) ListUsers(ctx context.Context) ([]*admin.User, error) {
+	var users []*admin.User
+	call := s.Directory.Users.List().Customer("my_customer").MaxResults(500).Context(ctx)
+	if err := call.Pages(ctx, func(page *admin.Users) error {
+		users = append(users, page.Users...)
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return users, nil
+}

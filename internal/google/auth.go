@@ -28,6 +28,7 @@ type Services struct {
 
 // NewServices builds impersonated Directory + Gmail clients from a service-account
 // JSON key file. subject is the admin to impersonate (domain-wide delegation).
+// Requires DWD scopes: admin.directory.user, gmail.send.
 func NewServices(ctx context.Context, saJSONPath, subject string) (*Services, error) {
 	saJSON, err := os.ReadFile(saJSONPath)
 	if err != nil {
@@ -55,4 +56,29 @@ func NewServices(ctx context.Context, saJSONPath, subject string) (*Services, er
 	}
 
 	return &Services{Directory: dirSvc, Gmail: gmailSvc, impersonate: subject}, nil
+}
+
+// NewReadOnlyDirectory builds an impersonated Directory client with read-only
+// access. Use this for smoke tests and read-only tooling.
+// Requires DWD scope: admin.directory.user.readonly.
+func NewReadOnlyDirectory(ctx context.Context, saJSONPath, subject string) (*Services, error) {
+	saJSON, err := os.ReadFile(saJSONPath)
+	if err != nil {
+		return nil, fmt.Errorf("read service account key: %w", err)
+	}
+
+	jwtCfg, err := google.JWTConfigFromJSON(saJSON, admin.AdminDirectoryUserReadonlyScope)
+	if err != nil {
+		return nil, fmt.Errorf("parse service account key: %w", err)
+	}
+	jwtCfg.Subject = subject
+
+	httpClient := jwtCfg.Client(ctx)
+
+	dirSvc, err := admin.NewService(ctx, option.WithHTTPClient(httpClient))
+	if err != nil {
+		return nil, fmt.Errorf("build directory service: %w", err)
+	}
+
+	return &Services{Directory: dirSvc, impersonate: subject}, nil
 }
