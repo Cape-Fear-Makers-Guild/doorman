@@ -116,7 +116,7 @@ func (c *HTTPClient) do(ctx context.Context, op, method, path string, reqBody, o
 }
 
 func (c *HTTPClient) CreateUser(ctx context.Context, first, last, email string) (string, error) {
-	var data userData
+	var data User
 	err := c.do(ctx, "CreateUser", http.MethodPost, "/api/v1/developer/users",
 		createUserRequest{FirstName: first, LastName: last, Email: email}, &data)
 	if err != nil {
@@ -143,15 +143,36 @@ func (c *HTTPClient) Reactivate(ctx context.Context, userID string) error {
 		statusRequest{Status: StatusActive}, nil)
 }
 
-// GetUser fetches a door user by id. Used by `doctor` as a read-only connectivity
-// probe; a not-found APIError still proves the console is reachable and the token valid.
-func (c *HTTPClient) GetUser(ctx context.Context, userID string) (string, error) {
-	var data userData
-	err := c.do(ctx, "GetUser", http.MethodGet, "/api/v1/developer/users/"+userID, nil, &data)
+// GetUser fetches a door user by id, with access policies expanded. Used by `doctor`
+// as a read-only connectivity probe (a not-found APIError still proves the console is
+// reachable and the token valid) and by unifi-check to verify mutations round-trip.
+func (c *HTTPClient) GetUser(ctx context.Context, userID string) (User, error) {
+	var data User
+	err := c.do(ctx, "GetUser", http.MethodGet,
+		"/api/v1/developer/users/"+userID+"?expand[]=access_policy", nil, &data)
 	if err != nil {
-		return "", err
+		return User{}, err
 	}
-	return data.ID, nil
+	return data, nil
+}
+
+// ListUsers fetches every door user, paginating until a short page. Policies are
+// expanded so callers see resolved policy names, not just ids.
+func (c *HTTPClient) ListUsers(ctx context.Context) ([]User, error) {
+	const pageSize = 100
+	var all []User
+	for page := 1; ; page++ {
+		var batch []User
+		path := fmt.Sprintf("/api/v1/developer/users?page_num=%d&page_size=%d&expand[]=access_policy",
+			page, pageSize)
+		if err := c.do(ctx, "ListUsers", http.MethodGet, path, nil, &batch); err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(batch) < pageSize {
+			return all, nil
+		}
+	}
 }
 
 // IsAPIError reports whether err is a server-side UniFi APIError (as opposed to a

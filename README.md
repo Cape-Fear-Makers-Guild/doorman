@@ -77,9 +77,47 @@ WIX_API_KEY=... WIX_SITE_ID=... go run ./cmd/wix-check
 
 # Validate the Google Workspace integration: lists all domain users (active + suspended).
 GOOGLE_SA_JSON=/path/to/sa.json GOOGLE_ADMIN_EMAIL=admin@cfmakers.com go run ./cmd/gws-check
+
+# Validate the UniFi Access integration: lists all door users with PIN state and policies.
+UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... go run ./cmd/unifi-check
 ```
 
-Both binaries exit non-zero on any API error.
+All binaries exit non-zero on any API error.
+
+`unifi-check` is read-only by default. Pass `-roundtrip` (requires
+`UNIFI_BASE_ACCESS_POLICY_ID`) to also create a disposable test door user, assign the
+base access policy, deactivate, and reactivate it — verifying each step against the
+real controller. The developer API has no delete, so the test user is left
+deactivated; remove it in the UniFi console afterwards. See
+[cmd/unifi-check/README.md](cmd/unifi-check/README.md) for the token permissions each
+mode needs.
+
+## UniFi Access setup
+
+Generate the API token in the UniFi Access settings UI at
+`https://<BASE_URL>/access/settings/system`. The token is shown once at creation —
+copy it into `UNIFI_BEARER_TOKEN` then.
+
+The full doorman reconciler creates door users, assigns the base access policy, and
+deactivates/reactivates users as entitlement changes. Its token needs:
+
+| Permission | Level |
+|---|---|
+| People & Groups | **Edit** |
+| Access Policy | **View** |
+| everything else (Visitor, Credentials, Locations, Device, System Log, Webhooks, API Server) | None |
+
+Doorman never creates or modifies policies — Access Policy View is only needed to
+resolve policy names and reference the base policy by id. PIN management is
+intentionally manual and never touched by the API client.
+
+`UNIFI_BASE_ACCESS_POLICY_ID` is the policy's opaque id, not its display name. List
+policies (id + name) with:
+
+```sh
+curl -sk -H "Authorization: Bearer $UNIFI_BEARER_TOKEN" \
+  "$UNIFI_BASE_URL/api/v1/developer/access_policies"
+```
 
 ## Google Workspace setup
 
