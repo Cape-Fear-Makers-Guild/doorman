@@ -13,20 +13,28 @@
 //   - no email address
 //   - no first or last name
 //
-// A user may appear in several groups; a per-group summary count is printed at
-// the end. All calls are read-only — the token needs only People & Groups View
-// and Access Policy View. The process exits non-zero on any API/IO error, and
-// (with -fail-on-findings) when any user is flagged, so it can run in CI/cron.
+// When WIX_API_KEY and WIX_SITE_ID are also set, it additionally pulls membership
+// data from Wix and cross-references it against the door users by email, reporting
+// entitled members with no door access, unentitled members who can still open
+// doors, active door users with no membership, and entries that cannot be matched.
+//
+// A user can appear in several groups; a per-group summary count is printed at the
+// end. All calls are read-only — the UniFi token needs only People & Groups View
+// and Access Policy View, and the Wix key only read access. The process exits
+// non-zero on any API/IO error, and (with -fail-on-findings) when any user is
+// flagged, so it can run in CI/cron.
 //
 // By default it reads the live UniFi API. With -from-file it instead reads a JSON
 // array of users from a file (e.g. internal/unifi/testdata/users.json), acting as
-// a built-in mock that needs no credentials.
+// a built-in mock that needs no UniFi credentials (the Wix cross-reference, if
+// enabled, still calls the live Wix API).
 //
 // Usage:
 //
-//	# live API
+//	# live API, optionally with the Wix cross-reference
 //	UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... \
 //	  [UNIFI_TLS_INSECURE=true] [UNIFI_BASE_ACCESS_POLICY_ID=...] \
+//	  [WIX_API_KEY=... WIX_SITE_ID=...] \
 //	  go run ./cmd/unifi-audit [-fail-on-findings]
 //
 //	# offline, against the committed fixture
@@ -44,6 +52,7 @@ import (
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/wix"
 )
 
 func main() {
@@ -56,6 +65,12 @@ func main() {
 	failOnFindings := flag.Bool("fail-on-findings", false,
 		"exit non-zero (2) if any user is flagged, for use as a CI/cron health check")
 	flag.Parse()
+
+	wixKey, wixSite := os.Getenv("WIX_API_KEY"), os.Getenv("WIX_SITE_ID")
+	if (wixKey == "") != (wixSite == "") {
+		fmt.Fprintln(os.Stderr, "error: WIX_API_KEY and WIX_SITE_ID must be set together")
+		os.Exit(1)
+	}
 
 	lister, err := newLister(*fromFile)
 	if err != nil {
@@ -75,11 +90,40 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("    %d user(s) found\n", len(users))
+	sort.Slice(users, func(i, j int) bool { return displayName(users[i]) < displayName(users[j]) })
 
-	groups := audit(users, *orgDomain, *policyID)
-	flagged := report(groups, *policyID)
+	// --- 1. Bad-state checks ---
+	sections := badStateGroups(audit(users, *orgDomain, *policyID), *policyID)
+	for _, g := range sections {
+		g.print()
+	}
 
-	if *failOnFindings && flagged > 0 {
+	// --- 2. Optional Wix cross-reference ---
+	if wixKey != "" {
+		members, err := resolveWixMembers(ctx, wix.New(wixKey, wixSite))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		cross := crossReference(users, *orgDomain, members)
+		for _, g := range cross {
+			g.print()
+		}
+		sections = append(sections, cross...)
+	} else {
+		fmt.Println("\n(skipping Wix cross-reference: WIX_API_KEY/WIX_SITE_ID not set)")
+	}
+
+	// --- 3. Summary ---
+	fmt.Println("\nSummary:")
+	total := 0
+	for _, g := range sections {
+		fmt.Printf("  %3d  %s\n", len(g.lines), g.header)
+		total += len(g.lines)
+	}
+	fmt.Printf("%d finding(s); %d door user(s) audited\n", total, len(users))
+
+	if *failOnFindings && total > 0 {
 		os.Exit(2)
 	}
 }
@@ -107,39 +151,48 @@ func newLister(fromFile string) (userLister, error) {
 	return unifi.New(baseURL, token, tlsInsecure), nil
 }
 
-// report prints one section per non-empty problem group plus a summary, and
-// returns the number of distinct users flagged.
-func report(groups map[problem][]unifi.User, policyID string) int {
-	flaggedIDs := make(map[string]struct{})
+// group is one report section: a header and the already-formatted lines under it.
+type group struct {
+	header string
+	lines  []string
+}
 
-	for _, p := range problemOrder {
-		users := groups[p]
-		if len(users) == 0 {
-			continue
-		}
-		sort.Slice(users, func(i, j int) bool { return displayName(users[i]) < displayName(users[j]) })
-
-		fmt.Printf("\n╔══════════════════════════════════════════════════════════╗\n")
-		fmt.Printf("║  %s (%d)\n", p.title(), len(users))
-		fmt.Printf("╚══════════════════════════════════════════════════════════╝\n")
-		for _, u := range users {
-			fmt.Printf("  %-28s  %-34s  %s\n", nameOrPlaceholder(u), emailOrPlaceholder(u), credentialSummary(u))
-			flaggedIDs[u.ID] = struct{}{}
-		}
-	}
-
+func (g group) print() {
 	fmt.Printf("\n╔══════════════════════════════════════════════════════════╗\n")
-	fmt.Printf("║  SUMMARY\n")
+	fmt.Printf("║  %s (%d)\n", g.header, len(g.lines))
 	fmt.Printf("╚══════════════════════════════════════════════════════════╝\n")
+	if len(g.lines) == 0 {
+		fmt.Println("  (none)")
+		return
+	}
+	for _, l := range g.lines {
+		fmt.Println(l)
+	}
+}
+
+// badStateGroups renders the classified bad-state users as report sections. The
+// missing-policy section is omitted entirely when the check is disabled.
+func badStateGroups(classified map[problem][]unifi.User, policyID string) []group {
+	var groups []group
 	for _, p := range problemOrder {
 		if p == missingPolicy && policyID == "" {
-			fmt.Printf("  %-46s  (skipped: no -policy-id)\n", p.title())
 			continue
 		}
-		fmt.Printf("  %-46s  %d\n", p.title(), len(groups[p]))
+		g := group{header: p.title()}
+		for _, u := range classified[p] {
+			g.lines = append(g.lines, unifiLine(u))
+		}
+		groups = append(groups, g)
 	}
-	fmt.Printf("\n  %d distinct user(s) flagged\n", len(flaggedIDs))
-	return len(flaggedIDs)
+	return groups
+}
+
+func unifiLine(u unifi.User) string {
+	return fmt.Sprintf("  %-26s  %-32s  %-11s  %s",
+		orPlaceholder(displayName(u), "(no name)"),
+		orPlaceholder(u.Email, "(no email)"),
+		u.Status,
+		credentialSummary(u))
 }
 
 func displayName(u unifi.User) string {
@@ -149,22 +202,8 @@ func displayName(u unifi.User) string {
 	return strings.TrimSpace(u.FirstName + " " + u.LastName)
 }
 
-func nameOrPlaceholder(u unifi.User) string {
-	if name := displayName(u); name != "" {
-		return name
-	}
-	return "(no name)"
-}
-
-func emailOrPlaceholder(u unifi.User) string {
-	if e := strings.TrimSpace(u.Email); e != "" {
-		return e
-	}
-	return "(no email)"
-}
-
 // credentialSummary renders which access methods the user holds, e.g.
-// "PIN+NFC" or "(none)".
+// "PIN+NFC" or "(no access method)".
 func credentialSummary(u unifi.User) string {
 	var methods []string
 	if u.HasPIN() {
@@ -180,4 +219,11 @@ func credentialSummary(u unifi.User) string {
 		return "(no access method)"
 	}
 	return strings.Join(methods, "+")
+}
+
+func orPlaceholder(s, placeholder string) string {
+	if strings.TrimSpace(s) == "" {
+		return placeholder
+	}
+	return s
 }

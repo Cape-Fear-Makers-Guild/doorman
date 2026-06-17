@@ -21,6 +21,29 @@ A user can appear under multiple groups. The access-method, missing-policy,
 no-email, and no-name checks apply to **active** users only; org-domain email is
 flagged on deactivated users too (worth cleaning up).
 
+## Wix cross-reference
+
+When `WIX_API_KEY` and `WIX_SITE_ID` are set (both, or neither — setting only one
+is a usage error), the audit also pulls all pricing-plan orders from Wix (reusing
+`internal/wix` + `reconcile.IsEntitled`, exactly as `wix-check` does), resolves
+each buyer, and matches members to door users by email (Wix personal email ↔ UniFi
+`user_email`, case-insensitive), reporting:
+
+- **Entitled Wix member with no UniFi entry** — entitled but can't be granted door
+  access. A DEACTIVATED door user counts as an entry (the reconciler reactivates).
+- **Unentitled Wix member with an ACTIVE UniFi user** — no longer entitled but can
+  still open doors (the important one, security-wise).
+- **ACTIVE UniFi user with no matching Wix member** — door access with no
+  membership backing it.
+- **Unmatchable** — entries excluded from the cross-reference rather than silently
+  miscounted: ACTIVE door users with no email or an org-domain address, and
+  entitled Wix members with no known email.
+
+The cross-reference runs against whatever user source is selected, so it works
+with `-from-file` too — but the Wix side always calls the live Wix API. Without
+Wix credentials the bad-state audit runs unchanged and notes the skipped
+cross-reference.
+
 ## Usage
 
 ```sh
@@ -30,6 +53,9 @@ UNIFI_BEARER_TOKEN=... \
 UNIFI_TLS_INSECURE=true \
 UNIFI_BASE_ACCESS_POLICY_ID=<policy-id> \
 go run ./cmd/unifi-audit
+
+# With the Wix cross-reference (same read-only key wix-check uses):
+WIX_API_KEY=... WIX_SITE_ID=... go run ./cmd/unifi-audit
 
 # As a CI/cron health check: exit 2 if anything is flagged.
 ... go run ./cmd/unifi-audit -fail-on-findings
@@ -54,9 +80,9 @@ go run ./cmd/unifi-audit \
 Exit codes: `0` clean, `1` on any API/IO error, `2` with `-fail-on-findings` when
 findings exist.
 
-## API token
+## API tokens
 
-Read-only — the token needs only:
+The UniFi token is read-only — it needs only:
 
 | Permission | Level |
 |---|---|
@@ -67,3 +93,6 @@ Read-only — the token needs only:
 Access Policy View is needed because users are fetched with
 `expand[]=access_policy` to resolve the policies attached to each user. See the
 top-level README / `unifi-check` for how to generate the token and list policy ids.
+
+The Wix key (for the optional cross-reference) is the same read-only API key
+`wix-check` uses (Pricing Plans + Members read).
