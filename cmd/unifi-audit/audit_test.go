@@ -71,8 +71,8 @@ func TestAuditFixtureGroups(t *testing.T) {
 		{"no email", noEmail, []string{id("05"), id("06")}},
 		// User 7 has empty first and last name.
 		{"no name", noName, []string{id("07")}},
-		// Every fixture user already holds the policy.
-		{"missing policy", missingPolicy, nil},
+		// User 13 is active but holds no access policy at all.
+		{"missing policy", missingPolicy, []string{id("13")}},
 	}
 	for _, c := range cases {
 		got := flaggedIDs(groups, c.p)
@@ -96,8 +96,8 @@ func TestAuditMissingPolicyWithBogusID(t *testing.T) {
 	users := loadFixture(t)
 	groups := audit(users, "testmakers.org", "deadbeef-no-such-policy")
 
-	// Active users only (1–9): all lack the bogus policy.
-	want := []string{id("01"), id("02"), id("03"), id("04"), id("05"), id("06"), id("07"), id("08"), id("09")}
+	// Active users only (1–9, 13): all lack the bogus policy.
+	want := []string{id("01"), id("02"), id("03"), id("04"), id("05"), id("06"), id("07"), id("08"), id("09"), id("13")}
 	if got := flaggedIDs(groups, missingPolicy); !equalIDs(got, want) {
 		t.Errorf("missing policy: got %v, want %v", got, want)
 	}
@@ -113,8 +113,8 @@ func TestAuditPolicyCheckSkippedWhenEmpty(t *testing.T) {
 
 func TestFileListerParsesBareArray(t *testing.T) {
 	users := loadFixture(t)
-	if len(users) != 12 {
-		t.Fatalf("expected 12 fixture users, got %d", len(users))
+	if len(users) != 13 {
+		t.Fatalf("expected 13 fixture users, got %d", len(users))
 	}
 	// Spot-check that the new credential fields decoded.
 	byID := make(map[string]unifi.User, len(users))

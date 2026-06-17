@@ -133,5 +133,16 @@
     "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
     "pin_code": null, "nfc_cards": [], "touch_pass": null,
     "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: active member with no access policy at all — should be flagged as missing the expected base policy",
+    "id": "00000000-0000-0000-0000-000000000013",
+    "first_name": "Mateo", "last_name": "Alvarez", "full_name": "Mateo Alvarez",
+    "user_email": "mateo.alvarez@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": [],
+    "access_policies": [],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
   }
 ]
