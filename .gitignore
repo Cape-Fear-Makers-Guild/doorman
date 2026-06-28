@@ -10,6 +10,9 @@ deploy/secrets/
 *.db-shm
 .env
 
+# raw PII test fixtures — never commit
+/testdata/
+
 # editor / OS
 .DS_Store
 \#*\#

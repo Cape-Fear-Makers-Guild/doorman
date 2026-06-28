@@ -1,0 +1,148 @@
+[
+  {
+    "_case": "good: active, personal email, PIN set, base policy",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "first_name": "Alice", "last_name": "Nguyen", "full_name": "Alice Nguyen",
+    "user_email": "alice.nguyen@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: no access method (no PIN, no NFC, no touch_pass) — active user who cannot open any door",
+    "id": "00000000-0000-0000-0000-000000000002",
+    "first_name": "Bob", "last_name": "Okafor", "full_name": "Bob Okafor",
+    "user_email": "bob.okafor@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: org-domain email (should be personal)",
+    "id": "00000000-0000-0000-0000-000000000003",
+    "first_name": "Carol", "last_name": "Petrov", "full_name": "Carol Petrov",
+    "user_email": "carol.petrov@testmakers.org",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: org-domain email AND no access method — two bad states on one user",
+    "id": "00000000-0000-0000-0000-000000000004",
+    "first_name": "Dave", "last_name": "Santos", "full_name": "Dave Santos",
+    "user_email": "dave.santos@testmakers.org",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: no email address",
+    "id": "00000000-0000-0000-0000-000000000005",
+    "first_name": "Erin", "last_name": "Johanssen", "full_name": "Erin Johanssen",
+    "user_email": "",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: no email AND no access method — two bad states, and unmatachable by Wix cross-ref",
+    "id": "00000000-0000-0000-0000-000000000006",
+    "first_name": "Frank", "last_name": "Mbeki", "full_name": "Frank Mbeki",
+    "user_email": "",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: no first_name or last_name",
+    "id": "00000000-0000-0000-0000-000000000007",
+    "first_name": "", "last_name": "", "full_name": "",
+    "user_email": "grayson.wills@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "good: access via NFC card only (no PIN, no touch_pass) — still has a valid access method",
+    "id": "00000000-0000-0000-0000-000000000008",
+    "first_name": "Haruto", "last_name": "Kim", "full_name": "Haruto Kim",
+    "user_email": "haruto.kim@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null,
+    "nfc_cards": [{"id": "cccccccc-0000-0000-0000-000000000001", "alias": "Key Fob", "type": "NFC_CARD", "status": "ACTIVE"}],
+    "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "good: access via touch_pass (Access app) only — still has a valid access method; email_status VERIFIED",
+    "id": "00000000-0000-0000-0000-000000000009",
+    "first_name": "Iris", "last_name": "Yamamoto", "full_name": "Iris Yamamoto",
+    "user_email": "iris.yamamoto@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [],
+    "touch_pass": {"id": "dddddddd-0000-0000-0000-000000000001", "alias": "iPhone", "device_name": "Iris's iPhone", "status": "ACTIVE"},
+    "email_status": "VERIFIED"
+  },
+  {
+    "_case": "good (deactivated): normal deactivated member with PIN — should not trigger active-only bad-state checks",
+    "id": "00000000-0000-0000-0000-000000000010",
+    "first_name": "Jae", "last_name": "Park", "full_name": "Jae Park",
+    "user_email": "jae.park@example.com",
+    "status": "DEACTIVATED",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad (deactivated): org-domain email on a deactivated user — still worth flagging for cleanup",
+    "id": "00000000-0000-0000-0000-000000000011",
+    "first_name": "Keiko", "last_name": "Rossi", "full_name": "Keiko Rossi",
+    "user_email": "keiko.rossi@testmakers.org",
+    "status": "DEACTIVATED",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad (deactivated): no email — unmatchable by Wix cross-ref even if reactivated",
+    "id": "00000000-0000-0000-0000-000000000012",
+    "first_name": "Lena", "last_name": "Kovac", "full_name": "Lena Kovac",
+    "user_email": "",
+    "status": "DEACTIVATED",
+    "access_policy_ids": ["aaaaaaaa-0000-0000-0000-000000000001"],
+    "access_policies": [{"id": "aaaaaaaa-0000-0000-0000-000000000001", "name": "MEMBER-24-7-ACCESS"}],
+    "pin_code": null, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  },
+  {
+    "_case": "bad: active member with no access policy at all — should be flagged as missing the expected base policy",
+    "id": "00000000-0000-0000-0000-000000000013",
+    "first_name": "Mateo", "last_name": "Alvarez", "full_name": "Mateo Alvarez",
+    "user_email": "mateo.alvarez@example.com",
+    "status": "ACTIVE",
+    "access_policy_ids": [],
+    "access_policies": [],
+    "pin_code": {"token": "0000"}, "nfc_cards": [], "touch_pass": null,
+    "email_status": "UNVERIFIED"
+  }
+]

@@ -26,6 +26,9 @@ type User struct {
 	AccessPolicyIDs []string        `json:"access_policy_ids"`
 	AccessPolicies  []AccessPolicy  `json:"access_policies"`
 	PINCode         json.RawMessage `json:"pin_code"`
+	NFCCards        []NFCCard       `json:"nfc_cards"`
+	TouchPass       *TouchPass      `json:"touch_pass"`
+	EmailStatus     string          `json:"email_status"`
 }
 
 // AccessPolicy is the resolved policy attached to a user when the request is made
@@ -35,11 +38,50 @@ type AccessPolicy struct {
 	Name string `json:"name"`
 }
 
+// NFCCard is an NFC credential (key fob/card) assigned to a door user.
+type NFCCard struct {
+	ID     string `json:"id"`
+	Alias  string `json:"alias"`
+	Type   string `json:"type"`
+	Status string `json:"status"`
+}
+
+// TouchPass is the UniFi Access mobile-app credential. A nil pointer means the
+// user has never activated the Access app.
+type TouchPass struct {
+	ID         string `json:"id"`
+	Alias      string `json:"alias"`
+	DeviceName string `json:"device_name"`
+	Status     string `json:"status"`
+}
+
 // HasPIN reports whether the user has a door PIN assigned. The API returns the PIN
 // as an opaque value (shape varies by console version), so this only checks presence.
 func (u User) HasPIN() bool {
 	s := strings.TrimSpace(string(u.PINCode))
 	return s != "" && s != `""` && s != "null" && s != "{}"
+}
+
+// HasNFC reports whether the user has at least one NFC card/fob assigned.
+func (u User) HasNFC() bool {
+	return len(u.NFCCards) > 0
+}
+
+// HasTouchPass reports whether the user has activated the UniFi Access mobile app.
+func (u User) HasTouchPass() bool {
+	return u.TouchPass != nil
+}
+
+// HasAccessMethod reports whether the user has any way to actually open a door:
+// a PIN, an NFC card, or a Touch Pass. A user with an access policy but no access
+// method holds entitlements they cannot use.
+func (u User) HasAccessMethod() bool {
+	return u.HasPIN() || u.HasNFC() || u.HasTouchPass()
+}
+
+// IsActive reports whether the user is in the ACTIVE state.
+func (u User) IsActive() bool {
+	return u.Status == StatusActive
 }
 
 // HasPolicy reports whether policyID is among the user's assigned access policies.

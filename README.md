@@ -80,6 +80,13 @@ GOOGLE_SA_JSON=/path/to/sa.json GOOGLE_ADMIN_EMAIL=admin@cfmakers.com go run ./c
 
 # Validate the UniFi Access integration: lists all door users with PIN state and policies.
 UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... go run ./cmd/unifi-check
+
+# Audit UniFi Access door users for bad states: no access method (no PIN, Touch Pass,
+# or NFC card), missing the expected access policy, org-domain or missing email,
+# missing name. Read-only. With Wix credentials it also cross-references Wix
+# entitlement against door access.
+UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... \
+  [WIX_API_KEY=... WIX_SITE_ID=...] go run ./cmd/unifi-audit
 ```
 
 All binaries exit non-zero on any API error.
@@ -91,6 +98,15 @@ real controller. The developer API has no delete, so the test user is left
 deactivated; remove it in the UniFi console afterwards. See
 [cmd/unifi-check/README.md](cmd/unifi-check/README.md) for the token permissions each
 mode needs.
+
+`unifi-audit` is always read-only and groups flagged users by problem; pass
+`-fail-on-findings` to exit 2 when anything is flagged, so it can run in CI/cron as
+a health check. It can read live from the API or, with `-from-file`, from a saved
+JSON dump (handy for testing against the committed fixture). Set
+`WIX_API_KEY`/`WIX_SITE_ID` to also report mismatches between Wix entitlement and
+door access (entitled members with no door user, unentitled members who can still
+open doors, door users with no membership). See
+[cmd/unifi-audit/README.md](cmd/unifi-audit/README.md).
 
 ## UniFi Access setup
 
