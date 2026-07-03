@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package main
+package audit
 
 import (
 	"context"
@@ -11,16 +11,16 @@ import (
 	"github.com/cfmakers/doorman/internal/unifi"
 )
 
-const fixturePath = "../../internal/unifi/testdata/users.json"
+const fixturePath = "../unifi/testdata/users.json"
 
 // fixturePolicyID is the access policy every user in the fixture holds.
 const fixturePolicyID = "aaaaaaaa-0000-0000-0000-000000000001"
 
-// loadFixture reads the committed anonymized user fixture via the same fileLister
-// the binary uses.
+// loadFixture reads the committed anonymized user fixture via the same FileLister
+// the CLI uses.
 func loadFixture(t *testing.T) []unifi.User {
 	t.Helper()
-	users, err := fileLister{path: fixturePath}.ListUsers(context.Background())
+	users, err := FileLister{Path: fixturePath}.ListUsers(context.Background())
 	if err != nil {
 		t.Fatalf("load fixture: %v", err)
 	}
@@ -31,7 +31,7 @@ func loadFixture(t *testing.T) []unifi.User {
 }
 
 // flaggedIDs returns the sorted user IDs in a problem group.
-func flaggedIDs(groups map[problem][]unifi.User, p problem) []string {
+func flaggedIDs(groups map[Problem][]unifi.User, p Problem) []string {
 	var ids []string
 	for _, u := range groups[p] {
 		ids = append(ids, u.ID)
@@ -54,25 +54,25 @@ func equalIDs(a, b []string) bool {
 
 func id(n string) string { return "00000000-0000-0000-0000-0000000000" + n }
 
-func TestAuditFixtureGroups(t *testing.T) {
+func TestClassifyFixtureGroups(t *testing.T) {
 	users := loadFixture(t)
-	groups := audit(users, "testmakers.org", fixturePolicyID)
+	groups := Classify(users, "testmakers.org", fixturePolicyID)
 
 	cases := []struct {
 		name string
-		p    problem
+		p    Problem
 		want []string
 	}{
 		// Bob, Dave, Frank: active with no PIN/NFC/TouchPass.
-		{"no access method", noAccessMethod, []string{id("02"), id("04"), id("06")}},
+		{"no access method", NoAccessMethod, []string{id("02"), id("04"), id("06")}},
 		// Carol, Dave (active) + Keiko (deactivated) carry the org domain.
-		{"org-domain email", orgDomainEmail, []string{id("03"), id("04"), id("11")}},
+		{"org-domain email", OrgDomainEmail, []string{id("03"), id("04"), id("11")}},
 		// Erin, Frank active with empty email (Lena is deactivated, excluded).
-		{"no email", noEmail, []string{id("05"), id("06")}},
+		{"no email", NoEmail, []string{id("05"), id("06")}},
 		// User 7 has empty first and last name.
-		{"no name", noName, []string{id("07")}},
+		{"no name", NoName, []string{id("07")}},
 		// User 13 is active but holds no access policy at all.
-		{"missing policy", missingPolicy, []string{id("13")}},
+		{"missing policy", MissingPolicy, []string{id("13")}},
 	}
 	for _, c := range cases {
 		got := flaggedIDs(groups, c.p)
@@ -83,30 +83,30 @@ func TestAuditFixtureGroups(t *testing.T) {
 
 	// Clean users must not appear in any group.
 	clean := map[string]bool{id("01"): true, id("08"): true, id("09"): true, id("10"): true}
-	for _, p := range problemOrder {
+	for _, p := range ProblemOrder {
 		for _, u := range groups[p] {
 			if clean[u.ID] {
-				t.Errorf("clean user %s wrongly flagged under %s", u.ID, p.title())
+				t.Errorf("clean user %s wrongly flagged under %s", u.ID, p.Title())
 			}
 		}
 	}
 }
 
-func TestAuditMissingPolicyWithBogusID(t *testing.T) {
+func TestClassifyMissingPolicyWithBogusID(t *testing.T) {
 	users := loadFixture(t)
-	groups := audit(users, "testmakers.org", "deadbeef-no-such-policy")
+	groups := Classify(users, "testmakers.org", "deadbeef-no-such-policy")
 
 	// Active users only (1–9, 13): all lack the bogus policy.
 	want := []string{id("01"), id("02"), id("03"), id("04"), id("05"), id("06"), id("07"), id("08"), id("09"), id("13")}
-	if got := flaggedIDs(groups, missingPolicy); !equalIDs(got, want) {
+	if got := flaggedIDs(groups, MissingPolicy); !equalIDs(got, want) {
 		t.Errorf("missing policy: got %v, want %v", got, want)
 	}
 }
 
-func TestAuditPolicyCheckSkippedWhenEmpty(t *testing.T) {
+func TestClassifyPolicyCheckSkippedWhenEmpty(t *testing.T) {
 	users := loadFixture(t)
-	groups := audit(users, "testmakers.org", "")
-	if got := groups[missingPolicy]; len(got) != 0 {
+	groups := Classify(users, "testmakers.org", "")
+	if got := groups[MissingPolicy]; len(got) != 0 {
 		t.Errorf("missing-policy check should be skipped when policyID empty, got %d", len(got))
 	}
 }
@@ -130,7 +130,7 @@ func TestFileListerParsesBareArray(t *testing.T) {
 }
 
 func TestFileListerMissingFile(t *testing.T) {
-	if _, err := (fileLister{path: "does-not-exist.json"}).ListUsers(context.Background()); err == nil {
+	if _, err := (FileLister{Path: "does-not-exist.json"}).ListUsers(context.Background()); err == nil {
 		t.Fatal("expected error for missing file")
 	}
 }

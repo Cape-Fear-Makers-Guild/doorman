@@ -13,7 +13,9 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
+	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // --- fakes ---
@@ -31,12 +33,13 @@ func (f *fakeWix) GetMember(_ context.Context, id string) (wix.Member, error) {
 }
 
 type fakeDir struct {
-	mu        sync.Mutex
-	exists    map[string]bool
-	created   []string
-	suspended []string
-	reactivd  []string
-	pwReset   []string
+	mu          sync.Mutex
+	exists      map[string]bool
+	created     []string
+	suspended   []string
+	reactivd    []string
+	pwReset     []string
+	googleUsers []*admin.User // seeded return value for ListUsers, snapshot tests only
 }
 
 func newFakeDir() *fakeDir { return &fakeDir{exists: map[string]bool{}} }
@@ -71,6 +74,9 @@ func (f *fakeDir) UserExists(_ context.Context, email string) (bool, error) {
 	defer f.mu.Unlock()
 	return f.exists[email], nil
 }
+func (f *fakeDir) ListUsers(context.Context) ([]*admin.User, error) {
+	return f.googleUsers, nil
+}
 
 type fakeMail struct {
 	mu   sync.Mutex
@@ -90,6 +96,7 @@ type fakeDoor struct {
 	policies    []string
 	deactivated []string
 	reactivated []string
+	unifiUsers  []unifi.User // seeded return value for ListUsers, snapshot tests only
 }
 
 func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, error) {
@@ -115,6 +122,9 @@ func (f *fakeDoor) Reactivate(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.reactivated = append(f.reactivated, id)
 	return nil
+}
+func (f *fakeDoor) ListUsers(context.Context) ([]unifi.User, error) {
+	return f.unifiUsers, nil
 }
 
 func discardLogger() *slog.Logger {
@@ -169,6 +179,28 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	}
 	if len(door.policies) != 1 || door.policies[0] != "policy-base" {
 		t.Errorf("base policy not assigned: %v", door.policies)
+	}
+}
+
+// The UniFi door user must carry the member's personal email, not their Google
+// workspace address — that's what Wix carries, and what the audit/dashboard
+// cross-reference matches on (an org-domain UniFi email is treated as stale).
+func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
+		t.Errorf("unifi CreateUser email = %v, want [jane@personal.com]", door.created)
 	}
 }
 

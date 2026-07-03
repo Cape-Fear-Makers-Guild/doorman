@@ -5,6 +5,11 @@ in a "bad" state and prints a human-readable report grouped by problem, with a
 per-group summary count at the end. Exits non-zero on any API/IO error, and (with
 `-fail-on-findings`) when any user is flagged — so it can run in CI or cron.
 
+The classification and Wix cross-reference logic lives in `internal/audit`,
+shared with the `doorman serve` web dashboard's reconcile snapshot step — this
+binary is a thin CLI presentation layer over it, for ad hoc/CI use without
+standing up the dashboard.
+
 ## Bad states flagged
 
 - **No access method** — no PIN, NFC card, or Touch Pass. The user holds an access

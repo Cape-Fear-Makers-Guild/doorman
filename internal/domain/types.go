@@ -60,3 +60,50 @@ type Order struct {
 	BuyerMemberID string
 	EndDate       *time.Time // nil = valid until canceled (lifetime / open-ended)
 }
+
+// MemberStatus is the cached, cross-system live status for one member, rebuilt
+// wholesale by the reconcile engine's read-only snapshot step every pass. The web
+// dashboard reads this instead of calling Wix/Google/UniFi itself.
+type MemberStatus struct {
+	MemberID          string
+	WixOrderStatus    string // "" for manual members (no Wix order at all)
+	WixPlanName       string
+	WixEndDate        *time.Time
+	WixEntitled       bool
+	GoogleExists      bool
+	GoogleSuspended   bool
+	UnifiExists       bool
+	UnifiStatus       string
+	UnifiHasPIN       bool
+	UnifiHasNFC       bool
+	UnifiHasTouchPass bool
+	UnifiHasPolicy    bool
+	Problems          []string // problem codes, e.g. "no_access_method"
+	SnapshotAt        time.Time
+}
+
+// UnmatchedEntry is a Wix/Google/UniFi record found during the snapshot pass that
+// has no corresponding Member row at all (an orphan, or an entitlement not yet
+// provisioned).
+type UnmatchedEntry struct {
+	Source     string // "wix" | "google" | "unifi"
+	Problem    string // e.g. "orphan_active_door", "entitled_not_provisioned"
+	Label      string
+	Email      string
+	Detail     string
+	SnapshotAt time.Time
+}
+
+// ReconcileRun is one row of persisted reconcile-pass history, driving the
+// dashboard's health view.
+type ReconcileRun struct {
+	StartedAt   time.Time
+	Duration    time.Duration
+	Entitled    int
+	Provisioned int
+	Reactivated int
+	Suspended   int
+	WelcomeSent int
+	Errors      int
+	DryRun      bool
+}

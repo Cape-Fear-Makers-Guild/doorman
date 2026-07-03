@@ -15,7 +15,9 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/onboarding"
 	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
+	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // Consumer-defined interfaces keep the engine decoupled from the concrete clients
@@ -34,6 +36,9 @@ type Directory interface {
 	SuspendUser(ctx context.Context, email string) error
 	Reactivate(ctx context.Context, email string) error
 	UserExists(ctx context.Context, email string) (bool, error)
+	// ListUsers returns every domain user; used only by the read-only dashboard
+	// snapshot step, never during provisioning/deprovisioning.
+	ListUsers(ctx context.Context) ([]*admin.User, error)
 }
 
 // Mailer delivers the welcome email.
@@ -47,6 +52,9 @@ type DoorAccess interface {
 	AssignPolicy(ctx context.Context, userID, policyID string) error
 	Deactivate(ctx context.Context, userID string) error
 	Reactivate(ctx context.Context, userID string) error
+	// ListUsers returns every door user; used only by the read-only dashboard
+	// snapshot step, never during provisioning/deprovisioning.
+	ListUsers(ctx context.Context) ([]unifi.User, error)
 }
 
 // Options configures an Engine.
@@ -55,6 +63,14 @@ type Options struct {
 	BaseAccessPolicyID string
 	DryRun             bool
 	Now                func() time.Time // injectable clock; defaults to time.Now
+
+	// WorkspaceAdminEmail is the impersonated automation account (GOOGLE_IMPERSONATE).
+	// The dashboard snapshot step excludes it from "orphan Google account" findings,
+	// since it legitimately has no members row.
+	WorkspaceAdminEmail string
+	// EndingSoonDays is how many days out a CANCELED-but-still-entitled Wix order
+	// is flagged as "ending soon" on the dashboard. Defaults to 14.
+	EndingSoonDays int
 }
 
 // Engine performs reconcile passes.
@@ -76,6 +92,9 @@ func New(w WixClient, dir Directory, mail Mailer, door DoorAccess, st store.Stor
 	}
 	if opt.Now == nil {
 		opt.Now = time.Now
+	}
+	if opt.EndingSoonDays <= 0 {
+		opt.EndingSoonDays = 14
 	}
 	return &Engine{wix: w, dir: dir, mail: mail, door: door, store: st, log: log, opt: opt}
 }
@@ -153,12 +172,27 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 	// 3. retry any pending welcome emails (delivery failed or was deferred).
 	e.retryWelcomes(ctx, &sum)
 
+	// 4. refresh the cached cross-system status for the web dashboard. Entirely
+	// read-only against Wix/Google/UniFi; skipped in dry-run so a debugging pass
+	// never touches the live dashboard cache.
+	if !e.opt.DryRun {
+		e.snapshot(ctx, orders, &sum)
+	}
+
 	sum.Duration = e.opt.Now().Sub(start)
 	e.log.Info("reconcile complete",
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
 		"welcome_sent", sum.WelcomeSent, "errors", sum.Errors,
 		"duration", sum.Duration.String(), "dry_run", e.opt.DryRun)
+
+	if err := e.store.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
+		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
+		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, DryRun: e.opt.DryRun,
+	}); err != nil {
+		e.log.Error("save reconcile run history failed", "err", err)
+	}
 	return sum, nil
 }
 
@@ -223,13 +257,20 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 }
 
 // completeUnifi creates + policies the UniFi door user for a row that lacks one.
+// The door user's email is the member's personal email, not their Google/org
+// address: it's the one Wix carries, it's what the audit/dashboard cross-reference
+// matches on (an org-domain UniFi email is treated as stale/unmatchable), and it
+// avoids exposing the org address on a physical door PIN/NFC credential. If
+// PersonalEmail is empty (e.g. a manual member added with no --personal-email),
+// the UniFi user is simply created with no email — better to surface that as a
+// "no email" finding than to paper over it with the org address.
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
 	if e.opt.DryRun {
 		e.log.Info("DRY RUN would create unifi user", "email", row.GoogleEmail)
 		return
 	}
 	unifiID, err := retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
-		return e.door.CreateUser(ctx, row.FirstName, row.LastName, row.GoogleEmail)
+		return e.door.CreateUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	})
 	if err != nil {
 		e.log.Error("create unifi user failed", "email", row.GoogleEmail, "err", err)

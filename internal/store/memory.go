@@ -14,13 +14,19 @@ import (
 
 // Memory is an in-memory Store for tests. It is safe for concurrent use.
 type Memory struct {
-	mu   sync.Mutex
-	rows map[string]*domain.Member // keyed by ID
+	mu        sync.Mutex
+	rows      map[string]*domain.Member // keyed by ID
+	statuses  map[string]domain.MemberStatus
+	unmatched []domain.UnmatchedEntry
+	runs      []domain.ReconcileRun // newest last
 }
 
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
-	return &Memory{rows: make(map[string]*domain.Member)}
+	return &Memory{
+		rows:     make(map[string]*domain.Member),
+		statuses: make(map[string]domain.MemberStatus),
+	}
 }
 
 func (s *Memory) clone(m *domain.Member) *domain.Member {
@@ -105,6 +111,60 @@ func (s *Memory) ListWelcomePending(_ context.Context) ([]*domain.Member, error)
 		if m.Status == domain.StatusMemberActive && !m.WelcomeSent {
 			out = append(out, s.clone(m))
 		}
+	}
+	return out, nil
+}
+
+func (s *Memory) ListAll(_ context.Context) ([]*domain.Member, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*domain.Member
+	for _, m := range s.rows {
+		out = append(out, s.clone(m))
+	}
+	return out, nil
+}
+
+func (s *Memory) SaveSnapshot(_ context.Context, statuses []domain.MemberStatus, unmatched []domain.UnmatchedEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statuses = make(map[string]domain.MemberStatus, len(statuses))
+	for _, st := range statuses {
+		s.statuses[st.MemberID] = st
+	}
+	s.unmatched = append([]domain.UnmatchedEntry(nil), unmatched...)
+	return nil
+}
+
+func (s *Memory) ListMemberStatus(_ context.Context) (map[string]domain.MemberStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]domain.MemberStatus, len(s.statuses))
+	for k, v := range s.statuses {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *Memory) ListUnmatched(_ context.Context) ([]domain.UnmatchedEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.UnmatchedEntry(nil), s.unmatched...), nil
+}
+
+func (s *Memory) SaveReconcileRun(_ context.Context, run domain.ReconcileRun) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runs = append(s.runs, run)
+	return nil
+}
+
+func (s *Memory) ListReconcileRuns(_ context.Context, limit int) ([]domain.ReconcileRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]domain.ReconcileRun, 0, limit)
+	for i := len(s.runs) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, s.runs[i])
 	}
 	return out, nil
 }

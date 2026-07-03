@@ -29,6 +29,10 @@
 // a built-in mock that needs no UniFi credentials (the Wix cross-reference, if
 // enabled, still calls the live Wix API).
 //
+// The classification and cross-reference logic lives in internal/audit, shared
+// with the reconcile engine's dashboard snapshot step; this command is a thin
+// CLI presentation layer over it.
+//
 // Usage:
 //
 //	# live API, optionally with the Wix cross-reference
@@ -50,7 +54,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/cfmakers/doorman/internal/audit"
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
 )
@@ -90,22 +98,40 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Printf("    %d user(s) found\n", len(users))
-	sort.Slice(users, func(i, j int) bool { return displayName(users[i]) < displayName(users[j]) })
+	sort.Slice(users, func(i, j int) bool { return audit.DisplayName(users[i]) < audit.DisplayName(users[j]) })
+	byID := make(map[string]unifi.User, len(users))
+	for _, u := range users {
+		byID[u.ID] = u
+	}
 
 	// --- 1. Bad-state checks ---
-	sections := badStateGroups(audit(users, *orgDomain, *policyID), *policyID)
+	sections := badStateGroups(audit.Classify(users, *orgDomain, *policyID), *policyID)
 	for _, g := range sections {
 		g.print()
 	}
 
 	// --- 2. Optional Wix cross-reference ---
 	if wixKey != "" {
-		members, err := resolveWixMembers(ctx, wix.New(wixKey, wixSite))
+		wixClient := wix.New(wixKey, wixSite)
+		fmt.Println("\n==> fetching all Wix orders (paginated)…")
+		orders, err := wixClient.ListEntitlementOrders(ctx)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
 		}
-		cross := crossReference(users, *orgDomain, members)
+		now := time.Now()
+		fmt.Printf("    %d order(s); resolving members' names/emails…\n", len(orders))
+		members, err := audit.ResolveWixMembers(ctx, wixClient, orders, func(o domain.Order) bool {
+			return reconcile.IsEntitled(o, now)
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("    %d unique member(s)\n", len(members))
+
+		findings := audit.CrossReference(users, *orgDomain, members)
+		cross := crossRefGroups(findings, *orgDomain, byID)
 		for _, g := range cross {
 			g.print()
 		}
@@ -130,9 +156,9 @@ func main() {
 
 // newLister picks the user source: a JSON file when fromFile is set, otherwise
 // the live UniFi API (configured exactly like unifi-check).
-func newLister(fromFile string) (userLister, error) {
+func newLister(fromFile string) (audit.UserLister, error) {
 	if fromFile != "" {
-		return fileLister{path: fromFile}, nil
+		return audit.FileLister{Path: fromFile}, nil
 	}
 
 	baseURL := os.Getenv("UNIFI_BASE_URL")
@@ -172,13 +198,13 @@ func (g group) print() {
 
 // badStateGroups renders the classified bad-state users as report sections. The
 // missing-policy section is omitted entirely when the check is disabled.
-func badStateGroups(classified map[problem][]unifi.User, policyID string) []group {
+func badStateGroups(classified map[audit.Problem][]unifi.User, policyID string) []group {
 	var groups []group
-	for _, p := range problemOrder {
-		if p == missingPolicy && policyID == "" {
+	for _, p := range audit.ProblemOrder {
+		if p == audit.MissingPolicy && policyID == "" {
 			continue
 		}
-		g := group{header: p.title()}
+		g := group{header: p.Title()}
 		for _, u := range classified[p] {
 			g.lines = append(g.lines, unifiLine(u))
 		}
@@ -187,19 +213,50 @@ func badStateGroups(classified map[problem][]unifi.User, policyID string) []grou
 	return groups
 }
 
+// crossRefGroups renders the cross-reference findings as the same four report
+// sections the original tool printed. byID resolves a UniFi finding back to its
+// full user record so the line can include the credential summary.
+func crossRefGroups(findings []audit.Finding, orgDomain string, byID map[string]unifi.User) []group {
+	noEntry := group{header: "ENTITLED WIX MEMBER WITH NO UNIFI ENTRY — can't be granted door access"}
+	stillActive := group{header: "UNENTITLED WIX MEMBER WITH ACTIVE UNIFI USER — can still open doors"}
+	noMember := group{header: "ACTIVE UNIFI USER WITH NO MATCHING WIX MEMBER — access without membership"}
+	unmatchable := group{header: fmt.Sprintf(
+		"UNMATCHABLE — excluded from cross-reference (no email, or @%s on the UniFi side)", orgDomain)}
+
+	for _, f := range findings {
+		switch f.Category {
+		case audit.CategoryEntitledNoDoor:
+			noEntry.lines = append(noEntry.lines, wixLine(f))
+		case audit.CategoryUnentitledActiveDoor:
+			stillActive.lines = append(stillActive.lines, wixLine(f))
+		case audit.CategoryOrphanActiveDoor:
+			noMember.lines = append(noMember.lines, unifiLine(byID[f.UnifiID]))
+		case audit.CategoryUnmatchable:
+			if f.Source == "wix" {
+				unmatchable.lines = append(unmatchable.lines, wixLine(f)+"  [wix: no email]")
+			} else {
+				unmatchable.lines = append(unmatchable.lines, unifiLine(byID[f.UnifiID])+"  [unifi]")
+			}
+		}
+	}
+	return []group{noEntry, stillActive, noMember, unmatchable}
+}
+
+func wixLine(f audit.Finding) string {
+	status := "unentitled"
+	if f.Entitled {
+		status = "entitled"
+	}
+	return fmt.Sprintf("  %-26s  %-32s  %s (%s)", orPlaceholder(f.Name, "(no name)"),
+		orPlaceholder(f.Email, "(no email)"), status, orPlaceholder(f.PlanName, "no plan"))
+}
+
 func unifiLine(u unifi.User) string {
 	return fmt.Sprintf("  %-26s  %-32s  %-11s  %s",
-		orPlaceholder(displayName(u), "(no name)"),
+		orPlaceholder(audit.DisplayName(u), "(no name)"),
 		orPlaceholder(u.Email, "(no email)"),
 		u.Status,
 		credentialSummary(u))
-}
-
-func displayName(u unifi.User) string {
-	if u.FullName != "" {
-		return u.FullName
-	}
-	return strings.TrimSpace(u.FirstName + " " + u.LastName)
 }
 
 // credentialSummary renders which access methods the user holds, e.g.

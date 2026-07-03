@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -192,6 +193,175 @@ func (s *SQLite) ListWelcomePending(ctx context.Context) ([]*domain.Member, erro
 	return scanMembers(rows)
 }
 
+func (s *SQLite) ListAll(ctx context.Context) ([]*domain.Member, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+memberColumns+` FROM members`)
+	if err != nil {
+		return nil, err
+	}
+	return scanMembers(rows)
+}
+
+// --- dashboard snapshot cache ---
+
+func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatus, unmatched []domain.UnmatchedEntry) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM member_status`); err != nil {
+		return fmt.Errorf("clear member_status: %w", err)
+	}
+	for _, st := range statuses {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO member_status (member_id, wix_order_status, wix_plan_name, wix_end_date,
+				wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
+				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		`,
+			st.MemberID, st.WixOrderStatus, st.WixPlanName, nullableTime(st.WixEndDate),
+			boolToInt(st.WixEntitled), boolToInt(st.GoogleExists), boolToInt(st.GoogleSuspended),
+			boolToInt(st.UnifiExists), st.UnifiStatus,
+			boolToInt(st.UnifiHasPIN), boolToInt(st.UnifiHasNFC), boolToInt(st.UnifiHasTouchPass), boolToInt(st.UnifiHasPolicy),
+			strings.Join(st.Problems, ","), st.SnapshotAt.UTC().Format(time.RFC3339),
+		); err != nil {
+			return fmt.Errorf("insert member_status %s: %w", st.MemberID, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM unmatched_entries`); err != nil {
+		return fmt.Errorf("clear unmatched_entries: %w", err)
+	}
+	for _, u := range unmatched {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO unmatched_entries (source, problem, label, email, detail, snapshot_at)
+			VALUES (?,?,?,?,?,?)
+		`, u.Source, u.Problem, u.Label, u.Email, u.Detail, u.SnapshotAt.UTC().Format(time.RFC3339)); err != nil {
+			return fmt.Errorf("insert unmatched_entry: %w", err)
+		}
+	}
+
+	return tx.Commit()
+}
+
+const memberStatusColumns = `member_id, wix_order_status, wix_plan_name, wix_end_date,
+	wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
+	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at`
+
+func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.MemberStatus, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+memberStatusColumns+` FROM member_status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]domain.MemberStatus)
+	for rows.Next() {
+		var (
+			st                       domain.MemberStatus
+			endDate                  sql.NullString
+			entitled, googleExists   int
+			googleSuspended          int
+			unifiExists              int
+			hasPIN, hasNFC, hasTouch int
+			hasPolicy                int
+			problems, snapshotAt     string
+		)
+		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixPlanName, &endDate,
+			&entitled, &googleExists, &googleSuspended, &unifiExists, &st.UnifiStatus,
+			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &problems, &snapshotAt,
+		); err != nil {
+			return nil, err
+		}
+		if endDate.Valid {
+			if t, err := time.Parse(time.RFC3339, endDate.String); err == nil {
+				st.WixEndDate = &t
+			}
+		}
+		st.WixEntitled = entitled != 0
+		st.GoogleExists = googleExists != 0
+		st.GoogleSuspended = googleSuspended != 0
+		st.UnifiExists = unifiExists != 0
+		st.UnifiHasPIN = hasPIN != 0
+		st.UnifiHasNFC = hasNFC != 0
+		st.UnifiHasTouchPass = hasTouch != 0
+		st.UnifiHasPolicy = hasPolicy != 0
+		if problems != "" {
+			st.Problems = strings.Split(problems, ",")
+		}
+		st.SnapshotAt, _ = time.Parse(time.RFC3339, snapshotAt)
+		out[st.MemberID] = st
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT source, problem, label, email, detail, snapshot_at FROM unmatched_entries ORDER BY source, label`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.UnmatchedEntry
+	for rows.Next() {
+		var u domain.UnmatchedEntry
+		var snapshotAt string
+		if err := rows.Scan(&u.Source, &u.Problem, &u.Label, &u.Email, &u.Detail, &snapshotAt); err != nil {
+			return nil, err
+		}
+		u.SnapshotAt, _ = time.Parse(time.RFC3339, snapshotAt)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
+			suspended, welcome_sent, errors, dry_run)
+		VALUES (?,?,?,?,?,?,?,?,?)
+	`,
+		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
+		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors, boolToInt(run.DryRun),
+	)
+	if err != nil {
+		return fmt.Errorf("insert reconcile_run: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, dry_run
+		FROM reconcile_runs ORDER BY id DESC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.ReconcileRun
+	for rows.Next() {
+		var (
+			r          domain.ReconcileRun
+			startedAt  string
+			durationMS int64
+			dryRun     int
+		)
+		if err := rows.Scan(&startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
+			&r.Suspended, &r.WelcomeSent, &r.Errors, &dryRun); err != nil {
+			return nil, err
+		}
+		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
+		r.Duration = time.Duration(durationMS) * time.Millisecond
+		r.DryRun = dryRun != 0
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // --- scanning helpers ---
 
 type scanner interface{ Scan(dest ...any) error }
@@ -249,4 +419,11 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func nullableTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UTC().Format(time.RFC3339)
 }

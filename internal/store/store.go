@@ -37,6 +37,26 @@ type Store interface {
 	// ListWelcomePending returns active rows whose welcome email has not been sent,
 	// driving the automatic re-send.
 	ListWelcomePending(ctx context.Context) ([]*domain.Member, error)
+	// ListAll returns every member row, for the dashboard's member list.
+	ListAll(ctx context.Context) ([]*domain.Member, error)
+
+	// SaveSnapshot atomically replaces the cached cross-system status used by the
+	// web dashboard: one MemberStatus per member plus the current unmatched
+	// (orphan) entries. Called once per reconcile pass; never touches Wix,
+	// Google, or UniFi itself.
+	SaveSnapshot(ctx context.Context, statuses []domain.MemberStatus, unmatched []domain.UnmatchedEntry) error
+	// ListMemberStatus returns the latest cached status for every member, keyed
+	// by member id. Members with no snapshot yet (e.g. just provisioned, before
+	// the next pass) are simply absent from the map.
+	ListMemberStatus(ctx context.Context) (map[string]domain.MemberStatus, error)
+	// ListUnmatched returns the latest cached orphan/unmatched entries.
+	ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error)
+
+	// SaveReconcileRun appends one reconcile-pass history row.
+	SaveReconcileRun(ctx context.Context, run domain.ReconcileRun) error
+	// ListReconcileRuns returns the most recent runs, newest first, capped at limit.
+	ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error)
+
 	// Close releases any underlying resources.
 	Close() error
 }
