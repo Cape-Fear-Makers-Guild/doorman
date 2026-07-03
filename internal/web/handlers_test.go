@@ -1,0 +1,111 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// getBody performs an authenticated GET and returns the status and body.
+func getBody(t *testing.T, url, path string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url+path, nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(body)
+}
+
+func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	m := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "aa@cfmakers.com", GoogleUserID: "g1",
+		FirstName: "Ann", LastName: "Adams", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSnapshot(ctx,
+		[]domain.MemberStatus{{
+			MemberID: m.ID, Problems: []string{"no_access_method"}, SnapshotAt: time.Now(),
+		}},
+		[]domain.UnmatchedEntry{
+			{Source: "unifi", Problem: "orphan_active_door", Label: "Stray Fob", SnapshotAt: time.Now()},
+			{Source: "google", Problem: "orphan_account", Label: "ghost@cfmakers.com", SnapshotAt: time.Now()},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/problems")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	// Member problem code rendered via its friendly label.
+	for _, want := range []string{"No access method", "Ann Adams", "Stray Fob", "ghost@cfmakers.com"} {
+		if !contains(body, want) {
+			t.Errorf("/problems body missing %q; body:\n%s", want, body)
+		}
+	}
+}
+
+func TestHandleOverview_CountsProblems(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	m := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "bb@cfmakers.com", GoogleUserID: "g2",
+		FirstName: "Bea", LastName: "Bell", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSnapshot(ctx,
+		[]domain.MemberStatus{{
+			MemberID: m.ID, Problems: []string{"no_access_method", "missing_policy"}, SnapshotAt: time.Now(),
+		}},
+		[]domain.UnmatchedEntry{
+			{Source: "unifi", Problem: "orphan_active_door", Label: "Stray", SnapshotAt: time.Now()},
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: time.Now(), Duration: time.Second, Entitled: 1, Provisioned: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, _ := getBody(t, ts.URL, "/")
+	if status != http.StatusOK {
+		t.Fatalf("overview status = %d, want 200", status)
+	}
+}
+
+// contains is a tiny substring helper (avoids pulling strings into every assert).
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}

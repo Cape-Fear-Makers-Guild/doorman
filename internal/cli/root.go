@@ -28,6 +28,13 @@ type app struct {
 
 // NewRootCmd builds the `doorman` root command and its subcommands.
 func NewRootCmd() *cobra.Command {
+	root, _ := newRootCmd()
+	return root
+}
+
+// newRootCmd builds the root command and returns the shared app alongside it, so
+// tests can inspect the config resolved by PersistentPreRunE.
+func newRootCmd() (*cobra.Command, *app) {
 	a := &app{}
 
 	root := &cobra.Command{
@@ -62,7 +69,7 @@ func NewRootCmd() *cobra.Command {
 		a.doctorCmd(),
 		a.serveCmd(),
 	)
-	return root
+	return root, a
 }
 
 func newLogger(level string) *slog.Logger {

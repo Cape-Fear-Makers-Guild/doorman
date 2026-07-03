@@ -1,0 +1,152 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package cli
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+// clearConfigEnv blanks every env var config reads so a stray value in the
+// developer's shell can't change what Load/LoadForServe report as missing.
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"WIX_API_KEY", "WIX_SITE_ID",
+		"GOOGLE_SA_JSON_PATH", "GOOGLE_IMPERSONATE", "WORKSPACE_DOMAIN",
+		"UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID", "UNIFI_TLS_INSECURE",
+		"STATE_DB_PATH", "POLL_INTERVAL", "DRY_RUN", "LOG_LEVEL",
+		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestNewLogger_LevelMapping(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		level        string
+		enabled      slog.Level
+		notEnabled   slog.Level
+		hasNotEnable bool
+	}{
+		{level: "debug", enabled: slog.LevelDebug},
+		{level: "info", enabled: slog.LevelInfo, notEnabled: slog.LevelDebug, hasNotEnable: true},
+		{level: "warn", enabled: slog.LevelWarn, notEnabled: slog.LevelInfo, hasNotEnable: true},
+		{level: "error", enabled: slog.LevelError, notEnabled: slog.LevelWarn, hasNotEnable: true},
+		{level: "BOGUS", enabled: slog.LevelInfo, notEnabled: slog.LevelDebug, hasNotEnable: true}, // defaults to info
+		{level: "WARN", enabled: slog.LevelWarn, notEnabled: slog.LevelInfo, hasNotEnable: true},   // case-insensitive
+	}
+	for _, tt := range tests {
+		t.Run(tt.level, func(t *testing.T) {
+			lg := newLogger(tt.level)
+			if lg == nil {
+				t.Fatal("newLogger returned nil")
+			}
+			if !lg.Enabled(ctx, tt.enabled) {
+				t.Errorf("level %q: expected %v to be enabled", tt.level, tt.enabled)
+			}
+			if tt.hasNotEnable && lg.Enabled(ctx, tt.notEnabled) {
+				t.Errorf("level %q: did not expect %v to be enabled", tt.level, tt.notEnabled)
+			}
+		})
+	}
+}
+
+func TestNewRootCmd_Wiring(t *testing.T) {
+	root := NewRootCmd()
+	if root.Use != "doorman" {
+		t.Errorf("root.Use = %q, want doorman", root.Use)
+	}
+	if !root.SilenceUsage || !root.SilenceErrors {
+		t.Error("root should silence usage and errors")
+	}
+	want := map[string]bool{
+		"run": false, "reconcile-once": false, "members": false,
+		"doctor": false, "serve": false,
+	}
+	for _, c := range root.Commands() {
+		want[c.Name()] = true
+	}
+	for name, found := range want {
+		if !found {
+			t.Errorf("root is missing subcommand %q", name)
+		}
+	}
+}
+
+// TestPersistentPreRun_ConfigRouting exercises root.PersistentPreRunE: non-serve
+// commands go through config.Load (needs the integration vars) while serve goes
+// through config.LoadForServe (needs WEB_ADDR/WEB_PASSWORD instead). With a clean
+// env both fail, but with different, command-specific error messages.
+func TestPersistentPreRun_ConfigRouting(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"doctor needs integration vars", []string{"doctor"}, "WIX_API_KEY"},
+		{"reconcile-once needs integration vars", []string{"reconcile-once"}, "WIX_API_KEY"},
+		{"serve needs web addr", []string{"serve"}, "WEB_ADDR"},
+		{"serve needs web password", []string{"serve"}, "WEB_PASSWORD"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			root := NewRootCmd()
+			root.SetArgs(tt.args)
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			err := root.Execute()
+			if err == nil {
+				t.Fatalf("expected a config error for %v", tt.args)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %q, want it to mention %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestServe_ReadOnlyConfigLoads confirms the read-only serve path: with WEB_ADDR +
+// WEB_PASSWORD set but no Wix/Google/UniFi vars, PersistentPreRunE's LoadForServe
+// must succeed (no integration config required) and stash the web settings on the
+// app. We drive PersistentPreRunE directly so RunE never tries to bind a socket.
+func TestServe_ReadOnlyConfigLoads(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("WEB_ADDR", "127.0.0.1:0")
+	t.Setenv("WEB_PASSWORD", "hunter2")
+
+	root, a := newRootCmd()
+	serve := findCommand(t, root, "serve")
+
+	if err := root.PersistentPreRunE(serve, nil); err != nil {
+		t.Fatalf("serve config should load read-only, got: %v", err)
+	}
+	if a.cfg.HasIntegrationConfig() {
+		t.Error("expected no integration config with only web vars set")
+	}
+	if a.cfg.WebAddr != "127.0.0.1:0" || a.cfg.WebPassword != "hunter2" {
+		t.Errorf("web config not loaded: addr=%q pass set=%v", a.cfg.WebAddr, a.cfg.WebPassword != "")
+	}
+	if a.log == nil {
+		t.Error("logger was not built")
+	}
+}
+
+func findCommand(t *testing.T, root *cobra.Command, name string) *cobra.Command {
+	t.Helper()
+	for _, c := range root.Commands() {
+		if c.Name() == name {
+			return c
+		}
+	}
+	t.Fatalf("command %q not found", name)
+	return nil
+}
