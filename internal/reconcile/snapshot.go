@@ -1,0 +1,200 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package reconcile
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/cfmakers/doorman/internal/audit"
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/unifi"
+)
+
+// snapshot rebuilds the cached cross-system status the web dashboard reads:
+// per-member live status (member_status) and entries with no correlating member
+// row at all (unmatched_entries). It makes no mutating calls to Wix, Google, or
+// UniFi — all writes happened earlier in ReconcileOnce — so a failure here is
+// logged and counted but never aborts the reconcile pass.
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summary) {
+	now := e.opt.Now()
+
+	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
+		return IsEntitled(o, now)
+	})
+	if err != nil {
+		e.log.Error("snapshot: resolve wix members failed", "err", err)
+		sum.Errors++
+		return
+	}
+	byWixID := make(map[string]audit.WixMember, len(wixMembers))
+	for _, m := range wixMembers {
+		byWixID[m.ID] = m
+	}
+
+	// Per-buyer order status/end-date for display (WixMember only carries the
+	// resolved name/entitled bool, not the raw order fields). Same tie-break as
+	// audit.ResolveWixMembers: prefer whichever order made the buyer entitled.
+	type buyerOrder struct {
+		status   domain.OrderStatus
+		endDate  *time.Time
+		entitled bool
+	}
+	byBuyer := make(map[string]buyerOrder)
+	for _, o := range orders {
+		if o.BuyerMemberID == "" {
+			continue
+		}
+		entitled := IsEntitled(o, now)
+		prev, exists := byBuyer[o.BuyerMemberID]
+		if !exists || (entitled && !prev.entitled) {
+			byBuyer[o.BuyerMemberID] = buyerOrder{status: o.Status, endDate: o.EndDate, entitled: entitled}
+		}
+	}
+
+	googleUsers, err := e.dir.ListUsers(ctx)
+	if err != nil {
+		e.log.Error("snapshot: list google users failed", "err", err)
+		sum.Errors++
+		return
+	}
+	byGoogleEmail := make(map[string]bool, len(googleUsers)) // suspended flag folded in below
+	googleSuspended := make(map[string]bool, len(googleUsers))
+	googleName := make(map[string]string, len(googleUsers))
+	for _, u := range googleUsers {
+		email := strings.ToLower(u.PrimaryEmail)
+		byGoogleEmail[email] = true
+		googleSuspended[email] = u.Suspended
+		if u.Name != nil {
+			googleName[email] = u.Name.FullName
+		}
+	}
+
+	unifiUsers, err := e.door.ListUsers(ctx)
+	if err != nil {
+		e.log.Error("snapshot: list unifi users failed", "err", err)
+		sum.Errors++
+		return
+	}
+	byUnifiID := make(map[string]unifi.User, len(unifiUsers))
+	for _, u := range unifiUsers {
+		byUnifiID[u.ID] = u
+	}
+	unifiProblems := make(map[string][]audit.Problem)
+	classified := audit.Classify(unifiUsers, e.opt.WorkspaceDomain, e.opt.BaseAccessPolicyID)
+	for _, p := range audit.ProblemOrder {
+		for _, u := range classified[p] {
+			unifiProblems[u.ID] = append(unifiProblems[u.ID], p)
+		}
+	}
+
+	members, err := e.store.ListAll(ctx)
+	if err != nil {
+		e.log.Error("snapshot: list members failed", "err", err)
+		sum.Errors++
+		return
+	}
+
+	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
+	statuses := make([]domain.MemberStatus, 0, len(members))
+	matchedWixID := make(map[string]bool, len(members))
+	matchedGoogleEmail := make(map[string]bool, len(members))
+	matchedUnifiID := make(map[string]bool, len(members))
+
+	for _, row := range members {
+		st := domain.MemberStatus{MemberID: row.ID, SnapshotAt: now}
+		var problems []string
+
+		if row.WixMemberID != "" {
+			if bo, ok := byBuyer[row.WixMemberID]; ok {
+				matchedWixID[row.WixMemberID] = true
+				st.WixOrderStatus = string(bo.status)
+				st.WixEndDate = bo.endDate
+				st.WixEntitled = bo.entitled
+				if bo.entitled && bo.status == domain.StatusCanceled && bo.endDate != nil {
+					if d := time.Until(*bo.endDate); d > 0 && d <= endingSoon {
+						problems = append(problems, "wix_ending_soon")
+					}
+				}
+			}
+			if wm, ok := byWixID[row.WixMemberID]; ok {
+				st.WixPlanName = wm.PlanName
+			}
+			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
+				problems = append(problems, "unentitled_still_active")
+			}
+		}
+
+		email := strings.ToLower(row.GoogleEmail)
+		if byGoogleEmail[email] {
+			matchedGoogleEmail[email] = true
+			st.GoogleExists = true
+			st.GoogleSuspended = googleSuspended[email]
+			if row.Status == domain.StatusMemberActive && st.GoogleSuspended {
+				problems = append(problems, "google_suspended_drift")
+			}
+		} else if row.Status == domain.StatusMemberActive {
+			problems = append(problems, "missing_google_account")
+		}
+
+		if row.UnifiUserID != "" {
+			if uu, ok := byUnifiID[row.UnifiUserID]; ok {
+				matchedUnifiID[row.UnifiUserID] = true
+				st.UnifiExists = true
+				st.UnifiStatus = uu.Status
+				st.UnifiHasPIN = uu.HasPIN()
+				st.UnifiHasNFC = uu.HasNFC()
+				st.UnifiHasTouchPass = uu.HasTouchPass()
+				st.UnifiHasPolicy = e.opt.BaseAccessPolicyID == "" || uu.HasPolicy(e.opt.BaseAccessPolicyID)
+				if row.Status == domain.StatusMemberActive && uu.Status != unifi.StatusActive {
+					problems = append(problems, "unifi_inactive_drift")
+				}
+				for _, p := range unifiProblems[uu.ID] {
+					problems = append(problems, p.Code())
+				}
+			}
+		} else if row.Status == domain.StatusMemberActive {
+			problems = append(problems, "missing_unifi_account")
+		}
+
+		st.Problems = problems
+		statuses = append(statuses, st)
+	}
+
+	// Orphans: Wix/Google/UniFi entries with no correlating member row at all.
+	var unmatched []domain.UnmatchedEntry
+	for _, m := range wixMembers {
+		if m.Entitled && !matchedWixID[m.ID] {
+			unmatched = append(unmatched, domain.UnmatchedEntry{
+				Source: "wix", Problem: "entitled_not_provisioned", Label: m.Name,
+				Email: m.Email, Detail: m.PlanName, SnapshotAt: now,
+			})
+		}
+	}
+	adminEmail := strings.ToLower(e.opt.WorkspaceAdminEmail)
+	for _, u := range googleUsers {
+		email := strings.ToLower(u.PrimaryEmail)
+		if email == adminEmail || matchedGoogleEmail[email] {
+			continue
+		}
+		unmatched = append(unmatched, domain.UnmatchedEntry{
+			Source: "google", Problem: "orphan_account", Label: googleName[email],
+			Email: u.PrimaryEmail, SnapshotAt: now,
+		})
+	}
+	for _, u := range unifiUsers {
+		if u.IsActive() && !matchedUnifiID[u.ID] {
+			unmatched = append(unmatched, domain.UnmatchedEntry{
+				Source: "unifi", Problem: "orphan_active_door", Label: audit.DisplayName(u),
+				Email: u.Email, SnapshotAt: now,
+			})
+		}
+	}
+
+	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
+		e.log.Error("snapshot: save failed", "err", err)
+		sum.Errors++
+	}
+}

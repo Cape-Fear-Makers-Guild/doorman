@@ -13,7 +13,9 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
+	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // --- fakes ---
@@ -31,12 +33,13 @@ func (f *fakeWix) GetMember(_ context.Context, id string) (wix.Member, error) {
 }
 
 type fakeDir struct {
-	mu        sync.Mutex
-	exists    map[string]bool
-	created   []string
-	suspended []string
-	reactivd  []string
-	pwReset   []string
+	mu          sync.Mutex
+	exists      map[string]bool
+	created     []string
+	suspended   []string
+	reactivd    []string
+	pwReset     []string
+	googleUsers []*admin.User // seeded return value for ListUsers, snapshot tests only
 }
 
 func newFakeDir() *fakeDir { return &fakeDir{exists: map[string]bool{}} }
@@ -71,6 +74,9 @@ func (f *fakeDir) UserExists(_ context.Context, email string) (bool, error) {
 	defer f.mu.Unlock()
 	return f.exists[email], nil
 }
+func (f *fakeDir) ListUsers(context.Context) ([]*admin.User, error) {
+	return f.googleUsers, nil
+}
 
 type fakeMail struct {
 	mu   sync.Mutex
@@ -90,6 +96,7 @@ type fakeDoor struct {
 	policies    []string
 	deactivated []string
 	reactivated []string
+	unifiUsers  []unifi.User // seeded return value for ListUsers, snapshot tests only
 }
 
 func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, error) {
@@ -115,6 +122,9 @@ func (f *fakeDoor) Reactivate(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.reactivated = append(f.reactivated, id)
 	return nil
+}
+func (f *fakeDoor) ListUsers(context.Context) ([]unifi.User, error) {
+	return f.unifiUsers, nil
 }
 
 func discardLogger() *slog.Logger {
