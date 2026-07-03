@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>doorman — overview</title>{{template "style"}}</head>
+<body>
+{{template "nav" .}}
+<main>
+  <h1>Overview</h1>
+  {{if .LastRun}}
+  <div class="tiles">
+    <div class="tile"><div class="n">{{.LastRun.Entitled}}</div><div class="l">entitled</div></div>
+    <div class="tile"><div class="n">{{.ProblemCount}}</div><div class="l">problems flagged</div></div>
+    <div class="tile"><div class="n">{{.UnmatchedCount}}</div><div class="l">unmatched entries</div></div>
+    <div class="tile"><div class="n">{{.LastRun.Errors}}</div><div class="l">errors (last pass)</div></div>
+  </div>
+  <p class="muted">Last pass {{ago .LastRun.StartedAt}} ago, took {{.LastRun.Duration}}{{if .LastRun.DryRun}} — dry run{{end}}.</p>
+  {{else}}
+  <p class="muted">No reconcile pass has completed yet.</p>
+  {{end}}
+
+  <h2>Recent runs</h2>
+  <table>
+    <tr><th>Started</th><th>Entitled</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
+    {{range .Runs}}
+    <tr>
+      <td>{{.StartedAt.Local.Format "2006-01-02 15:04:05"}}</td>
+      <td>{{.Entitled}}</td><td>{{.Provisioned}}</td><td>{{.Reactivated}}</td><td>{{.Suspended}}</td><td>{{.WelcomeSent}}</td>
+      <td>{{if gt .Errors 0}}<span class="badge badge-bad">{{.Errors}}</span>{{else}}0{{end}}</td>
+      <td>{{if .DryRun}}<span class="badge badge-muted">dry-run</span>{{end}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="8" class="empty">none yet</td></tr>
+    {{end}}
+  </table>
+</main>
+</body>
+</html>

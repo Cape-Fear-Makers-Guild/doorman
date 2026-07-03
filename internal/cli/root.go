@@ -38,7 +38,16 @@ func NewRootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, err := config.Load()
+			// `serve` is the one command that can run with no Wix/Google/UniFi
+			// credentials at all (dashboard-only mode), so it loads config
+			// differently — everything else needs the full integration config.
+			var cfg *config.Config
+			var err error
+			if cmd.Name() == "serve" {
+				cfg, err = config.LoadForServe()
+			} else {
+				cfg, err = config.Load()
+			}
 			if err != nil {
 				return err
 			}
@@ -53,6 +62,7 @@ func NewRootCmd() *cobra.Command {
 		a.reconcileOnceCmd(),
 		a.membersCmd(),
 		a.doctorCmd(),
+		a.serveCmd(),
 	)
 	return root
 }
@@ -81,17 +91,29 @@ type deps struct {
 	engine *reconcile.Engine
 }
 
-// build constructs all clients and the engine from config. dryRun ORs with the
-// config DRY_RUN setting. The caller is responsible for closing deps.store.
+// build constructs all clients and the engine from config, opening a fresh store.
+// dryRun ORs with the config DRY_RUN setting. The caller is responsible for
+// closing deps.store.
 func (a *app) build(ctx context.Context, dryRun bool) (*deps, error) {
 	st, err := store.OpenSQLite(a.cfg.StateDBPath)
 	if err != nil {
 		return nil, err
 	}
-
-	gsvc, err := google.NewServices(ctx, a.cfg.GoogleSAJSONPath, a.cfg.GoogleImpersonate)
+	d, err := a.buildWithStore(ctx, dryRun, st)
 	if err != nil {
 		st.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// buildWithStore constructs all clients and the engine against an already-open
+// store. Used by `serve`, which needs the same store instance shared with the web
+// server rather than a second SQLite connection to the same file (the store is
+// configured for exactly one connection — see store.OpenSQLite).
+func (a *app) buildWithStore(ctx context.Context, dryRun bool, st store.Store) (*deps, error) {
+	gsvc, err := google.NewServices(ctx, a.cfg.GoogleSAJSONPath, a.cfg.GoogleImpersonate)
+	if err != nil {
 		return nil, err
 	}
 
@@ -99,9 +121,11 @@ func (a *app) build(ctx context.Context, dryRun bool) (*deps, error) {
 	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, a.cfg.UnifiTLSInsecure)
 
 	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{
-		WorkspaceDomain:    a.cfg.WorkspaceDomain,
-		BaseAccessPolicyID: a.cfg.UnifiBaseAccessPolicyID,
-		DryRun:             dryRun || a.cfg.DryRun,
+		WorkspaceDomain:     a.cfg.WorkspaceDomain,
+		BaseAccessPolicyID:  a.cfg.UnifiBaseAccessPolicyID,
+		DryRun:              dryRun || a.cfg.DryRun,
+		WorkspaceAdminEmail: a.cfg.GoogleImpersonate,
+		EndingSoonDays:      a.cfg.WebEndingSoonDays,
 	})
 
 	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng}, nil
