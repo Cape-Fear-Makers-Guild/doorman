@@ -41,9 +41,46 @@ doorman members suspend <email>
 doorman members reactivate <email>
 doorman members resend-welcome <email>       # reset Google password + re-send welcome
 doorman doctor                               # validate config + connectivity
+doorman serve                                # web dashboard (+ reconcile, if credentials are set)
 ```
 
 `--dry-run` (or `DRY_RUN=true`) logs every intended mutation instead of performing it.
+
+## Web dashboard
+
+`doorman serve` serves a read-only web dashboard showing every member's cross-system
+status — Wix plan/entitlement (active, ending soon, canceled/paused), Google account
+state (active/suspended), UniFi door access (active/deactivated, PIN/NFC/Touch Pass,
+policy) — and flags problems: missing names/emails, no access method, drift between
+systems (e.g. suspended in Google but still active in UniFi), Wix members never
+provisioned, and orphaned Google/UniFi accounts with no matching member.
+
+The dashboard only ever reads from the local SQLite store; it never calls Wix,
+Google, or UniFi itself. That cross-system data is cached by the reconcile
+engine's snapshot step, refreshed every pass. Two consequences:
+
+- `doorman serve` **also** runs the periodic reconcile loop when
+  `WIX_API_KEY`/`GOOGLE_SA_JSON_PATH`/`UNIFI_BEARER_TOKEN`/etc. are set (same as
+  `doorman run`, in the same process) — the common case for a single-server
+  deployment.
+- Without those credentials it serves **read-only**, off whatever a `doorman run`
+  (or another `doorman serve`) elsewhere already wrote to the database — useful
+  for a secondary viewer with no third-party credentials at all. Setting *some
+  but not all* of the integration vars is a startup error rather than a silent
+  partial reconcile.
+
+It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
+HTTP Basic Auth) — a deliberately simple v1; see
+[#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned
+switch to Workspace-restricted Google OAuth. It's read-only: all mutations
+(suspend/reactivate/resend-welcome/etc.) stay in the CLI for now — see
+[#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21) for planned
+write actions. Run it behind a reverse proxy or on a trusted LAN/VPN; it serves
+plain HTTP.
+
+```sh
+WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
+```
 
 ## Configuration
 
@@ -64,8 +101,15 @@ All config comes from the environment; required values are validated at startup.
 | `POLL_INTERVAL` | – | default `10m` |
 | `DRY_RUN` | – | default `false` |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
+| `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
+| `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
+| `WEB_PASSWORD` | `serve` only | Basic Auth password for the dashboard |
+| `WEB_ENDING_SOON_DAYS` | – | days out a canceled-but-entitled Wix order is flagged "ending soon", default `14` |
 
-Secrets must never be logged. See [.env.example](.env.example).
+The eight ✅ rows above are required for every command **except** `doorman serve`,
+which accepts either all of them (dashboard + reconcile in one process) or none of
+them (dashboard only, read-only). Secrets must never be logged. See
+[.env.example](.env.example).
 
 ## Smoke-test binaries
 

@@ -4,8 +4,11 @@ services:
       context: ..
       dockerfile: Dockerfile
     image: doorman:latest
+    command: ["serve"] # dashboard + reconcile in one process; use ["run"] for headless-only
     restart: unless-stopped
     read_only: true
+    ports:
+      - "8080:8080"
     environment:
       # --- non-secret config (safe to commit) ---
       WIX_SITE_ID: ${WIX_SITE_ID:?set WIX_SITE_ID}
@@ -16,10 +19,13 @@ services:
       STATE_DB_PATH: /data/doorman.db
       POLL_INTERVAL: 10m
       LOG_LEVEL: info
+      WEB_ADDR: :8080
+      WEB_USERNAME: admin
       # --- secrets: provided via .env / host environment, never committed ---
       WIX_API_KEY: ${WIX_API_KEY:?set WIX_API_KEY}
       UNIFI_BEARER_TOKEN: ${UNIFI_BEARER_TOKEN:?set UNIFI_BEARER_TOKEN}
       UNIFI_BASE_ACCESS_POLICY_ID: ${UNIFI_BASE_ACCESS_POLICY_ID:?set UNIFI_BASE_ACCESS_POLICY_ID}
+      WEB_PASSWORD: ${WEB_PASSWORD:?set WEB_PASSWORD}
     volumes:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro
