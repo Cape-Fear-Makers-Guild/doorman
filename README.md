@@ -82,6 +82,22 @@ plain HTTP.
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
 ```
 
+### Trying the dashboard without credentials
+
+`cmd/seed-testdb` populates a local SQLite file with realistic dashboard data
+derived from the committed UniFi fixture — every "bad state" the audit tooling
+checks for, plus a few cross-system drift scenarios (Google suspended but UniFi
+still active, Wix unentitled but still active, a plan ending soon) and some
+unmatched/orphan entries. It runs the real classification logic against the
+fixture, so what's flagged is accurate, not hand-typed. Handy for exercising
+`doorman serve` read-only with no Wix/Google/UniFi credentials at all:
+
+```sh
+go run ./cmd/seed-testdb                        # writes ./doorman.db (refuses to
+                                                 # overwrite an existing file; add -force)
+WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
+```
+
 ## Configuration
 
 All config comes from the environment; required values are validated at startup.
