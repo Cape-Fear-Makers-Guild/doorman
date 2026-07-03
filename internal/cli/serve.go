@@ -38,7 +38,17 @@ func (a *app) serveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			httpServer := &http.Server{Addr: a.cfg.WebAddr, Handler: webSrv.Handler()}
+			// Bound how long a client may hold a connection open so a handful of
+			// slow/idle peers can't exhaust the server (Slowloris). The dashboard
+			// serves small, quick pages, so these can be generous but finite.
+			httpServer := &http.Server{
+				Addr:              a.cfg.WebAddr,
+				Handler:           webSrv.Handler(),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       15 * time.Second,
+				WriteTimeout:      30 * time.Second,
+				IdleTimeout:       60 * time.Second,
+			}
 
 			if a.cfg.HasIntegrationConfig() {
 				d, err := a.buildWithStore(ctx, false, st)

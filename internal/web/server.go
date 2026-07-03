@@ -9,6 +9,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"embed"
 	"html/template"
@@ -74,8 +75,15 @@ func (s *Server) basicAuth(next http.Handler) http.Handler {
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
+	// Render into a buffer first: a mid-render failure would otherwise emit
+	// partial HTML plus an implicit 200, and the following http.Error would then
+	// try (and fail) to set a second status. Buffering keeps the response clean —
+	// either the whole page or a clean 500, never a half-written 200.
+	var buf bytes.Buffer
+	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
 		http.Error(w, "render error: "+err.Error(), http.StatusInternalServerError)
+		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = buf.WriteTo(w)
 }
