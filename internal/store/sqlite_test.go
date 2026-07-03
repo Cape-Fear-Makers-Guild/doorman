@@ -95,7 +95,8 @@ func TestSQLite_WelcomePendingAndMark(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 
-	m := &domain.Member{WixMemberID: "w1", GoogleEmail: "a@x", FirstName: "A", LastName: "A",
+	m := &domain.Member{WixMemberID: "w1", GoogleEmail: "a@x", GoogleUserID: "gid-1",
+		FirstName: "A", LastName: "A", PersonalEmail: "a@personal",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: false}
 	s.Upsert(ctx, m)
 
@@ -109,6 +110,35 @@ func TestSQLite_WelcomePendingAndMark(t *testing.T) {
 	pending, _ = s.ListWelcomePending(ctx)
 	if len(pending) != 0 {
 		t.Errorf("pending after mark = %d, want 0", len(pending))
+	}
+}
+
+// A manual member provisioned with --no-google (no google_user_id) or with no
+// personal email on file can never complete a welcome retry, so it must not be
+// returned as pending — otherwise reconcile retries it forever (issue #24).
+func TestSQLite_WelcomePendingExcludesUnwelcomeable(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	// no google account: SetPassword would 404 forever
+	s.Upsert(ctx, &domain.Member{GoogleEmail: "nog@x", FirstName: "N", LastName: "G",
+		PersonalEmail: "ng@personal", ManagedBy: domain.ManagedByManual,
+		Status: domain.StatusMemberActive})
+	// no personal email: SendWelcome would error forever
+	s.Upsert(ctx, &domain.Member{GoogleEmail: "nop@x", GoogleUserID: "gid-2",
+		FirstName: "N", LastName: "P", ManagedBy: domain.ManagedByManual,
+		Status: domain.StatusMemberActive})
+	// fully provisioned: the one row that should be pending
+	s.Upsert(ctx, &domain.Member{GoogleEmail: "ok@x", GoogleUserID: "gid-3",
+		FirstName: "O", LastName: "K", PersonalEmail: "ok@personal",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive})
+
+	pending, err := s.ListWelcomePending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].GoogleEmail != "ok@x" {
+		t.Errorf("pending = %+v, want only the fully-provisioned member", pending)
 	}
 }
 

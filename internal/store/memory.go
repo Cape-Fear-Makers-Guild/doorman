@@ -108,7 +108,10 @@ func (s *Memory) ListWelcomePending(_ context.Context) ([]*domain.Member, error)
 	defer s.mu.Unlock()
 	var out []*domain.Member
 	for _, m := range s.rows {
-		if m.Status == domain.StatusMemberActive && !m.WelcomeSent {
+		// Mirror the SQLite filter (issue #24): a welcome retry resets the Google
+		// password and emails the personal address, so both must be present.
+		if m.Status == domain.StatusMemberActive && !m.WelcomeSent &&
+			m.GoogleUserID != "" && m.PersonalEmail != "" {
 			out = append(out, s.clone(m))
 		}
 	}

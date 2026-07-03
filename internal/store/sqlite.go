@@ -184,8 +184,13 @@ func (s *SQLite) MarkWelcomeSent(ctx context.Context, id string) error {
 }
 
 func (s *SQLite) ListWelcomePending(ctx context.Context) ([]*domain.Member, error) {
+	// A welcome retry resets the Google password and emails the personal address,
+	// so both must be present — otherwise every pass fails forever (see issue #24).
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+memberColumns+` FROM members WHERE status = ? AND welcome_sent = 0`,
+		`SELECT `+memberColumns+` FROM members
+		 WHERE status = ? AND welcome_sent = 0
+		   AND google_user_id IS NOT NULL AND google_user_id != ''
+		   AND personal_email IS NOT NULL AND personal_email != ''`,
 		domain.StatusMemberActive)
 	if err != nil {
 		return nil, err

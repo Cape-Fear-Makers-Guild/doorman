@@ -319,7 +319,7 @@ func TestReconcile_RetriesPendingWelcome(t *testing.T) {
 	ctx := context.Background()
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1", UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Smith", PersonalEmail: "jane@personal.com",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: false,
 	})
