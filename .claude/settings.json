@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./deploy/.env)",
+      "Read(./.env)",
+      "Read(./deploy/secrets/**)"
+    ]
+  }
+}

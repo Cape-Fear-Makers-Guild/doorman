@@ -5,6 +5,7 @@
 
 # secrets & local state — never commit
 deploy/secrets/
+deploy/.env
 *.db
 *.db-wal
 *.db-shm
