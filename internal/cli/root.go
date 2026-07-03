@@ -24,8 +24,6 @@ import (
 type app struct {
 	cfg *config.Config
 	log *slog.Logger
-
-	dryRunFlag bool // --dry-run override on per-pass commands
 }
 
 // NewRootCmd builds the `doorman` root command and its subcommands.

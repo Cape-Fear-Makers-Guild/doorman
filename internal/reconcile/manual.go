@@ -23,7 +23,9 @@ type ManualOptions struct {
 }
 
 // ProvisionManual creates an out-of-band member (managed_by=manual, no Wix id).
-// These rows are never auto-deprovisioned by the reconcile diff (PLAN §10/§11).
+// These rows are never auto-deprovisioned by the reconcile diff: the diff only
+// suspends members whose managed_by is Wix and that are absent from the current
+// Wix snapshot, so manual rows (no Wix id) are structurally excluded.
 func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domain.Member, error) {
 	if opt.First == "" || opt.Last == "" {
 		return nil, fmt.Errorf("first and last name are required")

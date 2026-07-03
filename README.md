@@ -28,21 +28,21 @@ and **never persisted**.
 **Manual members** (created via the CLI) are flagged `managed_by=manual` and are
 structurally excluded from the deprovision diff — they are never auto-suspended.
 
-See [reconciler-implementation.md](../reconciler-implementation.md) and `PLAN.md` for
-the full design rationale.
-
 ## CLI
 
 ```
 doorman run                                  # daemon: reconcile every POLL_INTERVAL
 doorman reconcile-once [--dry-run]           # a single pass (cron-friendly / debugging)
-doorman members add-manual --first F --last L --personal-email E [--no-google] [--no-unifi]
+doorman members add-manual --first F --last L [--personal-email E] [--no-google] [--no-unifi]
 doorman members suspend <email>
 doorman members reactivate <email>
 doorman members resend-welcome <email>       # reset Google password + re-send welcome
 doorman doctor                               # validate config + connectivity
 doorman serve                                # web dashboard (+ reconcile, if credentials are set)
 ```
+
+Only `--first`/`--last` are required for `add-manual`; omitting `--personal-email`
+skips the recovery-address setup and the welcome email.
 
 `--dry-run` (or `DRY_RUN=true`) logs every intended mutation instead of performing it.
 
@@ -208,7 +208,7 @@ Workspace users without requiring interactive OAuth logins.
    - Name it something like `doorman`.
    - Skip the optional IAM role and user-access steps — this account needs no GCP permissions.
 4. Click the new service account → **Keys → Add Key → Create new key → JSON**.
-   The JSON file downloads automatically; this is your `GOOGLE_SA_JSON` path.
+   The JSON file downloads automatically; this is your `GOOGLE_SA_JSON_PATH`.
 5. Click **Edit** on the service account → check **Enable Google Workspace Domain-wide Delegation** → Save.
    Note the **OAuth Client ID** (a long numeric string shown on the service account detail page).
 
@@ -233,11 +233,11 @@ you are ready to enable provisioning.
 ### 3. Set environment variables
 
 ```sh
-GOOGLE_SA_JSON=/path/to/downloaded-key.json
-GOOGLE_ADMIN_EMAIL=admin@cfmakers.com   # a real Workspace admin account in your domain
+GOOGLE_SA_JSON_PATH=/path/to/downloaded-key.json
+GOOGLE_IMPERSONATE=admin@cfmakers.com   # a real Workspace admin account in your domain
 ```
 
-`GOOGLE_ADMIN_EMAIL` is the account the service account impersonates. Use a dedicated
+`GOOGLE_IMPERSONATE` is the account the service account impersonates. Use a dedicated
 automation admin (e.g. `tech@cfmakers.com`) in production so that audit logs clearly
 show automated actions and the service doesn't break if a personal account changes.
 
