@@ -182,6 +182,28 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	}
 }
 
+// The UniFi door user must carry the member's personal email, not their Google
+// workspace address — that's what Wix carries, and what the audit/dashboard
+// cross-reference matches on (an org-domain UniFi email is treated as stale).
+func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
+		t.Errorf("unifi CreateUser email = %v, want [jane@personal.com]", door.created)
+	}
+}
+
 func TestReconcile_Idempotent(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{

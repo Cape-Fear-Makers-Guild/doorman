@@ -257,13 +257,20 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 }
 
 // completeUnifi creates + policies the UniFi door user for a row that lacks one.
+// The door user's email is the member's personal email, not their Google/org
+// address: it's the one Wix carries, it's what the audit/dashboard cross-reference
+// matches on (an org-domain UniFi email is treated as stale/unmatchable), and it
+// avoids exposing the org address on a physical door PIN/NFC credential. If
+// PersonalEmail is empty (e.g. a manual member added with no --personal-email),
+// the UniFi user is simply created with no email — better to surface that as a
+// "no email" finding than to paper over it with the org address.
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
 	if e.opt.DryRun {
 		e.log.Info("DRY RUN would create unifi user", "email", row.GoogleEmail)
 		return
 	}
 	unifiID, err := retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
-		return e.door.CreateUser(ctx, row.FirstName, row.LastName, row.GoogleEmail)
+		return e.door.CreateUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	})
 	if err != nil {
 		e.log.Error("create unifi user failed", "email", row.GoogleEmail, "err", err)
