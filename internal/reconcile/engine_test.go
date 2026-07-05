@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
 	admin "google.golang.org/api/admin/directory/v1"
+	"google.golang.org/api/googleapi"
 )
 
 // --- fakes ---
@@ -39,7 +41,9 @@ type fakeDir struct {
 	suspended   []string
 	reactivd    []string
 	pwReset     []string
-	googleUsers []*admin.User // seeded return value for ListUsers, snapshot tests only
+	googleUsers []*admin.User     // seeded return value for ListUsers, snapshot tests only
+	createErr   error             // if set, CreateUser returns it without recording a create
+	lookupID    map[string]string // email -> id returned by LookupUserID (adoption path)
 }
 
 func newFakeDir() *fakeDir { return &fakeDir{exists: map[string]bool{}} }
@@ -47,9 +51,20 @@ func newFakeDir() *fakeDir { return &fakeDir{exists: map[string]bool{}} }
 func (f *fakeDir) CreateUser(_ context.Context, _, _, email, _, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return "", f.createErr
+	}
 	f.exists[email] = true
 	f.created = append(f.created, email)
 	return "gid-" + email, nil
+}
+func (f *fakeDir) LookupUserID(_ context.Context, email string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.lookupID[email]; ok {
+		return id, nil
+	}
+	return "", fmt.Errorf("no such user %s", email)
 }
 func (f *fakeDir) SetPassword(_ context.Context, email, _ string) error {
 	f.mu.Lock()
@@ -91,19 +106,32 @@ func (f *fakeMail) SendWelcome(_ context.Context, to, _, _ string) error {
 }
 
 type fakeDoor struct {
-	mu          sync.Mutex
-	created     []string
-	policies    []string
-	deactivated []string
-	reactivated []string
-	unifiUsers  []unifi.User // seeded return value for ListUsers, snapshot tests only
+	mu           sync.Mutex
+	created      []string
+	policies     []string
+	deactivated  []string
+	reactivated  []string
+	unifiUsers   []unifi.User      // seeded return value for ListUsers, snapshot tests only
+	createErr    error             // if set, CreateUser returns it without recording a create
+	usersByEmail map[string]string // email -> id returned by FindUserByEmail (adoption path)
 }
 
 func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return "", f.createErr
+	}
 	f.created = append(f.created, email)
 	return "uid-" + email, nil
+}
+func (f *fakeDoor) FindUserByEmail(_ context.Context, email string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.usersByEmail[email]; ok {
+		return id, true, nil
+	}
+	return "", false, nil
 }
 func (f *fakeDoor) AssignPolicy(_ context.Context, _, policyID string) error {
 	f.mu.Lock()
@@ -339,5 +367,97 @@ func TestReconcile_RetriesPendingWelcome(t *testing.T) {
 	row, _ := st.GetByEmail(ctx, "jsmith@cfmakers.com")
 	if !row.WelcomeSent {
 		t.Errorf("welcome should now be marked sent")
+	}
+}
+
+// A Google create that conflicts (a prior, lost-response create already succeeded)
+// must adopt the existing account, not fail — otherwise no row is stored and the
+// next pass provisions jsmith2, orphaning the first account (issue #25).
+func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir := newFakeDir()
+	dir.createErr = &googleapi.Error{Code: 409, Message: "Entity already exists."}
+	dir.lookupID = map[string]string{"jsmith@cfmakers.com": "gid-existing"}
+	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Provisioned != 1 {
+		t.Errorf("provisioned = %d, want 1 (conflict must be adopted, not failed)", sum.Provisioned)
+	}
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("member not persisted after adoption: %v", err)
+	}
+	if row.GoogleUserID != "gid-existing" {
+		t.Errorf("google user id = %q, want adopted gid-existing", row.GoogleUserID)
+	}
+}
+
+// Same hazard on the UniFi side: a create conflict adopts the existing door user
+// found by personal email rather than failing.
+func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	door := &fakeDoor{
+		createErr:    &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
+		usersByEmail: map[string]string{"jane@personal.com": "uid-existing"},
+	}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("member not persisted: %v", err)
+	}
+	if row.UnifiUserID != "uid-existing" {
+		t.Errorf("unifi user id = %q, want adopted uid-existing", row.UnifiUserID)
+	}
+}
+
+// A permanent (non-transient) 4xx from a create must not be retried into an
+// adoption or a success — it fails the member and counts an error.
+func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir := newFakeDir()
+	dir.createErr = &googleapi.Error{Code: 400, Message: "Invalid Input"}
+	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Provisioned != 0 {
+		t.Errorf("provisioned = %d, want 0", sum.Provisioned)
+	}
+	if sum.Errors != 1 {
+		t.Errorf("errors = %d, want 1", sum.Errors)
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); err == nil {
+		t.Errorf("no member row should be stored on permanent failure")
 	}
 }

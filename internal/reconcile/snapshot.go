@@ -11,6 +11,7 @@ import (
 	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/unifi"
+	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // snapshot rebuilds the cached cross-system status the web dashboard reads:
@@ -54,7 +55,9 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		}
 	}
 
-	googleUsers, err := e.dir.ListUsers(ctx)
+	googleUsers, err := retry(ctx, e.log, "google.ListUsers", func() ([]*admin.User, error) {
+		return e.dir.ListUsers(ctx)
+	})
 	if err != nil {
 		e.log.Error("snapshot: list google users failed", "err", err)
 		sum.Errors++
@@ -72,7 +75,9 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		}
 	}
 
-	unifiUsers, err := e.door.ListUsers(ctx)
+	unifiUsers, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+		return e.door.ListUsers(ctx)
+	})
 	if err != nil {
 		e.log.Error("snapshot: list unifi users failed", "err", err)
 		sum.Errors++

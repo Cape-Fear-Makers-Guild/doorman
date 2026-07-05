@@ -89,6 +89,18 @@ func (s *Services) UserExists(ctx context.Context, email string) (bool, error) {
 	return false, fmt.Errorf("get user %s: %w", email, err)
 }
 
+// LookupUserID returns the immutable Directory user id for an email. Used to adopt
+// an account after a create returns 409 Conflict (a prior, lost-response create
+// already succeeded). A 404 surfaces as a wrapped error so the caller can tell
+// "not found" apart from success.
+func (s *Services) LookupUserID(ctx context.Context, email string) (string, error) {
+	u, err := s.Directory.Users.Get(email).Context(ctx).Do()
+	if err != nil {
+		return "", fmt.Errorf("lookup user %s: %w", email, err)
+	}
+	return u.Id, nil
+}
+
 // ListUsers returns all users in the domain, paginating automatically.
 func (s *Services) ListUsers(ctx context.Context) ([]*admin.User, error) {
 	var users []*admin.User

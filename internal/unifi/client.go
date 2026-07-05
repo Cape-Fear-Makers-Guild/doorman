@@ -175,6 +175,27 @@ func (c *HTTPClient) ListUsers(ctx context.Context) ([]User, error) {
 	}
 }
 
+// FindUserByEmail returns the id of the door user whose email matches (case-
+// insensitively), and whether one was found. Used to adopt an existing account
+// after CreateUser returns a conflict (a prior, lost-response create already
+// succeeded). Matching is skipped for an empty email, which cannot be adopted.
+func (c *HTTPClient) FindUserByEmail(ctx context.Context, email string) (string, bool, error) {
+	if email == "" {
+		return "", false, nil
+	}
+	users, err := c.ListUsers(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	want := strings.ToLower(email)
+	for _, u := range users {
+		if strings.ToLower(u.Email) == want {
+			return u.ID, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 // IsAPIError reports whether err is a server-side UniFi APIError (as opposed to a
 // transport/connection error). Doctor treats the former as "reached the console".
 func IsAPIError(err error) bool {

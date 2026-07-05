@@ -9,6 +9,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -36,6 +37,9 @@ type Directory interface {
 	SuspendUser(ctx context.Context, email string) error
 	Reactivate(ctx context.Context, email string) error
 	UserExists(ctx context.Context, email string) (bool, error)
+	// LookupUserID returns the immutable id for an email; used to adopt an existing
+	// account after CreateUser returns a 409 conflict.
+	LookupUserID(ctx context.Context, email string) (string, error)
 	// ListUsers returns every domain user; used only by the read-only dashboard
 	// snapshot step, never during provisioning/deprovisioning.
 	ListUsers(ctx context.Context) ([]*admin.User, error)
@@ -52,6 +56,9 @@ type DoorAccess interface {
 	AssignPolicy(ctx context.Context, userID, policyID string) error
 	Deactivate(ctx context.Context, userID string) error
 	Reactivate(ctx context.Context, userID string) error
+	// FindUserByEmail returns the id of a door user by email and whether one was
+	// found; used to adopt an existing account after CreateUser returns a conflict.
+	FindUserByEmail(ctx context.Context, email string) (string, bool, error)
 	// ListUsers returns every door user; used only by the read-only dashboard
 	// snapshot step, never during provisioning/deprovisioning.
 	ListUsers(ctx context.Context) ([]unifi.User, error)
@@ -116,7 +123,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 	start := e.opt.Now()
 	var sum Summary
 
-	orders, err := e.wix.ListEntitlementOrders(ctx)
+	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
+		return e.wix.ListEntitlementOrders(ctx)
+	})
 	if err != nil {
 		return sum, err // can't reconcile without the source of truth
 	}
@@ -201,7 +210,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 // after the Google account exists so a later crash leaves a recoverable state.
 // Returns true on success.
 func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) bool {
-	wm, err := e.wix.GetMember(ctx, wixID)
+	wm, err := retry(ctx, e.log, "wix.GetMember", func() (wix.Member, error) {
+		return e.wix.GetMember(ctx, wixID)
+	})
 	if err != nil {
 		e.log.Error("get wix member failed", "wix_member_id", wixID, "err", err)
 		return false
@@ -221,9 +232,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	}
 
 	// Google first; persist immediately after so a crash can't orphan the account.
-	googleID, err := retry(ctx, e.log, "google.CreateUser", func() (string, error) {
-		return e.dir.CreateUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
-	})
+	googleID, err := e.createGoogleUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
 	if err != nil {
 		e.log.Error("create google user failed", "email", email, "err", err)
 		return false
@@ -256,6 +265,55 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	return true
 }
 
+// createGoogleUser creates the Workspace account, adopting an existing one on a 409
+// conflict. A conflict means a prior create already succeeded server-side but its
+// response was lost; without adoption the retry fails, no row is stored, and the
+// next pass provisions a fresh username (jsmith2) — orphaning the first account.
+func (e *Engine) createGoogleUser(ctx context.Context, first, last, email, tempPW, personal string) (string, error) {
+	id, err := retry(ctx, e.log, "google.CreateUser", func() (string, error) {
+		return e.dir.CreateUser(ctx, first, last, email, tempPW, personal)
+	})
+	if err == nil {
+		return id, nil
+	}
+	if !isConflict(err) {
+		return "", err
+	}
+	existing, lookErr := e.dir.LookupUserID(ctx, email)
+	if lookErr != nil {
+		return "", fmt.Errorf("adopt google user %s after create conflict: %w", email, lookErr)
+	}
+	e.log.Warn("adopted existing google account after create conflict",
+		"email", email, "google_user_id", existing)
+	return existing, nil
+}
+
+// createUnifiUser creates the door user, adopting an existing one on a conflict —
+// same lost-response hazard as createGoogleUser. Adoption keys on the personal
+// email; a member without one (manual, no --personal-email) cannot be adopted and
+// the conflict surfaces as an error.
+func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string) (string, error) {
+	id, err := retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
+		return e.door.CreateUser(ctx, first, last, email)
+	})
+	if err == nil {
+		return id, nil
+	}
+	if !isConflict(err) {
+		return "", err
+	}
+	existing, found, lookErr := e.door.FindUserByEmail(ctx, email)
+	if lookErr != nil {
+		return "", fmt.Errorf("adopt unifi user %q after create conflict: %w", email, lookErr)
+	}
+	if !found {
+		return "", fmt.Errorf("unifi create conflict for %q but no matching user found: %w", email, err)
+	}
+	e.log.Warn("adopted existing unifi account after create conflict",
+		"email", email, "unifi_user_id", existing)
+	return existing, nil
+}
+
 // completeUnifi creates + policies the UniFi door user for a row that lacks one.
 // The door user's email is the member's personal email, not their Google/org
 // address: it's the one Wix carries, it's what the audit/dashboard cross-reference
@@ -269,9 +327,7 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 		e.log.Info("DRY RUN would create unifi user", "email", row.GoogleEmail)
 		return
 	}
-	unifiID, err := retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
-		return e.door.CreateUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
-	})
+	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	if err != nil {
 		e.log.Error("create unifi user failed", "email", row.GoogleEmail, "err", err)
 		sum.Errors++
@@ -308,12 +364,16 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member) bool {
 		e.log.Info("DRY RUN would reactivate", "email", row.GoogleEmail)
 		return true
 	}
-	if err := e.dir.Reactivate(ctx, row.GoogleEmail); err != nil {
+	if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
+		return e.dir.Reactivate(ctx, row.GoogleEmail)
+	}); err != nil {
 		e.log.Error("reactivate google failed", "email", row.GoogleEmail, "err", err)
 		return false
 	}
 	if row.UnifiUserID != "" {
-		if err := e.door.Reactivate(ctx, row.UnifiUserID); err != nil {
+		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
+			return e.door.Reactivate(ctx, row.UnifiUserID)
+		}); err != nil {
 			e.log.Error("reactivate unifi failed", "email", row.GoogleEmail, "err", err)
 			return false
 		}
@@ -331,12 +391,16 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member) bool {
 		e.log.Info("DRY RUN would deprovision", "email", row.GoogleEmail)
 		return true
 	}
-	if err := e.dir.SuspendUser(ctx, row.GoogleEmail); err != nil {
+	if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
+		return e.dir.SuspendUser(ctx, row.GoogleEmail)
+	}); err != nil {
 		e.log.Error("suspend google failed", "email", row.GoogleEmail, "err", err)
 		return false
 	}
 	if row.UnifiUserID != "" {
-		if err := e.door.Deactivate(ctx, row.UnifiUserID); err != nil {
+		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {
+			return e.door.Deactivate(ctx, row.UnifiUserID)
+		}); err != nil {
 			e.log.Error("deactivate unifi failed", "email", row.GoogleEmail, "err", err)
 			return false
 		}
