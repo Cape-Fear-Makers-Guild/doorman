@@ -16,22 +16,13 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/wix"
 )
-
-type entry struct {
-	memberID string
-	name     string
-	email    string
-	planName string
-	active   bool
-	err      error
-}
 
 func main() {
 	apiKey := os.Getenv("WIX_API_KEY")
@@ -68,73 +59,32 @@ func main() {
 	}
 	fmt.Println()
 
-	// Bucket by member: a member is entitled if ANY order passes IsEntitled.
-	// Keep the representative order that best explains their status.
-	type slot struct {
-		order    domain.Order
-		entitled bool
-	}
+	// --- 2. Resolve all member names/emails ---
 	now := time.Now()
-	byMember := make(map[string]slot)
-	for _, o := range orders {
-		entitled := reconcile.IsEntitled(o, now)
-		prev, exists := byMember[o.BuyerMemberID]
-		if !exists || (entitled && !prev.entitled) {
-			byMember[o.BuyerMemberID] = slot{order: o, entitled: entitled}
-		}
+	fmt.Println("==> resolving member(s)…")
+	members, err := audit.ResolveWixMembers(ctx, client, orders, func(o domain.Order) bool {
+		return reconcile.IsEntitled(o, now)
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
 	}
-
-	fmt.Printf("==> resolving %d unique member(s)…\n", len(byMember))
-
-	// --- 2. Resolve all member names in parallel ---
-	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		entries []entry
-		sem     = make(chan struct{}, 5)
-	)
-
-	for memberID, s := range byMember {
-		wg.Add(1)
-		go func(id string, s slot) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-
-			e := entry{
-				memberID: id,
-				planName: s.order.PlanName,
-				active:   s.entitled,
-			}
-			m, merr := client.GetMember(ctx, id)
-			if merr != nil {
-				e.err = merr
-			} else {
-				e.name = strings.TrimSpace(m.FirstName + " " + m.LastName)
-				e.email = m.PersonalEmail()
-			}
-
-			mu.Lock()
-			entries = append(entries, e)
-			mu.Unlock()
-		}(memberID, s)
-	}
-	wg.Wait()
+	fmt.Printf("    %d unique member(s)\n", len(members))
 
 	// --- 3. Print summary ---
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].active != entries[j].active {
-			return entries[i].active
+	sort.Slice(members, func(i, j int) bool {
+		if members[i].Entitled != members[j].Entitled {
+			return members[i].Entitled
 		}
-		return entries[i].name < entries[j].name
+		return members[i].Name < members[j].Name
 	})
 
-	var active, inactive []entry
-	for _, e := range entries {
-		if e.active {
-			active = append(active, e)
+	var active, inactive []audit.WixMember
+	for _, m := range members {
+		if m.Entitled {
+			active = append(active, m)
 		} else {
-			inactive = append(inactive, e)
+			inactive = append(inactive, m)
 		}
 	}
 
@@ -149,20 +99,16 @@ func main() {
 	printGroup(inactive)
 }
 
-func printGroup(entries []entry) {
-	if len(entries) == 0 {
+func printGroup(members []audit.WixMember) {
+	if len(members) == 0 {
 		fmt.Println("  (none)")
 		return
 	}
-	for _, e := range entries {
-		if e.err != nil {
-			fmt.Printf("  %-36s  [lookup failed: %v]\n", e.memberID, e.err)
-			continue
-		}
-		name := e.name
+	for _, m := range members {
+		name := m.Name
 		if strings.TrimSpace(name) == "" {
 			name = "(no name)"
 		}
-		fmt.Printf("  %-28s  %-36s  %s\n", name, e.email, e.planName)
+		fmt.Printf("  %-28s  %-36s  %s\n", name, m.Email, m.PlanName)
 	}
 }
