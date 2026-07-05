@@ -45,7 +45,7 @@ func run() error {
 	user := flag.String("user", "admin", "HTTP Basic Auth username")
 	pass := flag.String("pass", "", "HTTP Basic Auth password")
 	out := flag.String("out", "./screenshots", "directory to write PNGs into")
-	timeout := flag.Duration("timeout", 60*time.Second, "overall timeout")
+	timeout := flag.Duration("timeout", 180*time.Second, "overall timeout, covering all retry attempts")
 	flag.Parse()
 
 	if *pass == "" {
@@ -62,21 +62,43 @@ func run() error {
 		return fmt.Errorf("discover a member id: %w", err)
 	}
 
-	pages := []struct {
-		name string
-		path string
-	}{
+	pages := []page{
 		{"overview", "/"},
 		{"members", "/members"},
 		{"problems", "/problems"},
 	}
 	if memberID != "" {
-		pages = append(pages, struct{ name, path string }{"member-detail", "/members/" + memberID})
+		pages = append(pages, page{"member-detail", "/members/" + memberID})
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 
+	// Headless Chrome launch/navigation is occasionally flaky on loaded CI
+	// runners (slow websocket handshake, or the browser process crashing
+	// outright). Retry the whole capture with a fresh browser rather than
+	// trying to diagnose/resume a possibly-wedged one.
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		lastErr = captureAll(ctx, pages, *addr, authHeader, *out)
+		if lastErr == nil {
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "screenshot: attempt %d/%d failed: %v\n", attempt, maxAttempts, lastErr)
+	}
+	return fmt.Errorf("all %d attempts failed: %w", maxAttempts, lastErr)
+}
+
+type page struct {
+	name string
+	path string
+}
+
+// captureAll launches a fresh headless Chrome instance and screenshots every
+// page into it, so a failed attempt (crashed browser, wedged handshake) can't
+// leave later retries stuck reusing broken browser state.
+func captureAll(ctx context.Context, pages []page, addr, authHeader, out string) error {
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(ctx, append(
 		chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
@@ -86,6 +108,9 @@ func run() error {
 		// localhost server, not untrusted content, so disabling the sandbox here
 		// is the standard/expected tradeoff for headless Chrome in CI.
 		chromedp.Flag("no-sandbox", true),
+		// The chromedp default (20s) has been observed timing out on loaded CI
+		// runners even when Chrome eventually starts fine.
+		chromedp.WSURLReadTimeout(45*time.Second),
 	)...)
 	defer cancelAlloc()
 
@@ -94,7 +119,7 @@ func run() error {
 
 	for _, p := range pages {
 		var buf []byte
-		url := *addr + p.path
+		url := addr + p.path
 		err := chromedp.Run(browserCtx,
 			network.Enable(),
 			network.SetExtraHTTPHeaders(network.Headers{"Authorization": authHeader}),
@@ -107,7 +132,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", p.path, err)
 		}
-		dest := filepath.Join(*out, p.name+".png")
+		dest := filepath.Join(out, p.name+".png")
 		if err := os.WriteFile(dest, buf, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", dest, err)
 		}
