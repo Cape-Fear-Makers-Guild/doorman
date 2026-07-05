@@ -1,0 +1,10 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// badge renders a small pill. class/text are escaped by templ, so callers may
+// pass untrusted text (e.g. a Wix order status straight from the API).
+templ badge(class, text string) {
+	<span class={ "badge", "badge-" + class }>{ text }</span>
+}

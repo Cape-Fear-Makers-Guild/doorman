@@ -5,7 +5,6 @@ package web
 
 import (
 	"fmt"
-	"html/template"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -40,14 +39,6 @@ var problemLabelText = map[string]string{
 	"orphan_active_door":       "Orphan active door user",
 }
 
-var templateFuncs = template.FuncMap{
-	"ago":           ago,
-	"problemLabels": problemLabels,
-	"wixBadge":      wixBadge,
-	"googleBadge":   googleBadge,
-	"unifiBadge":    unifiBadge,
-}
-
 func problemLabels(codes []string) []string {
 	out := make([]string, 0, len(codes))
 	for _, c := range codes {
@@ -75,49 +66,47 @@ func ago(t time.Time) string {
 	}
 }
 
-func badge(class, text string) template.HTML {
-	return template.HTML(fmt.Sprintf(`<span class="badge badge-%s">%s</span>`,
-		template.HTMLEscapeString(class), template.HTMLEscapeString(text)))
-}
-
-func wixBadge(v memberView) template.HTML {
+// wixBadge, googleBadge, and unifiBadge return the (class, text) pair for the
+// badge templ component. Keeping the decision logic as plain Go — rather than
+// building markup here — keeps it unit-testable independent of rendering.
+func wixBadge(v memberView) (class, text string) {
 	if v.Member.ManagedBy == domain.ManagedByManual {
-		return badge("muted", "N/A (manual)")
+		return "muted", "N/A (manual)"
 	}
 	if !v.HasStatus {
-		return badge("muted", "unknown")
+		return "muted", "unknown"
 	}
 	if !v.Status.WixEntitled {
 		status := v.Status.WixOrderStatus
 		if status == "" {
 			status = "unentitled"
 		}
-		return badge("bad", status)
+		return "bad", status
 	}
 	for _, p := range v.Status.Problems {
 		if p == "wix_ending_soon" {
-			return badge("warn", "ending soon")
+			return "warn", "ending soon"
 		}
 	}
-	return badge("ok", "active")
+	return "ok", "active"
 }
 
-func googleBadge(v memberView) template.HTML {
+func googleBadge(v memberView) (class, text string) {
 	if !v.HasStatus || !v.Status.GoogleExists {
-		return badge("muted", "none")
+		return "muted", "none"
 	}
 	if v.Status.GoogleSuspended {
-		return badge("bad", "suspended")
+		return "bad", "suspended"
 	}
-	return badge("ok", "active")
+	return "ok", "active"
 }
 
-func unifiBadge(v memberView) template.HTML {
+func unifiBadge(v memberView) (class, text string) {
 	if !v.HasStatus || !v.Status.UnifiExists {
-		return badge("muted", "none")
+		return "muted", "none"
 	}
 	if v.Status.UnifiStatus != unifi.StatusActive {
-		return badge("bad", "deactivated")
+		return "bad", "deactivated"
 	}
-	return badge("ok", "active")
+	return "ok", "active"
 }

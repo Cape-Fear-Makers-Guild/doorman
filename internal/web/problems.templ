@@ -1,0 +1,49 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import "strconv"
+
+templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup) {
+	@layout("doorman — problems", "problems") {
+		<h1>Problems</h1>
+
+		<h2>Member issues</h2>
+		for _, g := range memberGroups {
+			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+			<table>
+				<tr><th>Name</th><th>Email</th></tr>
+				for _, e := range g.Entries {
+					<tr>
+						<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>{ e.Name }</a></td>
+						<td>{ e.Email }</td>
+					</tr>
+				}
+			</table>
+		}
+		if len(memberGroups) == 0 {
+			<p class="empty">none</p>
+		}
+
+		<h2>Unmatched / orphan entries</h2>
+		<p class="muted">Entries found on Wix, Google, or UniFi with no correlating Doorman member row.</p>
+		for _, g := range unmatchedGroups {
+			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+			<table>
+				<tr><th>Source</th><th>Name</th><th>Email</th><th>Detail</th></tr>
+				for _, e := range g.Entries {
+					<tr>
+						<td>{ e.Source }</td>
+						<td>{ e.Label }</td>
+						<td>{ e.Email }</td>
+						<td>{ e.Detail }</td>
+					</tr>
+				}
+			</table>
+		}
+		if len(unmatchedGroups) == 0 {
+			<p class="empty">none</p>
+		}
+	}
+}

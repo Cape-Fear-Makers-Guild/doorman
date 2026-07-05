@@ -1,0 +1,62 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import "strconv"
+
+templ MemberPage(v memberView) {
+	@layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
+		<h1>{ v.Member.FirstName } { v.Member.LastName }</h1>
+		<p class="muted">{ v.Member.ManagedBy } · { v.Member.Status } · created { v.Member.CreatedAt.Local().Format("2006-01-02") }</p>
+		<table>
+			<tr><th>Google email</th><td>{ v.Member.GoogleEmail }</td></tr>
+			<tr><th>Personal email</th><td>{ v.Member.PersonalEmail }</td></tr>
+			<tr><th>Plan</th><td>{ v.Status.WixPlanName }</td></tr>
+			<tr>
+				<th>Wix</th>
+				<td>
+					@badge(wixBadge(v))
+					if v.Status.WixEndDate != nil {
+						<span class="muted">(ends { v.Status.WixEndDate.Local().Format("2006-01-02") })</span>
+					}
+				</td>
+			</tr>
+			<tr><th>Google</th><td>@badge(googleBadge(v))</td></tr>
+			<tr>
+				<th>UniFi</th>
+				<td>
+					@badge(unifiBadge(v))
+					if v.Status.UnifiExists {
+						<span class="muted">
+							— PIN:{ strconv.FormatBool(v.Status.UnifiHasPIN) }
+							NFC:{ strconv.FormatBool(v.Status.UnifiHasNFC) }
+							TouchPass:{ strconv.FormatBool(v.Status.UnifiHasTouchPass) }
+							Policy:{ strconv.FormatBool(v.Status.UnifiHasPolicy) }
+						</span>
+					}
+				</td>
+			</tr>
+			<tr><th>Welcome sent</th><td>{ strconv.FormatBool(v.Member.WelcomeSent) }</td></tr>
+			<tr>
+				<th>Last snapshot</th>
+				<td>
+					if v.HasStatus {
+						{ ago(v.Status.SnapshotAt) } ago
+					} else {
+						<span class="muted">none yet</span>
+					}
+				</td>
+			</tr>
+		</table>
+
+		if len(v.Status.Problems) > 0 {
+			<h2>Problems</h2>
+			<ul>
+				for _, label := range problemLabels(v.Status.Problems) {
+					<li>{ label }</li>
+				}
+			</ul>
+		}
+	}
+}

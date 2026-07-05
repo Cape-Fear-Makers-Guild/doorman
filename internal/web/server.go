@@ -12,14 +12,20 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"embed"
-	"html/template"
 	"net/http"
+
+	"github.com/a-h/templ"
 
 	"github.com/cfmakers/doorman/internal/store"
 )
 
-//go:embed templates/*.html
-var templateFS embed.FS
+// static/htmx.min.js is vendored from htmx v2.0.4
+// (https://raw.githubusercontent.com/bigskysoftware/htmx/v2.0.4/dist/htmx.min.js,
+// sha256 e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447), not
+// pulled from a CDN — this is a self-hosted, possibly air-gapped door system.
+//
+//go:embed static/*
+var staticFS embed.FS
 
 // Config configures the dashboard HTTP server.
 type Config struct {
@@ -34,26 +40,35 @@ type Config struct {
 type Server struct {
 	store store.Store
 	cfg   Config
-	tmpl  *template.Template
 }
 
-// New builds a Server. The template set is parsed once at startup.
+// New builds a Server.
 func New(st store.Store, cfg Config) (*Server, error) {
-	tmpl, err := template.New("").Funcs(templateFuncs).ParseFS(templateFS, "templates/*.html")
-	if err != nil {
-		return nil, err
-	}
-	return &Server{store: st, cfg: cfg, tmpl: tmpl}, nil
+	return &Server{store: st, cfg: cfg}, nil
 }
 
 // Handler returns the auth-wrapped HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleOverview)
+	mux.HandleFunc("GET /overview/panel", s.handleOverviewPanel)
 	mux.HandleFunc("GET /members", s.handleMembers)
+	mux.HandleFunc("GET /members/rows", s.handleMemberRows)
 	mux.HandleFunc("GET /members/{id}", s.handleMemberDetail)
 	mux.HandleFunc("GET /problems", s.handleProblems)
+	mux.Handle("GET /static/", staticHandler())
 	return s.basicAuth(mux)
+}
+
+// staticHandler serves the embedded static assets (currently just vendored
+// htmx) with a long, immutable cache lifetime — the file path only ever
+// changes by bumping the pinned version in this package.
+func staticHandler() http.Handler {
+	fileServer := http.FileServerFS(staticFS)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		fileServer.ServeHTTP(w, r)
+	})
 }
 
 // basicAuth gates every request with a single shared username/password, compared
@@ -74,13 +89,13 @@ func (s *Server) basicAuth(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
 	// Render into a buffer first: a mid-render failure would otherwise emit
 	// partial HTML plus an implicit 200, and the following http.Error would then
 	// try (and fail) to set a second status. Buffering keeps the response clean —
 	// either the whole page or a clean 500, never a half-written 200.
 	var buf bytes.Buffer
-	if err := s.tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+	if err := c.Render(r.Context(), &buf); err != nil {
 		http.Error(w, "render error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

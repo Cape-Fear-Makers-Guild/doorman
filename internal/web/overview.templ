@@ -1,0 +1,73 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+templ OverviewPage(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
+	@layout("doorman — overview", "overview") {
+		<h1>Overview</h1>
+		@OverviewPanel(lastRun, runs, problemCount, unmatchedCount)
+	}
+}
+
+// OverviewPanel is the auto-refreshing fragment: it re-fetches and swaps
+// itself in place every 30s, so it must carry its own hx-* attributes.
+templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
+	<div id="overview-panel" hx-get="/overview/panel" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML">
+		if lastRun != nil {
+			<div class="tiles">
+				<div class="tile"><div class="n">{ strconv.Itoa(lastRun.Entitled) }</div><div class="l">entitled</div></div>
+				<div class="tile"><div class="n">{ strconv.Itoa(problemCount) }</div><div class="l">problems flagged</div></div>
+				<div class="tile"><div class="n">{ strconv.Itoa(unmatchedCount) }</div><div class="l">unmatched entries</div></div>
+				<div class="tile"><div class="n">{ strconv.Itoa(lastRun.Errors) }</div><div class="l">errors (last pass)</div></div>
+			</div>
+			<p class="muted">Last pass { ago(lastRun.StartedAt) } ago, took { lastRun.Duration.String() }{ dryRunSuffix(lastRun.DryRun) }.</p>
+		} else {
+			<p class="muted">No reconcile pass has completed yet.</p>
+		}
+
+		<h2>Recent runs</h2>
+		<table>
+			<tr><th>Started</th><th>Entitled</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
+			for _, run := range runs {
+				<tr>
+					<td>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</td>
+					<td>{ strconv.Itoa(run.Entitled) }</td>
+					<td>{ strconv.Itoa(run.Provisioned) }</td>
+					<td>{ strconv.Itoa(run.Reactivated) }</td>
+					<td>{ strconv.Itoa(run.Suspended) }</td>
+					<td>{ strconv.Itoa(run.WelcomeSent) }</td>
+					<td>
+						if run.Errors > 0 {
+							@badge("bad", strconv.Itoa(run.Errors))
+						} else {
+							{ "0" }
+						}
+					</td>
+					<td>
+						if run.DryRun {
+							@badge("muted", "dry-run")
+						}
+					</td>
+				</tr>
+			}
+			if len(runs) == 0 {
+				<tr><td colspan="8" class="empty">none yet</td></tr>
+			}
+		</table>
+	</div>
+}
+
+// dryRunSuffix is the trailing " — dry run" note on the last-pass summary line.
+func dryRunSuffix(dryRun bool) string {
+	if dryRun {
+		return " — dry run"
+	}
+	return ""
+}

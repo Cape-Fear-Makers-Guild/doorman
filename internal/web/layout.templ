@@ -1,5 +1,47 @@
-{{define "style"}}
-<style>
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// layout is the base document every page shares: doctype, head (title, style,
+// htmx), nav header, and a main slot for the page body.
+templ layout(title, active string) {
+	<!doctype html>
+	<html>
+		<head>
+			<meta charset="utf-8"/>
+			<title>{ title }</title>
+			@style()
+			<script src="/static/htmx.min.js"></script>
+		</head>
+		<body>
+			@nav(active)
+			<main>
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+templ nav(active string) {
+	<header>
+		<strong>doorman</strong>
+		@navLink("/", "Overview", active == "overview")
+		@navLink("/members", "Members", active == "members")
+		@navLink("/problems", "Problems", active == "problems")
+	</header>
+}
+
+templ navLink(href, label string, isActive bool) {
+	if isActive {
+		<a href={ templ.URL(href) } class="active">{ label }</a>
+	} else {
+		<a href={ templ.URL(href) }>{ label }</a>
+	}
+}
+
+templ style() {
+	<style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f6f7f9; color: #1a1a1a; }
@@ -26,14 +68,5 @@
   a.rowlink { color: inherit; text-decoration: none; }
   a.rowlink:hover { text-decoration: underline; }
   .empty { color: rgba(127,127,127,1); padding: .75rem 0; }
-</style>
-{{end}}
-
-{{define "nav"}}
-<header>
-  <strong>doorman</strong>
-  <a href="/">Overview</a>
-  <a href="/members">Members</a>
-  <a href="/problems">Problems</a>
-</header>
-{{end}}
+	</style>
+}

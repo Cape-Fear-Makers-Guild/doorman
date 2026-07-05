@@ -6,6 +6,7 @@ package web
 import (
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
 )
@@ -36,40 +37,51 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	return views, nil
 }
 
-func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+// overviewData loads everything the overview page (and its auto-refreshing
+// panel fragment) needs.
+func (s *Server) overviewData(r *http.Request) (lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int, err error) {
 	ctx := r.Context()
-	runs, err := s.store.ListReconcileRuns(ctx, 20)
+	runs, err = s.store.ListReconcileRuns(ctx, 20)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return nil, nil, 0, 0, err
 	}
 	statuses, err := s.store.ListMemberStatus(ctx)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+		return nil, nil, 0, 0, err
 	}
 	unmatched, err := s.store.ListUnmatched(ctx)
+	if err != nil {
+		return nil, nil, 0, 0, err
+	}
+
+	for _, st := range statuses {
+		problemCount += len(st.Problems)
+	}
+	if len(runs) > 0 {
+		lastRun = &runs[0]
+	}
+	return lastRun, runs, problemCount, len(unmatched), nil
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	lastRun, runs, problemCount, unmatchedCount, err := s.overviewData(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.render(w, r, OverviewPage(lastRun, runs, problemCount, unmatchedCount))
+}
 
-	problemCount := 0
-	for _, st := range statuses {
-		problemCount += len(st.Problems)
+// handleOverviewPanel serves the fragment the overview page polls every 30s
+// (see OverviewPanel's hx-trigger) to refresh the tiles and recent-run table
+// in place.
+func (s *Server) handleOverviewPanel(w http.ResponseWriter, r *http.Request) {
+	lastRun, runs, problemCount, unmatchedCount, err := s.overviewData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-
-	var lastRun *domain.ReconcileRun
-	if len(runs) > 0 {
-		lastRun = &runs[0]
-	}
-
-	s.render(w, "overview.html", struct {
-		LastRun        *domain.ReconcileRun
-		Runs           []domain.ReconcileRun
-		ProblemCount   int
-		UnmatchedCount int
-	}{lastRun, runs, problemCount, len(unmatched)})
+	s.render(w, r, OverviewPanel(lastRun, runs, problemCount, unmatchedCount))
 }
 
 func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
@@ -78,7 +90,30 @@ func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, "members.html", struct{ Members []memberView }{views})
+	s.render(w, r, MembersPage(views))
+}
+
+// handleMemberRows serves the live-search fragment: the members page's search
+// box issues hx-get requests here on every keystroke and swaps the result
+// into the table body (see MembersPage/MemberRows).
+func (s *Server) handleMemberRows(w http.ResponseWriter, r *http.Request) {
+	views, err := s.memberViews(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	if q != "" {
+		filtered := views[:0:0]
+		for _, v := range views {
+			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Status.WixPlanName)
+			if strings.Contains(haystack, q) {
+				filtered = append(filtered, v)
+			}
+		}
+		views = filtered
+	}
+	s.render(w, r, MemberRows(views, "no members match"))
 }
 
 func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +125,7 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, v := range views {
 		if v.Member.ID == id {
-			s.render(w, "member.html", v)
+			s.render(w, r, MemberPage(v))
 			return
 		}
 	}
@@ -169,8 +204,5 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		unmatchedGroups = append(unmatchedGroups, unmatchedGroup{Label: g.label, Entries: unmatchedByCode[g.code]})
 	}
 
-	s.render(w, "problems.html", struct {
-		MemberGroups    []problemGroup
-		UnmatchedGroups []unmatchedGroup
-	}{memberGroups, unmatchedGroups})
+	s.render(w, r, ProblemsPage(memberGroups, unmatchedGroups))
 }

@@ -4,6 +4,8 @@
 package web
 
 import (
+	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -53,10 +55,14 @@ func TestProblemLabels(t *testing.T) {
 }
 
 func TestBadge_EscapesUntrustedText(t *testing.T) {
-	// The badge helper returns template.HTML (marked safe), so it MUST escape its
-	// inputs itself — otherwise an attacker-controlled status string would inject
-	// markup straight into the page.
-	got := string(badge(`x" onmouseover="alert(1)`, `<script>alert(1)</script>`))
+	// wixBadge/googleBadge/unifiBadge can hand the badge component
+	// attacker-controlled text (e.g. a raw Wix order status) — templ must
+	// escape it at render time, since badge() builds no markup itself.
+	var buf bytes.Buffer
+	if err := badge(`x" onmouseover="alert(1)`, `<script>alert(1)</script>`).Render(context.Background(), &buf); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	got := buf.String()
 	if strings.Contains(got, "<script>") {
 		t.Errorf("badge did not escape text: %q", got)
 	}
@@ -71,19 +77,22 @@ func TestBadge_EscapesUntrustedText(t *testing.T) {
 func TestWixBadge(t *testing.T) {
 	end := time.Now()
 	tests := []struct {
-		name string
-		v    memberView
-		want string
+		name      string
+		v         memberView
+		wantClass string
+		wantText  string
 	}{
 		{
-			name: "manual member",
-			v:    memberView{Member: &domain.Member{ManagedBy: domain.ManagedByManual}},
-			want: "N/A (manual)",
+			name:      "manual member",
+			v:         memberView{Member: &domain.Member{ManagedBy: domain.ManagedByManual}},
+			wantClass: "muted",
+			wantText:  "N/A (manual)",
 		},
 		{
-			name: "no snapshot yet",
-			v:    memberView{Member: &domain.Member{ManagedBy: domain.ManagedByWix}, HasStatus: false},
-			want: "unknown",
+			name:      "no snapshot yet",
+			v:         memberView{Member: &domain.Member{ManagedBy: domain.ManagedByWix}, HasStatus: false},
+			wantClass: "muted",
+			wantText:  "unknown",
 		},
 		{
 			name: "unentitled with order status",
@@ -92,7 +101,8 @@ func TestWixBadge(t *testing.T) {
 				HasStatus: true,
 				Status:    domain.MemberStatus{WixEntitled: false, WixOrderStatus: "CANCELED"},
 			},
-			want: "CANCELED",
+			wantClass: "bad",
+			wantText:  "CANCELED",
 		},
 		{
 			name: "unentitled with no order status",
@@ -101,7 +111,8 @@ func TestWixBadge(t *testing.T) {
 				HasStatus: true,
 				Status:    domain.MemberStatus{WixEntitled: false},
 			},
-			want: "unentitled",
+			wantClass: "bad",
+			wantText:  "unentitled",
 		},
 		{
 			name: "entitled ending soon",
@@ -110,7 +121,8 @@ func TestWixBadge(t *testing.T) {
 				HasStatus: true,
 				Status:    domain.MemberStatus{WixEntitled: true, WixEndDate: &end, Problems: []string{"wix_ending_soon"}},
 			},
-			want: "ending soon",
+			wantClass: "warn",
+			wantText:  "ending soon",
 		},
 		{
 			name: "entitled active",
@@ -119,13 +131,15 @@ func TestWixBadge(t *testing.T) {
 				HasStatus: true,
 				Status:    domain.MemberStatus{WixEntitled: true},
 			},
-			want: "active",
+			wantClass: "ok",
+			wantText:  "active",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := string(wixBadge(tt.v)); !strings.Contains(got, tt.want) {
-				t.Errorf("wixBadge = %q, want it to contain %q", got, tt.want)
+			class, text := wixBadge(tt.v)
+			if class != tt.wantClass || text != tt.wantText {
+				t.Errorf("wixBadge = (%q, %q), want (%q, %q)", class, text, tt.wantClass, tt.wantText)
 			}
 		})
 	}
@@ -133,19 +147,21 @@ func TestWixBadge(t *testing.T) {
 
 func TestGoogleBadge(t *testing.T) {
 	tests := []struct {
-		name string
-		v    memberView
-		want string
+		name      string
+		v         memberView
+		wantClass string
+		wantText  string
 	}{
-		{"no status", memberView{}, "none"},
-		{"exists false", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: false}}, "none"},
-		{"suspended", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true, GoogleSuspended: true}}, "suspended"},
-		{"active", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true}}, "active"},
+		{"no status", memberView{}, "muted", "none"},
+		{"exists false", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: false}}, "muted", "none"},
+		{"suspended", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true, GoogleSuspended: true}}, "bad", "suspended"},
+		{"active", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true}}, "ok", "active"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := string(googleBadge(tt.v)); !strings.Contains(got, tt.want) {
-				t.Errorf("googleBadge = %q, want it to contain %q", got, tt.want)
+			class, text := googleBadge(tt.v)
+			if class != tt.wantClass || text != tt.wantText {
+				t.Errorf("googleBadge = (%q, %q), want (%q, %q)", class, text, tt.wantClass, tt.wantText)
 			}
 		})
 	}
@@ -153,19 +169,21 @@ func TestGoogleBadge(t *testing.T) {
 
 func TestUnifiBadge(t *testing.T) {
 	tests := []struct {
-		name string
-		v    memberView
-		want string
+		name      string
+		v         memberView
+		wantClass string
+		wantText  string
 	}{
-		{"no status", memberView{}, "none"},
-		{"exists false", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: false}}, "none"},
-		{"deactivated", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: true, UnifiStatus: "DEACTIVATED"}}, "deactivated"},
-		{"active", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: true, UnifiStatus: unifi.StatusActive}}, "active"},
+		{"no status", memberView{}, "muted", "none"},
+		{"exists false", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: false}}, "muted", "none"},
+		{"deactivated", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: true, UnifiStatus: "DEACTIVATED"}}, "bad", "deactivated"},
+		{"active", memberView{HasStatus: true, Status: domain.MemberStatus{UnifiExists: true, UnifiStatus: unifi.StatusActive}}, "ok", "active"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := string(unifiBadge(tt.v)); !strings.Contains(got, tt.want) {
-				t.Errorf("unifiBadge = %q, want it to contain %q", got, tt.want)
+			class, text := unifiBadge(tt.v)
+			if class != tt.wantClass || text != tt.wantText {
+				t.Errorf("unifiBadge = (%q, %q), want (%q, %q)", class, text, tt.wantClass, tt.wantText)
 			}
 		})
 	}

@@ -100,6 +100,39 @@ func TestHandleOverview_CountsProblems(t *testing.T) {
 	}
 }
 
+func TestHandleMemberRows_FiltersServerSide(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	for _, m := range []*domain.Member{
+		{WixMemberID: "wix-1", GoogleEmail: "jane@cfmakers.com", GoogleUserID: "g1", FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
+		{WixMemberID: "wix-2", GoogleEmail: "bob@cfmakers.com", GoogleUserID: "g2", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
+	} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	status, body := getBody(t, ts.URL, "/members/rows?q=jane")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !contains(body, "Jane Smith") {
+		t.Errorf("/members/rows?q=jane missing match; body:\n%s", body)
+	}
+	if contains(body, "Bob Jones") {
+		t.Errorf("/members/rows?q=jane should exclude non-matches; body:\n%s", body)
+	}
+
+	status, body = getBody(t, ts.URL, "/members/rows?q=zzz")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !contains(body, "no members match") {
+		t.Errorf("/members/rows?q=zzz should render the empty state; body:\n%s", body)
+	}
+}
+
 // contains is a tiny substring helper (avoids pulling strings into every assert).
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {

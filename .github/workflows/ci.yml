@@ -20,6 +20,19 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+  templ-drift:
+    name: templ generate drift check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate templ components
+        run: go tool templ generate ./...
+      - name: Fail if generated code is out of date
+        run: git diff --exit-code
+
   test:
     name: Test
     runs-on: ubuntu-latest

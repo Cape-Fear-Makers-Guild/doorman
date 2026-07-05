@@ -1,0 +1,60 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+templ MembersPage(members []memberView) {
+	@layout("doorman — members", "members") {
+		<h1>Members ({ strconv.Itoa(len(members)) })</h1>
+		<input
+			type="search"
+			name="q"
+			placeholder="search name, email, plan…"
+			hx-get="/members/rows"
+			hx-trigger="input changed delay:250ms, search"
+			hx-target="#members-body"
+			hx-include="this"
+		/>
+		<table id="members">
+			<tr><th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th><th>Problems</th></tr>
+			<tbody id="members-body">
+				@MemberRows(members, "no members yet")
+			</tbody>
+		</table>
+	}
+}
+
+// MemberRows is the live-search fragment swapped into #members-body on every
+// keystroke (see the hx-get on the search box in MembersPage above) and used
+// as-is for the initial full-page render.
+templ MemberRows(members []memberView, empty string) {
+	for _, v := range members {
+		<tr>
+			<td>
+				<a class="rowlink" href={ templ.URL("/members/" + v.Member.ID) }>{ v.Member.FirstName } { v.Member.LastName }</a>
+				if v.Member.ManagedBy == domain.ManagedByManual {
+					@badge("muted", "manual")
+				}
+			</td>
+			<td>{ v.Member.GoogleEmail }</td>
+			<td>{ v.Status.WixPlanName }</td>
+			<td>@badge(wixBadge(v))</td>
+			<td>@badge(googleBadge(v))</td>
+			<td>@badge(unifiBadge(v))</td>
+			<td>
+				for _, label := range problemLabels(v.Status.Problems) {
+					@badge("warn", label)
+				}
+			</td>
+		</tr>
+	}
+	if len(members) == 0 {
+		<tr><td colspan="7" class="empty">{ empty }</td></tr>
+	}
+}
