@@ -1,0 +1,30 @@
+services:
+  doorman:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: doorman:latest
+    command: ["serve"] # read-only dashboard: no Wix/Google/UniFi env vars set below
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "8080:8080"
+    environment:
+      STATE_DB_PATH: /data/doorman.db
+      LOG_LEVEL: info
+      WEB_ADDR: :8080
+      WEB_USERNAME: admin
+      # Hardcoded on purpose (not ${WEB_PASSWORD:-...}): compose auto-loads
+      # deploy/.env for substitutions, which holds the real production
+      # secret. Keep this local-only and change it if the seeded db (or
+      # this compose file) ever leaves your machine.
+      WEB_PASSWORD: devpass
+    volumes:
+      # Bind-mount a local dir (not the named volume from docker-compose.yml)
+      # so the seeded fixture lives outside any Docker volume. SQLite needs
+      # to write -wal/-shm journal files next to the db even in read-only
+      # `serve` mode, so this must be a writable directory, not a single
+      # read-only file mount. Regenerate the fixture with:
+      #   go run ./cmd/seed-testdb -db-path deploy/demo-data/doorman.db \
+      #     -fixture internal/unifi/testdata/users_raw.json -force
+      - ./demo-data:/data

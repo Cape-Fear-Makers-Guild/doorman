@@ -13,6 +13,7 @@ deploy/.env
 
 # raw PII test fixtures — never commit
 /testdata/
+/internal/unifi/testdata/users_raw.json
 
 # editor / OS
 .DS_Store
