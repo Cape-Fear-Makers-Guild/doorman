@@ -21,7 +21,8 @@ import (
 // it never calls Wix, Google, or UniFi — so a dashboard-only deployment needs no
 // third-party credentials at all.
 func (a *app) serveCmd() *cobra.Command {
-	return &cobra.Command{
+	var apply bool
+	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Serve the web dashboard (and reconcile too, if Wix/Google/UniFi credentials are set)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -34,10 +35,32 @@ func (a *app) serveCmd() *cobra.Command {
 			}
 			defer st.Close()
 
-			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword})
+			// With credentials, build the engine + runner so the dashboard can
+			// trigger passes and the periodic loop can run. Without them, the
+			// dashboard is read-only off whatever another process wrote (runner nil,
+			// trigger buttons hidden).
+			var d *deps
+			if a.cfg.HasIntegrationConfig() {
+				d, err = a.buildWithStore(ctx, st)
+				if err != nil {
+					return err
+				}
+			}
+
+			// Hold the runner as the interface type: assigning a typed nil
+			// *reconcile.Runner into the web.Reconciler param would make a non-nil
+			// interface (Go's typed-nil gotcha) and defeat the nil check that hides
+			// the trigger buttons. Leaving this nil in dashboard-only mode keeps it a
+			// true nil interface.
+			var reconciler web.Reconciler
+			if d != nil {
+				reconciler = d.runner
+			}
+			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword}, reconciler)
 			if err != nil {
 				return err
 			}
+
 			// Bound how long a client may hold a connection open so a handful of
 			// slow/idle peers can't exhaust the server (Slowloris). The dashboard
 			// serves small, quick pages, so these can be generous but finite.
@@ -50,14 +73,11 @@ func (a *app) serveCmd() *cobra.Command {
 				IdleTimeout:       60 * time.Second,
 			}
 
-			if a.cfg.HasIntegrationConfig() {
-				d, err := a.buildWithStore(ctx, false, st)
-				if err != nil {
-					return err
-				}
+			if d != nil {
+				apply = apply || a.cfg.Apply
 				a.log.Info("doorman serve starting: dashboard + reconcile",
-					"addr", a.cfg.WebAddr, "poll_interval", a.cfg.PollInterval.String(), "dry_run", a.cfg.DryRun)
-				go a.reconcileLoop(ctx, d)
+					"addr", a.cfg.WebAddr, "poll_interval", a.cfg.PollInterval.String(), "apply", apply)
+				go a.reconcileLoop(ctx, d, apply)
 			} else {
 				a.log.Info("doorman serve starting: dashboard only, read-only "+
 					"(no Wix/Google/UniFi credentials set — the cache reflects whatever "+
@@ -79,12 +99,14 @@ func (a *app) serveCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&apply, "apply", false, "let the periodic loop converge Google/UniFi (mutate); without it the loop is read-only")
+	return cmd
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until
 // ctx is canceled. Shared with `doorman run` (see run.go's tick).
-func (a *app) reconcileLoop(ctx context.Context, d *deps) {
-	a.tick(ctx, d)
+func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
+	a.tick(ctx, d, apply)
 	ticker := time.NewTicker(a.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -92,7 +114,7 @@ func (a *app) reconcileLoop(ctx context.Context, d *deps) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.tick(ctx, d)
+			a.tick(ctx, d, apply)
 		}
 	}
 }

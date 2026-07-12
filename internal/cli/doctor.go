@@ -23,7 +23,7 @@ func (a *app) doctorCmd() *cobra.Command {
 			// Config already loaded + validated by PersistentPreRunE.
 			fmt.Fprintln(out, "✓ config loaded and valid")
 
-			d, err := a.build(ctx, true) // dry-run: never mutate during a checkup
+			d, err := a.build(ctx) // doctor only issues read-only probes below
 			if err != nil {
 				fmt.Fprintf(out, "✗ build clients: %v\n", err)
 				return errf("doctor failed")

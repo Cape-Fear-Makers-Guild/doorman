@@ -1,0 +1,138 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// PlanPage shows the current plan of pending actions — what a full reconcile
+// would do — plus buttons to run a read-only check or a full reconcile, and a
+// history of recent passes.
+templ PlanPage(pv planView) {
+	@layout("doorman — plan", "plan") {
+		<h1>Plan</h1>
+		<p class="muted">
+			The pending actions a full reconcile would perform. Run a read-only check to
+			refresh this from every system without changing anything, then apply when ready.
+		</p>
+		@PlanPanel(pv)
+	}
+}
+
+// PlanPanel is the self-refreshing fragment: it re-fetches and swaps itself in
+// place (fast while a pass is running, slowly otherwise) so triggered runs show
+// progress and the latest plan without a manual reload.
+templ PlanPanel(pv planView) {
+	<div id="plan-panel" hx-get="/plan/panel" hx-trigger={ planPoll(pv.Running) } hx-target="this" hx-swap="outerHTML">
+		if pv.HasRunner {
+			<div class="actions-bar">
+				if pv.Running {
+					<span class="muted">reconcile pass running…</span>
+				} else {
+					<button
+						hx-post="/plan/check"
+						hx-target="#plan-panel"
+						hx-swap="outerHTML"
+					>Run read-only check</button>
+					<button
+						class="danger"
+						hx-post="/plan/reconcile"
+						hx-target="#plan-panel"
+						hx-swap="outerHTML"
+						hx-confirm="This creates/suspends real Google and UniFi accounts. Continue?"
+					>Run full reconcile</button>
+				}
+			</div>
+		} else {
+			<p class="muted">
+				This viewer has no Wix/Google/UniFi credentials, so it can only show the last
+				plan another process recorded — it can't trigger a pass.
+			</p>
+		}
+
+		if pv.LatestRun != nil {
+			<h2>
+				Pending actions
+				@badge(runModeBadge(*pv.LatestRun))
+			</h2>
+			<p class="muted">
+				From the pass { ago(pv.LatestRun.StartedAt) } ago.
+				if pv.LatestRun.DryRun {
+					{ " These are what a full reconcile would do." }
+				} else {
+					{ " This pass applied them." }
+				}
+			</p>
+			@planActionGroups(groupActions(pv.Actions))
+		} else {
+			<p class="empty">No reconcile pass has run yet.</p>
+		}
+
+		<h2>Recent passes</h2>
+		<table>
+			<tr><th>Started</th><th>Mode</th><th>Entitled</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
+			for _, run := range pv.Recent {
+				<tr>
+					<td><a class="rowlink" href={ templ.URL("/plan/" + strconv.FormatInt(run.ID, 10)) }>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</a></td>
+					<td>@badge(runModeBadge(run))</td>
+					<td>{ strconv.Itoa(run.Entitled) }</td>
+					<td>{ strconv.Itoa(run.Provisioned) }</td>
+					<td>{ strconv.Itoa(run.Reactivated) }</td>
+					<td>{ strconv.Itoa(run.Suspended) }</td>
+					<td>{ strconv.Itoa(run.WelcomeSent) }</td>
+					<td>
+						if run.Errors > 0 {
+							@badge("bad", strconv.Itoa(run.Errors))
+						} else {
+							{ "0" }
+						}
+					</td>
+				</tr>
+			}
+			if len(pv.Recent) == 0 {
+				<tr><td colspan="8" class="empty">none yet</td></tr>
+			}
+		</table>
+	</div>
+}
+
+// PlanDetailPage is a read-only view of one past pass's recorded plan. It has no
+// trigger buttons — strictly a historical record.
+templ PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction) {
+	@layout("doorman — plan detail", "plan") {
+		<h1>
+			Pass { run.StartedAt.Local().Format("2006-01-02 15:04:05") }
+			@badge(runModeBadge(run))
+		</h1>
+		<p class="muted">
+			<a class="rowlink" href="/plan">← back to plan</a>
+			&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
+		</p>
+		@planActionGroups(groupActions(actions))
+	}
+}
+
+// planActionGroups renders planned actions grouped by type, or an empty note.
+templ planActionGroups(groups []actionGroup) {
+	if len(groups) == 0 {
+		<p class="empty">No pending actions — everything is converged.</p>
+	} else {
+		for _, g := range groups {
+			<h3>{ g.Label } ({ strconv.Itoa(len(g.Actions)) })</h3>
+			<table>
+				<tr><th>Member</th><th>Email</th><th>Reason</th></tr>
+				for _, a := range g.Actions {
+					<tr>
+						<td>{ a.Label }</td>
+						<td>{ a.Email }</td>
+						<td class="muted">{ a.Reason }</td>
+					</tr>
+				}
+			</table>
+		}
+	}
+}

@@ -322,8 +322,19 @@ func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, er
 	return out, rows.Err()
 }
 
-func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun) error {
-	_, err := s.db.ExecContext(ctx, `
+// planActionRetentionRuns bounds worst-case growth of planned_actions: after a
+// pass is recorded, actions belonging to runs older than the most recent N are
+// pruned. reconcile_runs rows themselves are left untouched.
+const planActionRetentionRuns = 200
+
+func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, actions []domain.PlannedAction) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
 			suspended, welcome_sent, errors, dry_run)
 		VALUES (?,?,?,?,?,?,?,?,?)
@@ -334,12 +345,36 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun) 
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
 	}
-	return nil
+	runID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("reconcile_run id: %w", err)
+	}
+
+	for _, a := range actions {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO planned_actions (reconcile_run_id, type, member_id, wix_member_id, label, email, reason)
+			VALUES (?,?,?,?,?,?,?)
+		`, runID, a.Type, a.MemberID, a.WixMemberID, a.Label, a.Email, a.Reason); err != nil {
+			return fmt.Errorf("insert planned_action: %w", err)
+		}
+	}
+
+	// Prune planned actions for any run outside the most recent N, bounding
+	// worst-case growth without touching the reconcile_runs history itself.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM planned_actions WHERE reconcile_run_id NOT IN (
+			SELECT id FROM reconcile_runs ORDER BY id DESC LIMIT ?
+		)
+	`, planActionRetentionRuns); err != nil {
+		return fmt.Errorf("prune planned_actions: %w", err)
+	}
+
+	return tx.Commit()
 }
 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, dry_run
+		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, dry_run
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -355,7 +390,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 			durationMS int64
 			dryRun     int
 		)
-		if err := rows.Scan(&startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
+		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
 			&r.Suspended, &r.WelcomeSent, &r.Errors, &dryRun); err != nil {
 			return nil, err
 		}
@@ -363,6 +398,27 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 		r.Duration = time.Duration(durationMS) * time.Millisecond
 		r.DryRun = dryRun != 0
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) ListPlanActions(ctx context.Context, runID int64) ([]domain.PlannedAction, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT type, member_id, wix_member_id, label, email, reason
+		FROM planned_actions WHERE reconcile_run_id = ? ORDER BY id
+	`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.PlannedAction
+	for rows.Next() {
+		var a domain.PlannedAction
+		if err := rows.Scan(&a.Type, &a.MemberID, &a.WixMemberID, &a.Label, &a.Email, &a.Reason); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, rows.Err()
 }

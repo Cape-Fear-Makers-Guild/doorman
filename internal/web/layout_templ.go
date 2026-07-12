@@ -117,6 +117,10 @@ func nav(active string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
+		templ_7745c5c3_Err = navLink("/plan", "Plan", active == "plan").Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
 		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</header>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -154,7 +158,7 @@ func navLink(href, label string, isActive bool) templ.Component {
 			var templ_7745c5c3_Var5 templ.SafeURL
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL(href))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 37, Col: 27}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 38, Col: 27}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {
@@ -167,7 +171,7 @@ func navLink(href, label string, isActive bool) templ.Component {
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 37, Col: 52}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 38, Col: 52}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 			if templ_7745c5c3_Err != nil {
@@ -185,7 +189,7 @@ func navLink(href, label string, isActive bool) templ.Component {
 			var templ_7745c5c3_Var7 templ.SafeURL
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL(href))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 39, Col: 27}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 40, Col: 27}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 			if templ_7745c5c3_Err != nil {
@@ -198,7 +202,7 @@ func navLink(href, label string, isActive bool) templ.Component {
 			var templ_7745c5c3_Var8 string
 			templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 39, Col: 37}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 40, Col: 37}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 			if templ_7745c5c3_Err != nil {
@@ -234,7 +238,7 @@ func style() templ.Component {
 			templ_7745c5c3_Var9 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<style>\n  :root { color-scheme: light dark; }\n  * { box-sizing: border-box; }\n  body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; margin: 0; background: #f6f7f9; color: #1a1a1a; }\n  @media (prefers-color-scheme: dark) { body { background: #14161a; color: #e6e6e6; } }\n  header { padding: 1rem 1.5rem; border-bottom: 1px solid rgba(127,127,127,.3); display: flex; align-items: center; gap: 1.5rem; }\n  header a { color: inherit; text-decoration: none; font-weight: 600; opacity: .75; }\n  header a:hover, header a.active { opacity: 1; text-decoration: underline; }\n  main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }\n  table { border-collapse: collapse; width: 100%; margin-top: 1rem; font-size: .9rem; }\n  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid rgba(127,127,127,.2); vertical-align: top; }\n  th { font-weight: 600; color: rgba(127,127,127,1); text-transform: uppercase; font-size: .72rem; letter-spacing: .03em; }\n  .tiles { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }\n  .tile { background: rgba(127,127,127,.08); border-radius: 8px; padding: 1rem 1.25rem; min-width: 140px; }\n  .tile .n { font-size: 1.75rem; font-weight: 700; }\n  .tile .l { font-size: .8rem; color: rgba(127,127,127,1); }\n  .badge { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 600; margin: 0 .2rem .2rem 0; white-space: nowrap; }\n  .badge-ok { background: #1a7f37; color: #fff; }\n  .badge-warn { background: #9a6700; color: #fff; }\n  .badge-bad { background: #cf222e; color: #fff; }\n  .badge-muted { background: rgba(127,127,127,.3); }\n  input[type=search] { padding: .45rem .6rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; width: 280px; max-width: 100%; font-size: .9rem; }\n  h1 { font-size: 1.3rem; margin-bottom: .25rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }\n  .muted { color: rgba(127,127,127,1); }\n  a.rowlink { color: inherit; text-decoration: none; }\n  a.rowlink:hover { text-decoration: underline; }\n  .empty { color: rgba(127,127,127,1); padding: .75rem 0; }\n\t</style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<style>\n  :root { color-scheme: light dark; }\n  * { box-sizing: border-box; }\n  body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; margin: 0; background: #f6f7f9; color: #1a1a1a; }\n  @media (prefers-color-scheme: dark) { body { background: #14161a; color: #e6e6e6; } }\n  header { padding: 1rem 1.5rem; border-bottom: 1px solid rgba(127,127,127,.3); display: flex; align-items: center; gap: 1.5rem; }\n  header a { color: inherit; text-decoration: none; font-weight: 600; opacity: .75; }\n  header a:hover, header a.active { opacity: 1; text-decoration: underline; }\n  main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }\n  table { border-collapse: collapse; width: 100%; margin-top: 1rem; font-size: .9rem; }\n  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid rgba(127,127,127,.2); vertical-align: top; }\n  th { font-weight: 600; color: rgba(127,127,127,1); text-transform: uppercase; font-size: .72rem; letter-spacing: .03em; }\n  .tiles { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }\n  .tile { background: rgba(127,127,127,.08); border-radius: 8px; padding: 1rem 1.25rem; min-width: 140px; }\n  .tile .n { font-size: 1.75rem; font-weight: 700; }\n  .tile .l { font-size: .8rem; color: rgba(127,127,127,1); }\n  .badge { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 600; margin: 0 .2rem .2rem 0; white-space: nowrap; }\n  .badge-ok { background: #1a7f37; color: #fff; }\n  .badge-warn { background: #9a6700; color: #fff; }\n  .badge-bad { background: #cf222e; color: #fff; }\n  .badge-muted { background: rgba(127,127,127,.3); }\n  input[type=search] { padding: .45rem .6rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; width: 280px; max-width: 100%; font-size: .9rem; }\n  h1 { font-size: 1.3rem; margin-bottom: .25rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }\n  .muted { color: rgba(127,127,127,1); }\n  a.rowlink { color: inherit; text-decoration: none; }\n  a.rowlink:hover { text-decoration: underline; }\n  .empty { color: rgba(127,127,127,1); padding: .75rem 0; }\n  h3 { font-size: .95rem; margin-top: 1.25rem; margin-bottom: .25rem; }\n  .actions-bar { display: flex; gap: .75rem; align-items: center; margin: 1rem 0; flex-wrap: wrap; }\n  button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: rgba(127,127,127,.08); color: inherit; cursor: pointer; }\n  button:hover { background: rgba(127,127,127,.18); }\n  button.danger { border-color: #cf222e; color: #cf222e; }\n  button.danger:hover { background: #cf222e; color: #fff; }\n\t</style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -13,24 +13,25 @@ import (
 )
 
 func (a *app) runCmd() *cobra.Command {
-	return &cobra.Command{
+	var apply bool
+	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run the reconcile daemon (a pass every POLL_INTERVAL)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			d, err := a.build(ctx, false)
+			d, err := a.build(ctx)
 			if err != nil {
 				return err
 			}
 			defer d.store.Close()
 
-			a.log.Info("doorman starting", "poll_interval", a.cfg.PollInterval.String(),
-				"dry_run", a.cfg.DryRun)
+			apply = apply || a.cfg.Apply
+			a.log.Info("doorman starting", "poll_interval", a.cfg.PollInterval.String(), "apply", apply)
 
 			// Reconcile immediately, then on the ticker.
-			a.tick(ctx, d)
+			a.tick(ctx, d, apply)
 
 			ticker := time.NewTicker(a.cfg.PollInterval)
 			defer ticker.Stop()
@@ -40,15 +41,17 @@ func (a *app) runCmd() *cobra.Command {
 					a.log.Info("doorman shutting down")
 					return nil
 				case <-ticker.C:
-					a.tick(ctx, d)
+					a.tick(ctx, d, apply)
 				}
 			}
 		},
 	}
+	cmd.Flags().BoolVar(&apply, "apply", false, "converge Google/UniFi (mutate); without it every pass is read-only")
+	return cmd
 }
 
-func (a *app) tick(ctx context.Context, d *deps) {
-	if _, err := d.engine.ReconcileOnce(ctx); err != nil {
+func (a *app) tick(ctx context.Context, d *deps, apply bool) {
+	if _, err := d.runner.RunSync(ctx, apply); err != nil {
 		a.log.Error("reconcile cycle failed", "err", err)
 	}
 }

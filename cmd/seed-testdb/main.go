@@ -11,8 +11,10 @@
 // top of the 13 fixture users (one member each) it adds a manual member with a
 // missing UniFi account, a few deliberate cross-system drift scenarios (Google
 // suspended while UniFi is still active, Wix unentitled while still active, a
-// Wix order ending soon), three unmatched/orphan entries, and a handful of
-// reconcile_runs history rows.
+// Wix order ending soon), a few unmatched/orphan entries, and a handful of
+// reconcile_runs history rows — including read-only passes carrying a plan of
+// pending actions (across every action type) so the /plan page and its per-pass
+// detail view render meaningfully.
 //
 // Usage:
 //
@@ -221,25 +223,51 @@ func seed(dbPath, fixturePath string) error {
 	unmatched := []domain.UnmatchedEntry{
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Nora Fields", Email: "nora.fields@personal.com", SnapshotAt: now},
 		{Source: "google", Problem: "orphan_account", Label: "Sandbox Test", Email: "sandbox-test@" + orgDomain, SnapshotAt: now},
+		// The two entitled-but-unprovisioned members below are the same people the
+		// newest read-only pass plans to provision (see `pending`).
 		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Owen Brooks", Email: "owen.brooks@example.com", Detail: "Maker Membership", SnapshotAt: now},
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Detail: "Founding Member", SnapshotAt: now},
 	}
 	if err := st.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
 	}
 
-	runs := []domain.ReconcileRun{
-		{StartedAt: now.Add(-3 * time.Hour), Duration: 2100 * time.Millisecond, Entitled: 11, WelcomeSent: 0},
-		{StartedAt: now.Add(-2 * time.Hour), Duration: 1950 * time.Millisecond, Entitled: 11, Provisioned: 1, WelcomeSent: 1},
-		{StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 10, Suspended: 1, Errors: 1},
-		{StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 11},
+	// Recent passes. DryRun=true marks a read-only pass (plan recorded, nothing
+	// mutated); false marks an applied one. The newest pass is read-only and
+	// carries a plan covering every action type, so the /plan page and its
+	// per-pass detail view both render a full, grouped plan.
+	pending := []domain.PlannedAction{
+		{Type: domain.ActionProvision, WixMemberID: "wix-owen", Label: "Owen Brooks", Email: "owen.brooks@example.com", Reason: "entitled Wix member with no account yet"},
+		{Type: domain.ActionProvision, WixMemberID: "wix-tara", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Reason: "entitled Wix member with no account yet"},
+		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
+		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
+		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
+		{Type: domain.ActionResendWelcome, MemberID: "seed-hana", Label: "Hana Berg", Email: "hberg@" + orgDomain, Reason: "welcome email not yet delivered"},
+	}
+	// An earlier applied pass with its own actions, so opening a non-newest pass in
+	// the history isn't empty either.
+	appliedActions := []domain.PlannedAction{
+		{Type: domain.ActionProvision, WixMemberID: "wix-erin", Label: "Erin Johanssen", Email: "erin.johanssen@example.com", Reason: "entitled Wix member with no account yet"},
+		{Type: domain.ActionResendWelcome, MemberID: "seed-jae", Label: "Jae Park", Email: "jpark@" + orgDomain, Reason: "welcome email not yet delivered"},
+	}
+	runs := []struct {
+		run     domain.ReconcileRun
+		actions []domain.PlannedAction
+	}{
+		{run: domain.ReconcileRun{StartedAt: now.Add(-6 * time.Hour), Duration: 2050 * time.Millisecond, Entitled: 12, DryRun: true}},
+		{run: domain.ReconcileRun{StartedAt: now.Add(-5 * time.Hour), Duration: 3100 * time.Millisecond, Entitled: 12, Provisioned: 1, WelcomeSent: 1}, actions: appliedActions},
+		{run: domain.ReconcileRun{StartedAt: now.Add(-4 * time.Hour), Duration: 1980 * time.Millisecond, Entitled: 12, DryRun: true}},
+		{run: domain.ReconcileRun{StartedAt: now.Add(-3 * time.Hour), Duration: 2600 * time.Millisecond, Entitled: 12, Reactivated: 1}},
+		{run: domain.ReconcileRun{StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1}},
+		{run: domain.ReconcileRun{StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 12, Provisioned: 2, Reactivated: 1, Suspended: 1, WelcomeSent: 1, DryRun: true}, actions: pending},
 	}
 	for _, r := range runs {
-		if err := st.SaveReconcileRun(ctx, r); err != nil {
+		if err := st.SaveReconcileRun(ctx, r.run, r.actions); err != nil {
 			return fmt.Errorf("save reconcile run: %w", err)
 		}
 	}
 
-	fmt.Printf("seeded %s: %d members, %d unmatched entries, %d reconcile runs\n",
-		dbPath, len(statuses), len(unmatched), len(runs))
+	fmt.Printf("seeded %s: %d members, %d unmatched entries, %d reconcile runs, %d pending actions\n",
+		dbPath, len(statuses), len(unmatched), len(runs), len(pending))
 	return nil
 }

@@ -39,6 +39,64 @@ var problemLabelText = map[string]string{
 	"orphan_active_door":       "Orphan active door user",
 }
 
+// planView is everything the /plan page (and its polling panel fragment) needs:
+// the most recent pass and its pending actions, a short history of recent passes,
+// and the runner state that decides whether the trigger buttons show.
+type planView struct {
+	LatestRun *domain.ReconcileRun   // nil until at least one pass has run
+	Actions   []domain.PlannedAction // actions recorded for LatestRun
+	Recent    []domain.ReconcileRun  // recent passes, newest first (for the history table)
+	HasRunner bool                   // reconcile credentials present → show trigger buttons
+	Running   bool                   // a pass is in flight right now
+}
+
+// planActionOrder fixes the display order and heading for each action type.
+var planActionOrder = []struct{ typ, label string }{
+	{domain.ActionProvision, "Provision new member"},
+	{domain.ActionReactivate, "Reactivate member"},
+	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
+	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
+	{domain.ActionResendWelcome, "Resend welcome email"},
+}
+
+type actionGroup struct {
+	Label   string
+	Actions []domain.PlannedAction
+}
+
+// groupActions buckets planned actions by type into the fixed display order,
+// omitting empty groups.
+func groupActions(actions []domain.PlannedAction) []actionGroup {
+	byType := make(map[string][]domain.PlannedAction)
+	for _, a := range actions {
+		byType[a.Type] = append(byType[a.Type], a)
+	}
+	out := make([]actionGroup, 0, len(planActionOrder))
+	for _, g := range planActionOrder {
+		if len(byType[g.typ]) > 0 {
+			out = append(out, actionGroup{Label: g.label, Actions: byType[g.typ]})
+		}
+	}
+	return out
+}
+
+// runModeBadge returns the (class, text) pill describing whether a pass mutated.
+func runModeBadge(run domain.ReconcileRun) (class, text string) {
+	if run.DryRun {
+		return "muted", "read-only"
+	}
+	return "ok", "applied"
+}
+
+// planPoll is the panel's hx-trigger: poll fast while a pass runs, slowly when
+// idle (to catch a pass triggered elsewhere).
+func planPoll(running bool) string {
+	if running {
+		return "every 2s"
+	}
+	return "every 30s"
+}
+
 func problemLabels(codes []string) []string {
 	out := make([]string, 0, len(codes))
 	for _, c := range codes {

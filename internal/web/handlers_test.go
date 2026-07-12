@@ -90,7 +90,7 @@ func TestHandleOverview_CountsProblems(t *testing.T) {
 	}
 	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
 		StartedAt: time.Now(), Duration: time.Second, Entitled: 1, Provisioned: 1,
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 

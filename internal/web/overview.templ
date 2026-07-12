@@ -52,7 +52,7 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 					</td>
 					<td>
 						if run.DryRun {
-							@badge("muted", "dry-run")
+							@badge("muted", "read-only")
 						}
 					</td>
 				</tr>
@@ -64,10 +64,11 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 	</div>
 }
 
-// dryRunSuffix is the trailing " — dry run" note on the last-pass summary line.
+// dryRunSuffix is the trailing " — read-only" note on the last-pass summary line
+// (a read-only pass reads every system and records the plan but mutates nothing).
 func dryRunSuffix(dryRun bool) string {
 	if dryRun {
-		return " — dry run"
+		return " — read-only"
 	}
 	return ""
 }

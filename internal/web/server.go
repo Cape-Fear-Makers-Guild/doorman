@@ -36,15 +36,26 @@ type Config struct {
 	Password string
 }
 
-// Server serves the dashboard.
-type Server struct {
-	store store.Store
-	cfg   Config
+// Reconciler is the reconcile surface the /plan page drives: kick off a pass
+// (read-only or applying) and report whether one is in flight. It's satisfied by
+// *reconcile.Runner. Nil in dashboard-only mode (no credentials), which hides the
+// trigger buttons.
+type Reconciler interface {
+	Trigger(apply bool) bool
+	Running() bool
 }
 
-// New builds a Server.
-func New(st store.Store, cfg Config) (*Server, error) {
-	return &Server{store: st, cfg: cfg}, nil
+// Server serves the dashboard.
+type Server struct {
+	store      store.Store
+	cfg        Config
+	reconciler Reconciler // nil when serving read-only with no credentials
+}
+
+// New builds a Server. reconciler may be nil: the dashboard then serves read-only
+// off the cached data with the /plan trigger buttons hidden.
+func New(st store.Store, cfg Config, reconciler Reconciler) (*Server, error) {
+	return &Server{store: st, cfg: cfg, reconciler: reconciler}, nil
 }
 
 // Handler returns the auth-wrapped HTTP handler.
@@ -56,6 +67,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /members/rows", s.handleMemberRows)
 	mux.HandleFunc("GET /members/{id}", s.handleMemberDetail)
 	mux.HandleFunc("GET /problems", s.handleProblems)
+	mux.HandleFunc("GET /plan", s.handlePlan)
+	mux.HandleFunc("GET /plan/panel", s.handlePlanPanel)
+	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
+	mux.HandleFunc("POST /plan/check", s.handlePlanCheck)
+	mux.HandleFunc("POST /plan/reconcile", s.handlePlanReconcile)
 	mux.Handle("GET /static/", staticHandler())
 	return s.basicAuth(mux)
 }

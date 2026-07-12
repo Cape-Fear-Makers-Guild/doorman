@@ -1,6 +1,11 @@
-# binaries
+# binaries (a stray `go build ./cmd/<x>` drops these at the repo root)
 /doorman
 /wix-check
+/screenshot
+/seed-testdb
+/gws-check
+/unifi-check
+/unifi-audit
 /dist/
 
 # secrets & local state — never commit

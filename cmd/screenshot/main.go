@@ -6,9 +6,9 @@
 // like" to a pull request without a reviewer needing to run the server
 // themselves.
 //
-// It hits the four fixed routes (/, /members, /problems, plus one
-// /members/{id} detail page discovered from the members list) against an
-// already-running doorman instance — see deploy/docker-compose.demo.yml for a
+// It hits the fixed routes (/, /members, /problems, /plan) plus two detail pages
+// discovered from those lists — one /members/{id} and one /plan/{runID} — against
+// an already-running doorman instance; see deploy/docker-compose.demo.yml for a
 // seeded, deterministic target to point this at.
 //
 // Usage:
@@ -61,14 +61,22 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("discover a member id: %w", err)
 	}
+	planRunID, err := firstPlanRunID(*addr, authHeader)
+	if err != nil {
+		return fmt.Errorf("discover a plan run id: %w", err)
+	}
 
 	pages := []page{
 		{"overview", "/"},
 		{"members", "/members"},
 		{"problems", "/problems"},
+		{"plan", "/plan"},
 	}
 	if memberID != "" {
 		pages = append(pages, page{"member-detail", "/members/" + memberID})
+	}
+	if planRunID != "" {
+		pages = append(pages, page{"plan-detail", "/plan/" + planRunID})
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -108,6 +116,13 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 		// localhost server, not untrusted content, so disabling the sandbox here
 		// is the standard/expected tradeoff for headless Chrome in CI.
 		chromedp.Flag("no-sandbox", true),
+		// Hide scrollbars. FullScreenshot resizes the emulated viewport to the
+		// page's content height and captures beyond the viewport; a scrollbar
+		// perturbs the layout metrics that drive that capture, which on a page
+		// taller than the viewport can make some Chrome builds tile/repeat the
+		// content (the long /plan page hit this). Hiding scrollbars keeps the
+		// capture a single clean render.
+		chromedp.Flag("hide-scrollbars", true),
 		// The chromedp default (20s) has been observed timing out on loaded CI
 		// runners even when Chrome eventually starts fine.
 		chromedp.WSURLReadTimeout(45*time.Second),
@@ -141,13 +156,29 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 	return nil
 }
 
-var memberLinkRE = regexp.MustCompile(`href="/members/([^"?#]+)"`)
+var (
+	memberLinkRE = regexp.MustCompile(`href="/members/([^"?#]+)"`)
+	// Only numeric run ids — avoids matching the /plan/panel fragment route.
+	planRunLinkRE = regexp.MustCompile(`href="/plan/(\d+)"`)
+)
 
 // firstMemberID fetches the members list over plain net/http (no browser
 // needed) and returns the id from the first member row link, so the caller has
 // a real /members/{id} to screenshot instead of guessing one.
 func firstMemberID(addr, authHeader string) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, addr+"/members", nil)
+	return firstLinkMatch(addr, authHeader, "/members", memberLinkRE)
+}
+
+// firstPlanRunID returns a real reconcile-run id from the plan page's history
+// table, so the caller has a /plan/{runID} detail page to screenshot.
+func firstPlanRunID(addr, authHeader string) (string, error) {
+	return firstLinkMatch(addr, authHeader, "/plan", planRunLinkRE)
+}
+
+// firstLinkMatch GETs listPath and returns the first capture-group match of re
+// in the body, or "" if none (so the caller can skip that detail screenshot).
+func firstLinkMatch(addr, authHeader, listPath string, re *regexp.Regexp) (string, error) {
+	req, err := http.NewRequest(http.MethodGet, addr+listPath, nil)
 	if err != nil {
 		return "", err
 	}
@@ -159,16 +190,16 @@ func firstMemberID(addr, authHeader string) (string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET %s: %s", path.Join(addr, "/members"), resp.Status)
+		return "", fmt.Errorf("GET %s: %s", path.Join(addr, listPath), resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
 	}
-	m := memberLinkRE.FindSubmatch(body)
+	m := re.FindSubmatch(body)
 	if m == nil {
-		return "", nil // no members seeded: skip the detail-page screenshot
+		return "", nil // nothing to link to: skip the detail-page screenshot
 	}
 	return string(m[1]), nil
 }

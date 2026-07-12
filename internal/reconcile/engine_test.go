@@ -180,7 +180,7 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
@@ -243,10 +243,10 @@ func TestReconcile_Idempotent(t *testing.T) {
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	// Second pass must not create anything new.
@@ -274,7 +274,7 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 	w := &fakeWix{orders: nil} // nobody entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {
 	w := &fakeWix{orders: nil} // empty entitled set
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestReconcile_RetriesPendingWelcome(t *testing.T) {
 	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	// pending welcome should be reset + re-sent
@@ -387,7 +387,7 @@ func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
 	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	}
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	row, err := st.GetByWixID(ctx, "wix-1")
@@ -429,6 +429,81 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	}
 	if row.UnifiUserID != "uid-existing" {
 		t.Errorf("unifi user id = %q, want adopted uid-existing", row.UnifiUserID)
+	}
+}
+
+// A read-only pass (apply=false) must read every system, refresh the snapshot,
+// and record the plan of pending actions — but mutate nothing. Applying afterward
+// must perform exactly the actions the read-only pass planned.
+func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
+	ctx := context.Background()
+	w := &fakeWix{
+		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
+		},
+	}
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	// A Wix-managed active member no longer entitled → should plan a deprovision.
+	st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	})
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, false) // read-only
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Zero mutations on any downstream system.
+	if len(dir.created) != 0 || len(door.created) != 0 || len(mail.sent) != 0 ||
+		len(dir.suspended) != 0 || len(door.deactivated) != 0 || len(dir.reactivd) != 0 {
+		t.Errorf("read-only pass mutated something: created=%v doorCreated=%v mail=%v suspended=%v deactivated=%v",
+			dir.created, door.created, mail.sent, dir.suspended, door.deactivated)
+	}
+	// The unentitled member must still be active (not suspended in the store).
+	if row, _ := st.GetByEmail(ctx, "gone@cfmakers.com"); row.Status != domain.StatusMemberActive {
+		t.Errorf("read-only pass changed member status to %q", row.Status)
+	}
+	// Summary reflects what *would* happen.
+	if sum.Provisioned != 1 || sum.Suspended != 1 {
+		t.Errorf("read-only summary: provisioned=%d suspended=%d, want 1 and 1", sum.Provisioned, sum.Suspended)
+	}
+
+	// The pass was recorded as read-only, with the plan, and the snapshot ran.
+	runs, err := st.ListReconcileRuns(ctx, 1)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs = %v, err = %v", runs, err)
+	}
+	if !runs[0].DryRun {
+		t.Errorf("read-only pass should be recorded with DryRun=true")
+	}
+	actions, err := st.ListPlanActions(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov, _, susp, _ := countPlan(actions)
+	if prov != 1 || susp != 1 {
+		t.Errorf("planned actions: provision=%d suspend=%d, want 1 and 1", prov, susp)
+	}
+	// Provision label enriched with the resolved Wix name, not the plan name.
+	for _, a := range actions {
+		if a.Type == domain.ActionProvision && a.Label != "Jane Smith" {
+			t.Errorf("provision label = %q, want resolved name %q", a.Label, "Jane Smith")
+		}
+	}
+	if statuses, _ := st.ListMemberStatus(ctx); len(statuses) == 0 {
+		t.Errorf("read-only pass should still refresh the dashboard snapshot")
+	}
+
+	// Now apply: the planned actions actually happen.
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(dir.created) != 1 || len(door.created) != 1 || len(dir.suspended) != 1 {
+		t.Errorf("apply pass did not perform the plan: created=%v suspended=%v", dir.created, dir.suspended)
 	}
 }
 
@@ -447,7 +522,7 @@ func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
 	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx)
+	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
-		"POLL_INTERVAL", "DRY_RUN", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
+		"POLL_INTERVAL", "RECONCILE_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
 		t.Setenv(k, "")
 	}
 }

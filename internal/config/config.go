@@ -35,8 +35,12 @@ type Config struct {
 	// Service
 	StateDBPath  string
 	PollInterval time.Duration
-	DryRun       bool
-	LogLevel     string
+	// Apply gates whether a reconcile pass mutates Google/UniFi. A pass is
+	// read-only by default (reads every system, refreshes the snapshot, records
+	// the plan, mutates nothing); Apply=true (env RECONCILE_APPLY, or --apply)
+	// lets the periodic loop / one-shot pass actually converge the systems.
+	Apply    bool
+	LogLevel string
 
 	// Web dashboard (`doorman serve`). WebAddr empty means the dashboard is
 	// disabled entirely.
@@ -125,7 +129,7 @@ func loadRaw() (*Config, []string) {
 	}
 	c.PollInterval = interval
 
-	if c.DryRun, err = parseBoolOr("DRY_RUN", false); err != nil {
+	if c.Apply, err = parseBoolOr("RECONCILE_APPLY", false); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if c.UnifiTLSInsecure, err = parseBoolOr("UNIFI_TLS_INSECURE", false); err != nil {

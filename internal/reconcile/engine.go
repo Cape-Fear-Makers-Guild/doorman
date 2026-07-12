@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/onboarding"
 	"github.com/cfmakers/doorman/internal/store"
@@ -68,7 +70,6 @@ type DoorAccess interface {
 type Options struct {
 	WorkspaceDomain    string
 	BaseAccessPolicyID string
-	DryRun             bool
 	Now                func() time.Time // injectable clock; defaults to time.Now
 
 	// WorkspaceAdminEmail is the impersonated automation account (GOOGLE_IMPERSONATE).
@@ -117,11 +118,17 @@ type Summary struct {
 	Duration    time.Duration
 }
 
-// ReconcileOnce runs one full pass: provision/reactivate everyone entitled,
-// deprovision Wix-managed actives no longer entitled, and retry pending welcomes.
-func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
+// ReconcileOnce runs one pass. It always reads every system, refreshes the
+// dashboard snapshot, and records the plan of pending actions. When apply is
+// true it also performs those actions (provision/reactivate entitled, deprovision
+// Wix-managed actives no longer entitled, retry pending welcomes); when false the
+// pass is read-only — it mutates nothing and the recorded plan describes what a
+// full pass would do. The plan is built in the same walk that applies it, so what
+// the dashboard shows is exactly what an applied pass performs.
+func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error) {
 	start := e.opt.Now()
 	var sum Summary
+	var plan []domain.PlannedAction
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
 		return e.wix.ListEntitlementOrders(ctx)
@@ -139,24 +146,38 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 		row, err := e.store.GetByWixID(ctx, wixID)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
-				sum.Provisioned++
-			} else {
-				sum.Errors++
+			// Label is enriched with the resolved Wix name after the snapshot; the
+			// plan name is a sensible fallback if resolution fails.
+			plan = append(plan, domain.PlannedAction{
+				Type: domain.ActionProvision, WixMemberID: wixID, Label: planByBuyer[wixID],
+				Reason: "entitled Wix member with no account yet",
+			})
+			if apply {
+				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
+					sum.Provisioned++
+				} else {
+					sum.Errors++
+				}
 			}
 		case err != nil:
 			e.log.Error("lookup failed", "wix_member_id", wixID, "err", err)
 			sum.Errors++
 		case row.Status == domain.StatusMemberSuspended:
-			if e.reactivate(ctx, row) {
-				sum.Reactivated++
-			} else {
-				sum.Errors++
+			plan = append(plan, planAction(domain.ActionReactivate, row, "entitled again; reactivate"))
+			if apply {
+				if e.reactivate(ctx, row) {
+					sum.Reactivated++
+				} else {
+					sum.Errors++
+				}
 			}
 		default:
 			// already active and complete; ensure any partial provisioning finishes
 			if row.UnifiUserID == "" {
-				e.completeUnifi(ctx, row, &sum)
+				plan = append(plan, planAction(domain.ActionCompleteUnifi, row, "active but missing UniFi door user"))
+				if apply {
+					e.completeUnifi(ctx, row, &sum)
+				}
 			}
 		}
 	}
@@ -170,22 +191,46 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 	}
 	for _, row := range actives {
 		if _, ok := entitled[row.WixMemberID]; !ok {
-			if e.deprovision(ctx, row) {
-				sum.Suspended++
+			plan = append(plan, planAction(domain.ActionDeprovision, row, "no longer entitled; suspend"))
+			if apply {
+				if e.deprovision(ctx, row) {
+					sum.Suspended++
+				} else {
+					sum.Errors++
+				}
+			}
+		}
+	}
+
+	// 3. pending welcome emails (delivery failed or was deferred).
+	pending, err := e.store.ListWelcomePending(ctx)
+	if err != nil {
+		e.log.Error("list welcome pending failed", "err", err)
+		sum.Errors++
+	}
+	for _, row := range pending {
+		plan = append(plan, planAction(domain.ActionResendWelcome, row, "welcome email not yet delivered"))
+		if apply {
+			if e.resendWelcome(ctx, row) {
+				sum.WelcomeSent++
 			} else {
 				sum.Errors++
 			}
 		}
 	}
 
-	// 3. retry any pending welcome emails (delivery failed or was deferred).
-	e.retryWelcomes(ctx, &sum)
+	// 4. refresh the cached cross-system status for the web dashboard — always,
+	// even on a read-only pass, since that cache is the whole point of reading.
+	// Entirely read-only against Wix/Google/UniFi. Returns the resolved Wix
+	// members so provision-action labels can be enriched with real names.
+	byWixID := e.snapshot(ctx, orders, &sum)
+	enrichProvisionLabels(plan, byWixID)
 
-	// 4. refresh the cached cross-system status for the web dashboard. Entirely
-	// read-only against Wix/Google/UniFi; skipped in dry-run so a debugging pass
-	// never touches the live dashboard cache.
-	if !e.opt.DryRun {
-		e.snapshot(ctx, orders, &sum)
+	// On a read-only pass the summary counts describe what a full pass would do
+	// (so the overview "recent runs" row still reads meaningfully). On an applied
+	// pass the counts above already reflect what actually happened.
+	if !apply {
+		sum.Provisioned, sum.Reactivated, sum.Suspended, sum.WelcomeSent = countPlan(plan)
 	}
 
 	sum.Duration = e.opt.Now().Sub(start)
@@ -193,16 +238,60 @@ func (e *Engine) ReconcileOnce(ctx context.Context) (Summary, error) {
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
 		"welcome_sent", sum.WelcomeSent, "errors", sum.Errors,
-		"duration", sum.Duration.String(), "dry_run", e.opt.DryRun)
+		"duration", sum.Duration.String(), "apply", apply)
 
 	if err := e.store.SaveReconcileRun(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
-		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, DryRun: e.opt.DryRun,
-	}); err != nil {
+		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, DryRun: !apply,
+	}, plan); err != nil {
 		e.log.Error("save reconcile run history failed", "err", err)
 	}
 	return sum, nil
+}
+
+// planAction builds a PlannedAction for an existing member row.
+func planAction(typ string, row *domain.Member, reason string) domain.PlannedAction {
+	return domain.PlannedAction{
+		Type:     typ,
+		MemberID: row.ID,
+		Label:    strings.TrimSpace(row.FirstName + " " + row.LastName),
+		Email:    row.GoogleEmail,
+		Reason:   reason,
+	}
+}
+
+// enrichProvisionLabels fills provision actions (whose members have no store row
+// yet) with the name/email resolved from Wix during the snapshot.
+func enrichProvisionLabels(plan []domain.PlannedAction, byWixID map[string]audit.WixMember) {
+	for i := range plan {
+		if plan[i].Type != domain.ActionProvision {
+			continue
+		}
+		if wm, ok := byWixID[plan[i].WixMemberID]; ok {
+			if wm.Name != "" {
+				plan[i].Label = wm.Name
+			}
+			plan[i].Email = wm.Email
+		}
+	}
+}
+
+// countPlan tallies planned actions by type, for a read-only pass's summary.
+func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, welcome int) {
+	for _, a := range plan {
+		switch a.Type {
+		case domain.ActionProvision:
+			provision++
+		case domain.ActionReactivate:
+			reactivate++
+		case domain.ActionDeprovision:
+			suspend++
+		case domain.ActionResendWelcome:
+			welcome++
+		}
+	}
+	return
 }
 
 // provisionNew creates a brand-new member across Google + UniFi + welcome email.
@@ -225,11 +314,6 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	}
 	personal := wm.PersonalEmail()
 	tempPW := onboarding.GenerateRandomPassword()
-
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would provision", "wix_member_id", wixID, "email", email, "personal", personal)
-		return true
-	}
 
 	// Google first; persist immediately after so a crash can't orphan the account.
 	googleID, err := e.createGoogleUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
@@ -323,10 +407,6 @@ func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string)
 // the UniFi user is simply created with no email — better to surface that as a
 // "no email" finding than to paper over it with the org address.
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would create unifi user", "email", row.GoogleEmail)
-		return
-	}
 	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	if err != nil {
 		e.log.Error("create unifi user failed", "email", row.GoogleEmail, "err", err)
@@ -360,10 +440,6 @@ func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, 
 
 // reactivate brings a suspended member back. Returns true on success.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member) bool {
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would reactivate", "email", row.GoogleEmail)
-		return true
-	}
 	if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 		return e.dir.Reactivate(ctx, row.GoogleEmail)
 	}); err != nil {
@@ -387,10 +463,6 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member) bool {
 
 // deprovision suspends (never deletes — PLAN §7) a member across both systems.
 func (e *Engine) deprovision(ctx context.Context, row *domain.Member) bool {
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would deprovision", "email", row.GoogleEmail)
-		return true
-	}
 	if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
 		return e.dir.SuspendUser(ctx, row.GoogleEmail)
 	}); err != nil {
@@ -412,30 +484,16 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member) bool {
 	return true
 }
 
-// retryWelcomes resets the password and re-sends for any active row still pending.
-func (e *Engine) retryWelcomes(ctx context.Context, sum *Summary) {
-	pending, err := e.store.ListWelcomePending(ctx)
-	if err != nil {
-		e.log.Error("list welcome pending failed", "err", err)
-		sum.Errors++
-		return
+// resendWelcome resets the Google password and re-sends the welcome email for one
+// pending row. The original temp password is gone (never persisted), so a fresh
+// one is generated. Returns true on success.
+func (e *Engine) resendWelcome(ctx context.Context, row *domain.Member) bool {
+	fresh := onboarding.GenerateRandomPassword()
+	if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {
+		e.log.Error("reset password for welcome retry failed", "email", row.GoogleEmail, "err", err)
+		return false
 	}
-	for _, row := range pending {
-		if e.opt.DryRun {
-			e.log.Info("DRY RUN would resend welcome", "email", row.GoogleEmail)
-			continue
-		}
-		// the original temp password is gone (never persisted) → reset to a fresh one.
-		fresh := onboarding.GenerateRandomPassword()
-		if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {
-			e.log.Error("reset password for welcome retry failed", "email", row.GoogleEmail, "err", err)
-			sum.Errors++
-			continue
-		}
-		if e.sendWelcome(ctx, row, row.GoogleEmail, fresh) {
-			sum.WelcomeSent++
-		}
-	}
+	return e.sendWelcome(ctx, row, row.GoogleEmail, fresh)
 }
 
 func planNameByBuyer(orders []domain.Order) map[string]string {

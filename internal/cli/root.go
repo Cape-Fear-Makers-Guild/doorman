@@ -87,24 +87,25 @@ func newLogger(level string) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 }
 
-// deps bundles the constructed clients + store + engine.
+// deps bundles the constructed clients + store + engine + runner.
 type deps struct {
 	store  store.Store
 	wix    *wix.HTTPClient
 	google *google.Services
 	unifi  *unifi.HTTPClient
 	engine *reconcile.Engine
+	runner *reconcile.Runner
 }
 
 // build constructs all clients and the engine from config, opening a fresh store.
-// dryRun ORs with the config DRY_RUN setting. The caller is responsible for
-// closing deps.store.
-func (a *app) build(ctx context.Context, dryRun bool) (*deps, error) {
+// The caller is responsible for closing deps.store. Whether a pass mutates is a
+// per-call decision (ReconcileOnce's apply arg), not baked into the engine.
+func (a *app) build(ctx context.Context) (*deps, error) {
 	st, err := store.OpenSQLite(a.cfg.StateDBPath)
 	if err != nil {
 		return nil, err
 	}
-	d, err := a.buildWithStore(ctx, dryRun, st)
+	d, err := a.buildWithStore(ctx, st)
 	if err != nil {
 		st.Close()
 		return nil, err
@@ -116,7 +117,7 @@ func (a *app) build(ctx context.Context, dryRun bool) (*deps, error) {
 // store. Used by `serve`, which needs the same store instance shared with the web
 // server rather than a second SQLite connection to the same file (the store is
 // configured for exactly one connection — see store.OpenSQLite).
-func (a *app) buildWithStore(ctx context.Context, dryRun bool, st store.Store) (*deps, error) {
+func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error) {
 	gsvc, err := google.NewServices(ctx, a.cfg.GoogleSAJSONPath, a.cfg.GoogleImpersonate)
 	if err != nil {
 		return nil, err
@@ -128,12 +129,12 @@ func (a *app) buildWithStore(ctx context.Context, dryRun bool, st store.Store) (
 	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{
 		WorkspaceDomain:     a.cfg.WorkspaceDomain,
 		BaseAccessPolicyID:  a.cfg.UnifiBaseAccessPolicyID,
-		DryRun:              dryRun || a.cfg.DryRun,
 		WorkspaceAdminEmail: a.cfg.GoogleImpersonate,
 		EndingSoonDays:      a.cfg.WebEndingSoonDays,
 	})
+	runner := reconcile.NewRunner(eng, a.log)
 
-	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng}, nil
+	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng, runner: runner}, nil
 }
 
 // errf is a small helper for returning a formatted command error.

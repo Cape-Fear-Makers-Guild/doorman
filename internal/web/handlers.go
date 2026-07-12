@@ -6,6 +6,7 @@ package web
 import (
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -130,6 +131,95 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
+}
+
+// planData loads the latest pass + its actions and a short run history for the
+// /plan page and its polling fragment.
+func (s *Server) planData(r *http.Request) (planView, error) {
+	ctx := r.Context()
+	runs, err := s.store.ListReconcileRuns(ctx, 20)
+	if err != nil {
+		return planView{}, err
+	}
+	pv := planView{
+		Recent:    runs,
+		HasRunner: s.reconciler != nil,
+		Running:   s.reconciler != nil && s.reconciler.Running(),
+	}
+	if len(runs) > 0 {
+		pv.LatestRun = &runs[0]
+		actions, err := s.store.ListPlanActions(ctx, runs[0].ID)
+		if err != nil {
+			return planView{}, err
+		}
+		pv.Actions = actions
+	}
+	return pv, nil
+}
+
+func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
+	pv, err := s.planData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, PlanPage(pv))
+}
+
+func (s *Server) handlePlanPanel(w http.ResponseWriter, r *http.Request) {
+	pv, err := s.planData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, PlanPanel(pv))
+}
+
+func (s *Server) handlePlanDetail(w http.ResponseWriter, r *http.Request) {
+	runID, err := strconv.ParseInt(r.PathValue("runID"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	runs, err := s.store.ListReconcileRuns(ctx, 200)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for i := range runs {
+		if runs[i].ID == runID {
+			actions, err := s.store.ListPlanActions(ctx, runID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			s.render(w, r, PlanDetailPage(runs[i], actions))
+			return
+		}
+	}
+	http.NotFound(w, r)
+}
+
+// handlePlanCheck triggers a read-only pass; handlePlanReconcile triggers a full
+// (mutating) one. Both kick the pass off asynchronously (the runner serializes
+// and no-ops if one is already in flight) and return the refreshed panel, which
+// then polls itself until the pass completes.
+func (s *Server) handlePlanCheck(w http.ResponseWriter, r *http.Request) {
+	s.triggerAndRenderPanel(w, r, false)
+}
+
+func (s *Server) handlePlanReconcile(w http.ResponseWriter, r *http.Request) {
+	s.triggerAndRenderPanel(w, r, true)
+}
+
+func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, apply bool) {
+	if s.reconciler == nil {
+		http.Error(w, "no reconcile credentials configured", http.StatusForbidden)
+		return
+	}
+	s.reconciler.Trigger(apply)
+	s.handlePlanPanel(w, r)
 }
 
 // memberProblemEntry is one row under a problem group on the /problems page.

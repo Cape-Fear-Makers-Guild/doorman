@@ -29,6 +29,7 @@ templ nav(active string) {
 		@navLink("/", "Overview", active == "overview")
 		@navLink("/members", "Members", active == "members")
 		@navLink("/problems", "Problems", active == "problems")
+		@navLink("/plan", "Plan", active == "plan")
 	</header>
 }
 
@@ -68,5 +69,11 @@ templ style() {
   a.rowlink { color: inherit; text-decoration: none; }
   a.rowlink:hover { text-decoration: underline; }
   .empty { color: rgba(127,127,127,1); padding: .75rem 0; }
+  h3 { font-size: .95rem; margin-top: 1.25rem; margin-bottom: .25rem; }
+  .actions-bar { display: flex; gap: .75rem; align-items: center; margin: 1rem 0; flex-wrap: wrap; }
+  button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: rgba(127,127,127,.08); color: inherit; cursor: pointer; }
+  button:hover { background: rgba(127,127,127,.18); }
+  button.danger { border-color: #cf222e; color: #cf222e; }
+  button.danger:hover { background: #cf222e; color: #fff; }
 	</style>
 }

@@ -37,11 +37,6 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 	}
 	tempPW := onboarding.GenerateRandomPassword()
 
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would provision manual member", "email", email, "personal", opt.PersonalEmail)
-		return &domain.Member{GoogleEmail: email, ManagedBy: domain.ManagedByManual}, nil
-	}
-
 	row := &domain.Member{
 		GoogleEmail:   email,
 		FirstName:     opt.First,
@@ -108,10 +103,6 @@ func (e *Engine) ResendWelcome(ctx context.Context, email string) error {
 	row, err := e.lookupByEmail(ctx, email)
 	if err != nil {
 		return err
-	}
-	if e.opt.DryRun {
-		e.log.Info("DRY RUN would resend welcome", "email", email)
-		return nil
 	}
 	fresh := onboarding.GenerateRandomPassword()
 	if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {

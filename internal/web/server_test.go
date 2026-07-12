@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,10 +17,37 @@ import (
 	"github.com/cfmakers/doorman/internal/store"
 )
 
+// fakeReconciler records Trigger calls and reports a settable Running state.
+type fakeReconciler struct {
+	mu       sync.Mutex
+	triggers []bool
+	running  atomic.Bool
+}
+
+func (f *fakeReconciler) Trigger(apply bool) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.triggers = append(f.triggers, apply)
+	return true
+}
+func (f *fakeReconciler) Running() bool { return f.running.Load() }
+func (f *fakeReconciler) calls() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]bool(nil), f.triggers...)
+}
+
 func newTestServer(t *testing.T) (*httptest.Server, *store.Memory) {
 	t.Helper()
+	return newTestServerWith(t, nil)
+}
+
+// newTestServerWith builds a test server with the given reconciler (nil = the
+// read-only, dashboard-only deployment with no trigger buttons).
+func newTestServerWith(t *testing.T, reconciler Reconciler) (*httptest.Server, *store.Memory) {
+	t.Helper()
 	st := store.NewMemory()
-	srv, err := New(st, Config{Username: "admin", Password: "secret"})
+	srv, err := New(st, Config{Username: "admin", Password: "secret"}, reconciler)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -74,7 +103,9 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
-		StartedAt: time.Now(), Duration: 2 * time.Second, Entitled: 1, Provisioned: 1,
+		StartedAt: time.Now(), Duration: 2 * time.Second, Entitled: 1, Provisioned: 1, DryRun: true,
+	}, []domain.PlannedAction{
+		{Type: domain.ActionProvision, WixMemberID: "wix-new", Label: "New Comer", Email: "new@personal.com", Reason: "entitled Wix member with no account yet"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +121,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		return resp
 	}
 
-	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems"} {
+	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/plan"} {
 		resp := get(path)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -117,5 +148,87 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown member id: status = %d, want 404", resp2.StatusCode)
+	}
+}
+
+// Without a reconciler (dashboard-only), the /plan page renders but the trigger
+// buttons are absent and POSTing a trigger is forbidden.
+func TestPlanPageReadOnlyWithoutReconciler(t *testing.T) {
+	ts, _ := newTestServer(t)
+	do := func(method, path string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, nil)
+		req.SetBasicAuth("admin", "secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := new(strings.Builder)
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			b.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+		resp.Body.Close()
+		return resp, b.String()
+	}
+
+	resp, body := do("GET", "/plan")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /plan status = %d, want 200", resp.StatusCode)
+	}
+	if strings.Contains(body, "Run full reconcile") {
+		t.Errorf("dashboard-only /plan must not show trigger buttons")
+	}
+
+	resp, _ = do("POST", "/plan/reconcile")
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("POST /plan/reconcile without reconciler: status = %d, want 403", resp.StatusCode)
+	}
+}
+
+// With a reconciler, the trigger buttons render and POSTing kicks off the pass
+// with the right apply flag, returning the refreshed panel.
+func TestPlanPageTriggersReconciler(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+	do := func(method, path string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, ts.URL+path, nil)
+		req.SetBasicAuth("admin", "secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := new(strings.Builder)
+		buf := make([]byte, 4096)
+		for {
+			n, err := resp.Body.Read(buf)
+			b.Write(buf[:n])
+			if err != nil {
+				break
+			}
+		}
+		resp.Body.Close()
+		return resp, b.String()
+	}
+
+	_, body := do("GET", "/plan")
+	if !strings.Contains(body, "Run full reconcile") {
+		t.Errorf("/plan with reconciler should show the full-reconcile button")
+	}
+
+	if resp, _ := do("POST", "/plan/check"); resp.StatusCode != http.StatusOK {
+		t.Errorf("POST /plan/check status = %d, want 200", resp.StatusCode)
+	}
+	if resp, _ := do("POST", "/plan/reconcile"); resp.StatusCode != http.StatusOK {
+		t.Errorf("POST /plan/reconcile status = %d, want 200", resp.StatusCode)
+	}
+	got := fr.calls()
+	if len(got) != 2 || got[0] != false || got[1] != true {
+		t.Errorf("trigger calls = %v, want [false true] (read-only then apply)", got)
 	}
 }

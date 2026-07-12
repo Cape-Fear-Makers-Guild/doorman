@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
 )
@@ -155,4 +156,100 @@ func TestSQLite_MigrationsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	s2.Close()
+}
+
+func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	actions := []domain.PlannedAction{
+		{Type: domain.ActionProvision, WixMemberID: "wix-1", Label: "New Person", Email: "new@personal.com", Reason: "entitled"},
+		{Type: domain.ActionDeprovision, MemberID: "m-2", Label: "Old Person", Email: "old@cfmakers.com", Reason: "unentitled"},
+	}
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: time.Now(), Duration: time.Second, Entitled: 3, DryRun: true,
+	}, actions); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	runs, err := s.ListReconcileRuns(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+	if runs[0].ID == 0 {
+		t.Errorf("run ID not populated")
+	}
+	if !runs[0].DryRun {
+		t.Errorf("DryRun not round-tripped")
+	}
+
+	got, err := s.ListPlanActions(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("actions = %d, want 2", len(got))
+	}
+	if got[0].Type != domain.ActionProvision || got[0].WixMemberID != "wix-1" || got[0].Label != "New Person" {
+		t.Errorf("first action round-trip wrong: %+v", got[0])
+	}
+	if got[1].Type != domain.ActionDeprovision || got[1].MemberID != "m-2" {
+		t.Errorf("second action round-trip wrong: %+v", got[1])
+	}
+
+	// A run with no actions returns an empty list, not an error.
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{StartedAt: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ = s.ListReconcileRuns(ctx, 1)
+	empty, err := s.ListPlanActions(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 {
+		t.Errorf("actions for empty run = %d, want 0", len(empty))
+	}
+}
+
+// Planned actions are pruned for runs older than the retention window, while the
+// run history rows themselves are retained.
+func TestSQLite_PlanActionRetention(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	total := planActionRetentionRuns + 5
+	var firstID int64
+	for i := 0; i < total; i++ {
+		if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{StartedAt: time.Now(), DryRun: true},
+			[]domain.PlannedAction{{Type: domain.ActionProvision, WixMemberID: "w", Label: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			runs, _ := s.ListReconcileRuns(ctx, 1)
+			firstID = runs[0].ID
+		}
+	}
+
+	// Oldest run's actions have been pruned...
+	old, err := s.ListPlanActions(ctx, firstID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(old) != 0 {
+		t.Errorf("oldest run's actions = %d, want 0 (pruned)", len(old))
+	}
+	// ...but the newest run's actions survive...
+	runs, _ := s.ListReconcileRuns(ctx, 1)
+	newest, _ := s.ListPlanActions(ctx, runs[0].ID)
+	if len(newest) != 1 {
+		t.Errorf("newest run's actions = %d, want 1", len(newest))
+	}
+	// ...and the run history itself is not pruned.
+	all, _ := s.ListReconcileRuns(ctx, total+10)
+	if len(all) != total {
+		t.Errorf("reconcile_runs = %d, want %d (history retained)", len(all), total)
+	}
 }

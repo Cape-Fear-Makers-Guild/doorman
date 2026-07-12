@@ -52,10 +52,15 @@ type Store interface {
 	// ListUnmatched returns the latest cached orphan/unmatched entries.
 	ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error)
 
-	// SaveReconcileRun appends one reconcile-pass history row.
-	SaveReconcileRun(ctx context.Context, run domain.ReconcileRun) error
-	// ListReconcileRuns returns the most recent runs, newest first, capped at limit.
+	// SaveReconcileRun appends one reconcile-pass history row together with the
+	// pending actions that pass computed, atomically. The actions are stored
+	// against the new run so plan history is kept per pass (see ListPlanActions).
+	SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, actions []domain.PlannedAction) error
+	// ListReconcileRuns returns the most recent runs, newest first, capped at
+	// limit. Each run's ID is populated.
 	ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error)
+	// ListPlanActions returns the planned actions recorded for a specific pass.
+	ListPlanActions(ctx context.Context, runID int64) ([]domain.PlannedAction, error)
 
 	// Close releases any underlying resources.
 	Close() error

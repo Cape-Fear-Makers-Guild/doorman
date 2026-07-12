@@ -41,7 +41,7 @@ func TestSnapshot_CleanMemberHasNoProblems(t *testing.T) {
 	}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,7 +98,7 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 		Now:                func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
 	})
 
-	if _, err := eng.ReconcileOnce(ctx); err != nil {
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 

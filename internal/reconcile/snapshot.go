@@ -17,9 +17,11 @@ import (
 // snapshot rebuilds the cached cross-system status the web dashboard reads:
 // per-member live status (member_status) and entries with no correlating member
 // row at all (unmatched_entries). It makes no mutating calls to Wix, Google, or
-// UniFi — all writes happened earlier in ReconcileOnce — so a failure here is
-// logged and counted but never aborts the reconcile pass.
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summary) {
+// UniFi — so a failure here is logged and counted but never aborts the reconcile
+// pass. It returns the resolved Wix members keyed by id (used to enrich
+// provision-action labels back in ReconcileOnce), which may be nil if resolution
+// or a later step failed.
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summary) map[string]audit.WixMember {
 	now := e.opt.Now()
 
 	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
@@ -28,7 +30,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: resolve wix members failed", "err", err)
 		sum.Errors++
-		return
+		return nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -61,7 +63,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: list google users failed", "err", err)
 		sum.Errors++
-		return
+		return byWixID
 	}
 	byGoogleEmail := make(map[string]bool, len(googleUsers)) // suspended flag folded in below
 	googleSuspended := make(map[string]bool, len(googleUsers))
@@ -81,7 +83,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: list unifi users failed", "err", err)
 		sum.Errors++
-		return
+		return byWixID
 	}
 	byUnifiID := make(map[string]unifi.User, len(unifiUsers))
 	for _, u := range unifiUsers {
@@ -99,7 +101,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: list members failed", "err", err)
 		sum.Errors++
-		return
+		return byWixID
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -202,4 +204,5 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		e.log.Error("snapshot: save failed", "err", err)
 		sum.Errors++
 	}
+	return byWixID
 }

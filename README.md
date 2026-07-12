@@ -9,17 +9,33 @@ It is a single, dependency-light Go binary that runs on-prem as a daemon.
 
 ## How it works
 
-Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent reconcile pass:
+Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent reconcile pass.
+A pass is **read-only by default**: it reads Wix, Google, and UniFi, refreshes the
+dashboard's cached cross-system status, and records the **plan** — the list of
+pending actions a full reconcile would take — but mutates nothing. It converges
+the downstream systems only when told to **apply** (the `--apply` flag or
+`RECONCILE_APPLY=true`, or the "Run full reconcile" button on the dashboard).
+
+Each pass:
 
 1. Pull `ACTIVE` + `CANCELED` orders from Wix and compute the **entitled** set
    (a person is entitled if *any* of their orders is active, or canceled but still
    paid through the cycle). `PAUSED`/`ENDED` cut access immediately — no grace period.
-2. **Provision / reactivate** everyone entitled: create a Google account (temp
-   password, change-on-first-login, recovery email = personal email), create the
-   UniFi door user + assign the base access policy, then email the welcome message.
-3. **Deprovision** Wix-managed members no longer entitled by **suspending** (never
-   deleting) both the Google and UniFi accounts. A future entitled cycle reactivates them.
-4. Retry any welcome emails that failed to send.
+2. Plan (and, when applying, perform) **provision / reactivate** for everyone
+   entitled: create a Google account (temp password, change-on-first-login,
+   recovery email = personal email), create the UniFi door user + assign the base
+   access policy, then email the welcome message.
+3. Plan (and, when applying, perform) **deprovision** for Wix-managed members no
+   longer entitled by **suspending** (never deleting) both the Google and UniFi
+   accounts. A future entitled cycle reactivates them.
+4. Plan (and, when applying, perform) a retry of any welcome emails that failed to send.
+
+The plan of each pass is saved so it's visible in the web dashboard (see the
+**Plan** page), whether or not the pass applied it.
+
+> **Upgrading:** reconcile is now read-only unless you opt in. A deployment that
+> relied on automatic provisioning must add `--apply` to `doorman run` (or set
+> `RECONCILE_APPLY=true`). This replaces the old `DRY_RUN`/`--dry-run` flag.
 
 A correlation row per person lives in a local SQLite store — the join table across
 Wix, Google, and UniFi. Temp passwords are random, held only in memory, emailed once,
@@ -31,49 +47,68 @@ structurally excluded from the deprovision diff — they are never auto-suspende
 ## CLI
 
 ```
-doorman run                                  # daemon: reconcile every POLL_INTERVAL
-doorman reconcile-once [--dry-run]           # a single pass (cron-friendly / debugging)
+doorman run [--apply]                        # daemon: reconcile every POLL_INTERVAL (read-only unless --apply)
+doorman reconcile-once [--apply]             # a single pass (cron-friendly / debugging; read-only unless --apply)
 doorman members add-manual --first F --last L [--personal-email E] [--no-google] [--no-unifi]
 doorman members suspend <email>
 doorman members reactivate <email>
 doorman members resend-welcome <email>       # reset Google password + re-send welcome
 doorman doctor                               # validate config + connectivity
-doorman serve                                # web dashboard (+ reconcile, if credentials are set)
+doorman serve [--apply]                      # web dashboard (+ reconcile, if credentials are set)
 ```
 
 Only `--first`/`--last` are required for `add-manual`; omitting `--personal-email`
 skips the recovery-address setup and the welcome email.
 
-`--dry-run` (or `DRY_RUN=true`) logs every intended mutation instead of performing it.
+`--apply` (or `RECONCILE_APPLY=true`) lets a pass converge Google + UniFi. Without
+it — the default — `run`, `reconcile-once`, and `serve`'s periodic loop are
+**read-only**: they read every system, refresh the dashboard snapshot, and record
+the plan of pending actions without mutating anything. The `doorman members …`
+subcommands are explicit, human-invoked mutations and always apply, regardless of
+`--apply`.
 
 ## Web dashboard
 
-`doorman serve` serves a read-only web dashboard showing every member's cross-system
+`doorman serve` serves a web dashboard showing every member's cross-system
 status — Wix plan/entitlement (active, ending soon, canceled/paused), Google account
 state (active/suspended), UniFi door access (active/deactivated, PIN/NFC/Touch Pass,
 policy) — and flags problems: missing names/emails, no access method, drift between
 systems (e.g. suspended in Google but still active in UniFi), Wix members never
 provisioned, and orphaned Google/UniFi accounts with no matching member.
 
-The dashboard only ever reads from the local SQLite store; it never calls Wix,
-Google, or UniFi itself. That cross-system data is cached by the reconcile
+The status pages only ever read from the local SQLite store; they never call Wix,
+Google, or UniFi themselves. That cross-system data is cached by the reconcile
 engine's snapshot step, refreshed every pass. Two consequences:
 
 - `doorman serve` **also** runs the periodic reconcile loop when
   `WIX_API_KEY`/`GOOGLE_SA_JSON_PATH`/`UNIFI_BEARER_TOKEN`/etc. are set (same as
   `doorman run`, in the same process) — the common case for a single-server
-  deployment.
+  deployment. That loop is read-only unless started with `--apply`.
 - Without those credentials it serves **read-only**, off whatever a `doorman run`
   (or another `doorman serve`) elsewhere already wrote to the database — useful
   for a secondary viewer with no third-party credentials at all. Setting *some
   but not all* of the integration vars is a startup error rather than a silent
   partial reconcile.
 
+### Plan page
+
+When credentials are set, the **Plan** page lets you drive reconcile from the
+browser: **Run read-only check** kicks off a read-only pass (reads every system,
+refreshes the dashboard, and records the pending actions — no mutations), and
+**Run full reconcile** (behind a confirmation prompt) applies them, creating/
+suspending real Google + UniFi accounts. A pass runs in the background and the
+page polls itself until it finishes. Each pass's plan is stored, so the page also
+shows a history of recent passes — read-only, applied, or otherwise — that you can
+open to review what was pending at the time (those historical views have no
+trigger buttons). On a viewer with no credentials the page still shows the last
+recorded plan, but the trigger buttons are hidden.
+
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
 HTTP Basic Auth) — a deliberately simple v1; see
 [#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned
-switch to Workspace-restricted Google OAuth. It's read-only: all mutations
-(suspend/reactivate/resend-welcome/etc.) stay in the CLI for now — see
+switch to Workspace-restricted Google OAuth. Aside from triggering reconcile
+passes from the Plan page, member-level mutations (suspend/reactivate/resend-welcome/etc.)
+stay in the CLI for now — see
 [#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21) for planned
 write actions. Run it behind a reverse proxy or on a trusted LAN/VPN; it serves
 plain HTTP.
@@ -115,7 +150,7 @@ All config comes from the environment; required values are validated at startup.
 | `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |
 | `POLL_INTERVAL` | – | default `10m` |
-| `DRY_RUN` | – | default `false` |
+| `RECONCILE_APPLY` | – | let reconcile passes mutate Google/UniFi; default `false` (read-only). Same as `--apply`. |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
 | `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
@@ -274,8 +309,8 @@ The container is distroless, static, non-root, read-only root FS with a writable
 
 Phased rollout (each phase runs via its own CLI verb before the daemon exists):
 
-1. `reconcile-once --dry-run` prints the entitled set (no writes).
-2. Google provisioning + welcome email, gated by `--dry-run` then live on a test account.
+1. `reconcile-once` (read-only, the default) prints the entitled set + plan (no writes).
+2. Google provisioning + welcome email, read-only first, then `--apply` on a test account.
 3. UniFi create/deactivate + base policy on a test door user.
 4. Full `ReconcileOnce` + manual guard + welcome retry; `run` daemon; deploy.
 

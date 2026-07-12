@@ -1,0 +1,30 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+Doorman keeps CF Makers membership in sync across Wix (billing source of truth),
+Google Workspace, and UniFi Access. It's a single dependency-light Go binary; see
+[README.md](README.md) for architecture, the CLI, and configuration.
+
+## Sharing screenshots of UI changes
+
+**Screenshots of any UI change are highly encouraged — share them directly in the
+chat.** The web dashboard lives in `internal/web` (templ + htmx). Whenever you
+touch a page, layout, or style there, capture the affected page(s) and attach the
+PNG(s) so the change can be reviewed visually, not just described.
+
+Capture with the existing tooling (no Wix/Google/UniFi credentials needed):
+
+```sh
+go run ./cmd/seed-testdb -force -db-path /tmp/shot.db          # synthetic data
+WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=/tmp/shot.db \
+  go run ./cmd/doorman serve &                                 # serve read-only
+go run ./cmd/screenshot -addr http://localhost:8080 \
+  -user admin -pass devpass -out /tmp/shots                    # writes one PNG per page
+```
+
+`cmd/screenshot` captures every dashboard page (overview, members, problems, plan,
+and a discovered member/plan detail page). If a page needs richer data to be
+meaningful, extend the fixture in `cmd/seed-testdb` rather than hand-editing the
+database. CI runs this same flow on PRs and posts the results
+(`.github/workflows/screenshots.yml`).

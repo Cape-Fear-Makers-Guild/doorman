@@ -97,6 +97,7 @@ type UnmatchedEntry struct {
 // ReconcileRun is one row of persisted reconcile-pass history, driving the
 // dashboard's health view.
 type ReconcileRun struct {
+	ID          int64 // store-assigned; 0 until persisted
 	StartedAt   time.Time
 	Duration    time.Duration
 	Entitled    int
@@ -105,5 +106,29 @@ type ReconcileRun struct {
 	Suspended   int
 	WelcomeSent int
 	Errors      int
-	DryRun      bool
+	// DryRun marks a read-only pass: it read every system and recorded this plan
+	// but mutated nothing. A full (applied) pass has DryRun=false.
+	DryRun bool
+}
+
+// PlanActionType enumerates the mutations a reconcile pass can plan.
+const (
+	ActionProvision     = "provision"
+	ActionReactivate    = "reactivate"
+	ActionCompleteUnifi = "complete_unifi"
+	ActionDeprovision   = "deprovision"
+	ActionResendWelcome = "resend_welcome"
+)
+
+// PlannedAction is one intended mutation computed during a reconcile pass. On a
+// read-only pass these describe what a full reconcile would do; on an applied
+// pass they record what it did. Persisted against the ReconcileRun that produced
+// them (see store.ListPlanActions).
+type PlannedAction struct {
+	Type        string // one of the Action* constants
+	MemberID    string // internal member id ("" for provision — no row yet)
+	WixMemberID string // set for provision
+	Label       string // display name (resolved Wix name for provision)
+	Email       string
+	Reason      string // human-readable why
 }

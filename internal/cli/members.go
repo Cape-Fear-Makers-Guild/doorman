@@ -32,7 +32,7 @@ func (a *app) membersAddManualCmd() *cobra.Command {
 		Short: "Create an out-of-band member (never auto-deprovisioned)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			d, err := a.build(ctx, false)
+			d, err := a.build(ctx)
 			if err != nil {
 				return err
 			}
@@ -71,7 +71,7 @@ func (a *app) membersStatusCmd(verb, short string) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			d, err := a.build(ctx, false)
+			d, err := a.build(ctx)
 			if err != nil {
 				return err
 			}
@@ -99,7 +99,7 @@ func (a *app) membersResendWelcomeCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			d, err := a.build(ctx, false)
+			d, err := a.build(ctx)
 			if err != nil {
 				return err
 			}

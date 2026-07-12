@@ -18,7 +18,9 @@ type Memory struct {
 	rows      map[string]*domain.Member // keyed by ID
 	statuses  map[string]domain.MemberStatus
 	unmatched []domain.UnmatchedEntry
-	runs      []domain.ReconcileRun // newest last
+	runs      []domain.ReconcileRun            // newest last; ID assigned on save
+	actions   map[int64][]domain.PlannedAction // keyed by run ID
+	nextRunID int64
 }
 
 // NewMemory returns an empty in-memory store.
@@ -26,6 +28,7 @@ func NewMemory() *Memory {
 	return &Memory{
 		rows:     make(map[string]*domain.Member),
 		statuses: make(map[string]domain.MemberStatus),
+		actions:  make(map[int64][]domain.PlannedAction),
 	}
 }
 
@@ -155,10 +158,15 @@ func (s *Memory) ListUnmatched(_ context.Context) ([]domain.UnmatchedEntry, erro
 	return append([]domain.UnmatchedEntry(nil), s.unmatched...), nil
 }
 
-func (s *Memory) SaveReconcileRun(_ context.Context, run domain.ReconcileRun) error {
+func (s *Memory) SaveReconcileRun(_ context.Context, run domain.ReconcileRun, actions []domain.PlannedAction) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.nextRunID++
+	run.ID = s.nextRunID
 	s.runs = append(s.runs, run)
+	if len(actions) > 0 {
+		s.actions[run.ID] = append([]domain.PlannedAction(nil), actions...)
+	}
 	return nil
 }
 
@@ -170,6 +178,12 @@ func (s *Memory) ListReconcileRuns(_ context.Context, limit int) ([]domain.Recon
 		out = append(out, s.runs[i])
 	}
 	return out, nil
+}
+
+func (s *Memory) ListPlanActions(_ context.Context, runID int64) ([]domain.PlannedAction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.PlannedAction(nil), s.actions[runID]...), nil
 }
 
 func (s *Memory) Close() error { return nil }

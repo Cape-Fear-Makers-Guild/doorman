@@ -302,7 +302,7 @@ func OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pro
 				return templ_7745c5c3_Err
 			}
 			if run.DryRun {
-				templ_7745c5c3_Err = badge("muted", "dry-run").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = badge("muted", "read-only").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -326,10 +326,11 @@ func OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pro
 	})
 }
 
-// dryRunSuffix is the trailing " — dry run" note on the last-pass summary line.
+// dryRunSuffix is the trailing " — read-only" note on the last-pass summary line
+// (a read-only pass reads every system and records the plan but mutates nothing).
 func dryRunSuffix(dryRun bool) string {
 	if dryRun {
-		return " — dry run"
+		return " — read-only"
 	}
 	return ""
 }
