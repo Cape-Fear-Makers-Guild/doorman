@@ -1,0 +1,138 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// StyleGuidePage is the living style guide: a self-documenting page that
+// renders every design token and shared component using the exact same CSS the
+// real dashboard uses (internal/web/layout.templ style()). Because it pulls
+// from the same stylesheet, it never drifts from the pages it documents. See
+// STYLEGUIDE.md for the prose companion.
+templ StyleGuidePage() {
+	@layout("doorman — style guide", "styleguide") {
+		<h1>Style guide</h1>
+		<p class="muted">
+			The design tokens and components the dashboard is built from. Everything below
+			is rendered with the live stylesheet, so it always matches the real pages.
+		</p>
+
+		<h2>Colour</h2>
+		<h3>Surfaces &amp; text</h3>
+		<div class="sg-swatches">
+			@swatch("--bg", "var(--bg)", "page background")
+			@swatch("--surface", "var(--surface)", "cards, tables")
+			@swatch("--surface-2", "var(--surface-2)", "hover, headers")
+			@swatch("--border", "var(--border)", "hairlines")
+			@swatch("--border-strong", "var(--border-strong)", "inputs, buttons")
+			@swatch("--text", "var(--text)", "body text")
+			@swatch("--text-muted", "var(--text-muted)", "secondary text")
+		</div>
+		<h3>Accent (teal)</h3>
+		<div class="sg-swatches">
+			@swatch("--accent", "var(--accent)", "primary actions, links")
+			@swatch("--accent-hover", "var(--accent-hover)", "hover")
+			@swatch("--accent-subtle", "var(--accent-subtle)", "active nav, tints")
+		</div>
+		<h3>Status</h3>
+		<div class="sg-swatches">
+			@swatch("--ok", "var(--ok)", "active / applied")
+			@swatch("--warn", "var(--warn)", "flagged / ending")
+			@swatch("--bad", "var(--bad)", "errors / danger")
+		</div>
+
+		<h2>Typography</h2>
+		<div class="sg-panel">
+			<h1>Heading 1 — 1.55rem</h1>
+			<h2 style="margin-top:0">Heading 2 — 1.15rem</h2>
+			<h3>Heading 3 — 0.95rem</h3>
+			<p>Body text — 15px / 1.5. The system font stack is used throughout; no web fonts are loaded so the dashboard works fully offline.</p>
+			<p class="muted">Muted text carries secondary information.</p>
+			<p><a class="rowlink" href="/styleguide">A row link</a> and <a href="/styleguide">a plain link</a>.</p>
+		</div>
+
+		<h2>Spacing &amp; radius</h2>
+		<div class="sg-scale">
+			@scaleBox("--sp-1", ".25rem")
+			@scaleBox("--sp-2", ".5rem")
+			@scaleBox("--sp-3", ".75rem")
+			@scaleBox("--sp-4", "1rem")
+			@scaleBox("--sp-5", "1.5rem")
+			@scaleBox("--sp-6", "2rem")
+		</div>
+		<div class="sg-radii">
+			<div class="sg-radius" style="border-radius:var(--r-sm)">sm</div>
+			<div class="sg-radius" style="border-radius:var(--r-md)">md</div>
+			<div class="sg-radius" style="border-radius:var(--r-lg)">lg</div>
+			<div class="sg-radius" style="border-radius:var(--r-pill)">pill</div>
+		</div>
+
+		<h2>Badges</h2>
+		<p class="muted">Status pills. Class comes from Go (<code>view.go</code>); text may be untrusted.</p>
+		<div class="sg-panel">
+			@badge("ok", "active")
+			@badge("warn", "ending soon")
+			@badge("bad", "3 errors")
+			@badge("muted", "read-only")
+			@badge("accent", "info")
+		</div>
+
+		<h2>Tiles</h2>
+		<div class="tiles">
+			<div class="tile"><div class="n">128</div><div class="l">entitled</div></div>
+			<div class="tile"><div class="n">4</div><div class="l">problems flagged</div></div>
+			<div class="tile"><div class="n">1</div><div class="l">unmatched entries</div></div>
+			<div class="tile"><div class="n">0</div><div class="l">errors (last pass)</div></div>
+		</div>
+
+		<h2>Buttons</h2>
+		<div class="actions-bar">
+			<button class="primary" type="button">Primary</button>
+			<button type="button">Secondary</button>
+			<button class="danger" type="button">Danger</button>
+		</div>
+
+		<h2>Input</h2>
+		<input type="search" placeholder="search name, email, plan…"/>
+
+		<h2>Table</h2>
+		<table>
+			<tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr>
+			<tr>
+				<td><a class="rowlink" href="/styleguide">Ada Lovelace</a></td>
+				<td>Monthly</td>
+				<td>@badge("ok", "active")</td>
+				<td>@badge("ok", "provisioned")</td>
+				<td></td>
+			</tr>
+			<tr>
+				<td><a class="rowlink" href="/styleguide">Alan Turing</a> @badge("muted", "manual")</td>
+				<td>Annual</td>
+				<td>@badge("warn", "ending soon")</td>
+				<td>@badge("bad", "missing")</td>
+				<td>@badge("warn", "no google account")</td>
+			</tr>
+			<tr>
+				<td class="empty" colspan="5">empty-state row (.empty)</td>
+			</tr>
+		</table>
+	}
+}
+
+// swatch renders one colour token: a chip filled with the CSS value, its token
+// name, and a short usage note.
+templ swatch(token, value, note string) {
+	<div class="sg-swatch">
+		<div class="sg-chip" style={ "background:" + value }></div>
+		<code>{ token }</code>
+		<span class="muted">{ note }</span>
+	</div>
+}
+
+// scaleBox visualises one spacing token as a bar of that width.
+templ scaleBox(token, value string) {
+	<div class="sg-scale-row">
+		<code>{ token }</code>
+		<span class="sg-bar" style={ "width:" + value }></span>
+		<span class="muted">{ value }</span>
+	</div>
+}

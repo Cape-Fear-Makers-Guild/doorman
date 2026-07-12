@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
 	mux.HandleFunc("POST /plan/check", s.handlePlanCheck)
 	mux.HandleFunc("POST /plan/reconcile", s.handlePlanReconcile)
+	mux.HandleFunc("GET /styleguide", s.handleStyleGuide)
 	mux.Handle("GET /static/", staticHandler())
 	return s.basicAuth(mux)
 }

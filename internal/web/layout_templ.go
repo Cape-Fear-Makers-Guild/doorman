@@ -101,7 +101,15 @@ func nav(active string) templ.Component {
 			templ_7745c5c3_Var3 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<header><strong>doorman</strong>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<header><a class=\"brand\" href=\"/\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = doorGlyph().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<span>doorman</span></a><nav class=\"nav-links\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -121,7 +129,7 @@ func nav(active string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "</header>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "</nav><a class=\"nav-styleguide\" href=\"/styleguide\" title=\"Style guide\">Style guide</a></header>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -151,67 +159,98 @@ func navLink(href, label string, isActive bool) templ.Component {
 		}
 		ctx = templ.ClearChildren(ctx)
 		if isActive {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<a href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var5 templ.SafeURL
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL(href))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 38, Col: 27}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 44, Col: 27}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "\" class=\"active\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" class=\"active\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var6 string
 			templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 38, Col: 52}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 44, Col: 52}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "</a>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "</a>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<a href=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "<a href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var7 templ.SafeURL
 			templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL(href))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 40, Col: 27}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 46, Col: 27}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var8 string
 			templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 40, Col: 37}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/layout.templ`, Line: 46, Col: 37}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</a>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</a>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
+		}
+		return nil
+	})
+}
+
+// doorGlyph is the brand mark: a small teal doorway, drawn inline so it ships
+// with the binary (no external asset — this may run air-gapped).
+func doorGlyph() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
+		}
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
+				}
+			}()
+		}
+		ctx = templ.InitializeContext(ctx)
+		templ_7745c5c3_Var9 := templ.GetChildren(ctx)
+		if templ_7745c5c3_Var9 == nil {
+			templ_7745c5c3_Var9 = templ.NopComponent
+		}
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<svg class=\"brand-glyph\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" aria-hidden=\"true\"><path d=\"M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path> <path d=\"M3 21h18\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"></path> <circle cx=\"15\" cy=\"12\" r=\"1.25\" fill=\"currentColor\"></circle></svg>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
 		}
 		return nil
 	})
@@ -233,12 +272,12 @@ func style() templ.Component {
 			}()
 		}
 		ctx = templ.InitializeContext(ctx)
-		templ_7745c5c3_Var9 := templ.GetChildren(ctx)
-		if templ_7745c5c3_Var9 == nil {
-			templ_7745c5c3_Var9 = templ.NopComponent
+		templ_7745c5c3_Var10 := templ.GetChildren(ctx)
+		if templ_7745c5c3_Var10 == nil {
+			templ_7745c5c3_Var10 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<style>\n  :root { color-scheme: light dark; }\n  * { box-sizing: border-box; }\n  body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; margin: 0; background: #f6f7f9; color: #1a1a1a; }\n  @media (prefers-color-scheme: dark) { body { background: #14161a; color: #e6e6e6; } }\n  header { padding: 1rem 1.5rem; border-bottom: 1px solid rgba(127,127,127,.3); display: flex; align-items: center; gap: 1.5rem; }\n  header a { color: inherit; text-decoration: none; font-weight: 600; opacity: .75; }\n  header a:hover, header a.active { opacity: 1; text-decoration: underline; }\n  main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }\n  table { border-collapse: collapse; width: 100%; margin-top: 1rem; font-size: .9rem; }\n  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid rgba(127,127,127,.2); vertical-align: top; }\n  th { font-weight: 600; color: rgba(127,127,127,1); text-transform: uppercase; font-size: .72rem; letter-spacing: .03em; }\n  .tiles { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 1rem; }\n  .tile { background: rgba(127,127,127,.08); border-radius: 8px; padding: 1rem 1.25rem; min-width: 140px; }\n  .tile .n { font-size: 1.75rem; font-weight: 700; }\n  .tile .l { font-size: .8rem; color: rgba(127,127,127,1); }\n  .badge { display: inline-block; padding: .15rem .55rem; border-radius: 999px; font-size: .72rem; font-weight: 600; margin: 0 .2rem .2rem 0; white-space: nowrap; }\n  .badge-ok { background: #1a7f37; color: #fff; }\n  .badge-warn { background: #9a6700; color: #fff; }\n  .badge-bad { background: #cf222e; color: #fff; }\n  .badge-muted { background: rgba(127,127,127,.3); }\n  input[type=search] { padding: .45rem .6rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; width: 280px; max-width: 100%; font-size: .9rem; }\n  h1 { font-size: 1.3rem; margin-bottom: .25rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }\n  .muted { color: rgba(127,127,127,1); }\n  a.rowlink { color: inherit; text-decoration: none; }\n  a.rowlink:hover { text-decoration: underline; }\n  .empty { color: rgba(127,127,127,1); padding: .75rem 0; }\n  h3 { font-size: .95rem; margin-top: 1.25rem; margin-bottom: .25rem; }\n  .actions-bar { display: flex; gap: .75rem; align-items: center; margin: 1rem 0; flex-wrap: wrap; }\n  button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid rgba(127,127,127,.4); background: rgba(127,127,127,.08); color: inherit; cursor: pointer; }\n  button:hover { background: rgba(127,127,127,.18); }\n  button.danger { border-color: #cf222e; color: #cf222e; }\n  button.danger:hover { background: #cf222e; color: #fff; }\n\t</style>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "<style>\n  /* ---- Design tokens ---------------------------------------------------\n     The single source of truth for the dashboard's look. Page templates only\n     ever reference the class names below (badge, tile, muted, rowlink, …), so\n     re-theming happens here. See STYLEGUIDE.md and the live /styleguide page.\n     Colours are teal-accented with distinct green/amber/red status semantics.\n     No external fonts or assets — this may run air-gapped. */\n  :root {\n    color-scheme: light dark;\n\n    /* Surfaces & text (light) */\n    --bg: #eef1f5;\n    --surface: #ffffff;\n    --surface-2: #f1f4f7;\n    --border: #e0e5ea;\n    --border-strong: #cdd5dd;\n    --text: #10151b;\n    --text-muted: #5a6672;\n\n    /* Accent — teal */\n    --accent: #0d9488;\n    --accent-hover: #0f766e;\n    --accent-fg: #ffffff;\n    --accent-subtle: rgba(13,148,136,.12);\n\n    /* Status — kept distinct from the accent */\n    --ok: #1a7f37;        --ok-subtle: rgba(26,127,55,.12);\n    --warn: #9a6700;      --warn-subtle: rgba(154,103,0,.14);\n    --bad: #cf222e;       --bad-subtle: rgba(207,34,46,.11);\n\n    /* Effects */\n    --focus: rgba(13,148,136,.45);\n    --shadow-sm: 0 1px 2px rgba(16,21,27,.06), 0 1px 3px rgba(16,21,27,.05);\n    --shadow-md: 0 6px 18px rgba(16,21,27,.10);\n\n    /* Scale */\n    --sp-1: .25rem; --sp-2: .5rem; --sp-3: .75rem; --sp-4: 1rem; --sp-5: 1.5rem; --sp-6: 2rem;\n    --r-sm: 5px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;\n    --font: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif;\n    --font-mono: ui-monospace, SFMono-Regular, \"SF Mono\", Menlo, Consolas, monospace;\n  }\n  @media (prefers-color-scheme: dark) {\n    :root {\n      --bg: #0e1116;\n      --surface: #161b22;\n      --surface-2: #1d232c;\n      --border: #262d37;\n      --border-strong: #333c48;\n      --text: #e6eaef;\n      --text-muted: #97a2ae;\n\n      --accent: #2dd4bf;\n      --accent-hover: #5eead4;\n      --accent-fg: #05201c;\n      --accent-subtle: rgba(45,212,191,.15);\n\n      --ok: #3fb950;        --ok-subtle: rgba(63,185,80,.16);\n      --warn: #d29922;      --warn-subtle: rgba(210,153,34,.16);\n      --bad: #f85149;       --bad-subtle: rgba(248,81,73,.16);\n\n      --focus: rgba(45,212,191,.5);\n      --shadow-sm: 0 1px 2px rgba(0,0,0,.4);\n      --shadow-md: 0 6px 20px rgba(0,0,0,.5);\n    }\n  }\n\n  /* ---- Base ------------------------------------------------------------ */\n  * { box-sizing: border-box; }\n  body { font-family: var(--font); margin: 0; background: var(--bg); color: var(--text);\n         font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }\n  a { color: var(--accent); }\n  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }\n\n  /* ---- Header / nav ---------------------------------------------------- */\n  header { display: flex; align-items: center; gap: var(--sp-5);\n           padding: var(--sp-3) var(--sp-5); background: var(--surface);\n           border-bottom: 1px solid var(--border); box-shadow: var(--shadow-sm); }\n  .brand { display: inline-flex; align-items: center; gap: var(--sp-2); font-weight: 700;\n           font-size: 1.05rem; color: var(--text); text-decoration: none; letter-spacing: -.01em; }\n  .brand-glyph { color: var(--accent); flex: none; }\n  .nav-links { display: flex; align-items: center; gap: var(--sp-1); }\n  .nav-links a { color: var(--text-muted); text-decoration: none; font-weight: 600; font-size: .9rem;\n                 padding: .35rem .7rem; border-radius: var(--r-pill); transition: color .12s, background .12s; }\n  .nav-links a:hover { color: var(--text); background: var(--surface-2); }\n  .nav-links a.active { color: var(--accent); background: var(--accent-subtle); }\n  .nav-styleguide { margin-left: auto; color: var(--text-muted); text-decoration: none; font-size: .82rem; font-weight: 500; }\n  .nav-styleguide:hover { color: var(--accent); }\n\n  /* ---- Layout ---------------------------------------------------------- */\n  main { padding: var(--sp-6) var(--sp-5); max-width: 1200px; margin: 0 auto; }\n  h1 { font-size: 1.55rem; font-weight: 700; margin: 0 0 var(--sp-1); letter-spacing: -.02em; }\n  h2 { font-size: 1.15rem; font-weight: 650; margin-top: var(--sp-6); letter-spacing: -.01em; }\n  h3 { font-size: .95rem; font-weight: 650; margin-top: var(--sp-5); margin-bottom: var(--sp-1); }\n  .muted { color: var(--text-muted); }\n  .empty { color: var(--text-muted); padding: var(--sp-3) 0; font-style: italic; }\n  a.rowlink { color: var(--accent); text-decoration: none; font-weight: 500; }\n  a.rowlink:hover { text-decoration: underline; }\n\n  /* ---- Tiles ----------------------------------------------------------- */\n  .tiles { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-top: var(--sp-4); }\n  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);\n          padding: var(--sp-4) var(--sp-5); min-width: 150px; box-shadow: var(--shadow-sm);\n          position: relative; overflow: hidden; transition: transform .12s, box-shadow .12s; }\n  .tile::before { content: \"\"; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }\n  .tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }\n  .tile .n { font-size: 2rem; font-weight: 750; color: var(--text); line-height: 1.1; }\n  .tile .l { font-size: .75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin-top: var(--sp-1); }\n\n  /* ---- Tables ---------------------------------------------------------- */\n  table { border-collapse: separate; border-spacing: 0; width: 100%; margin-top: var(--sp-4);\n          font-size: .9rem; background: var(--surface); border: 1px solid var(--border);\n          border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--shadow-sm); }\n  th, td { text-align: left; padding: .6rem .85rem; border-bottom: 1px solid var(--border); vertical-align: top; }\n  th { font-weight: 600; color: var(--text-muted); text-transform: uppercase; font-size: .7rem;\n       letter-spacing: .04em; background: var(--surface-2); }\n  tbody tr:last-child td, table > tr:last-child td, table > tr:last-child th { border-bottom: none; }\n  tbody tr:hover td { background: var(--surface-2); }\n\n  /* ---- Badges ---------------------------------------------------------- */\n  .badge { display: inline-block; padding: .16rem .55rem; border-radius: var(--r-pill);\n           font-size: .72rem; font-weight: 600; margin: 0 .2rem .2rem 0; white-space: nowrap;\n           border: 1px solid transparent; line-height: 1.4; }\n  .badge-ok    { background: var(--ok-subtle);   color: var(--ok);   border-color: color-mix(in srgb, var(--ok) 25%, transparent); }\n  .badge-warn  { background: var(--warn-subtle); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }\n  .badge-bad   { background: var(--bad-subtle);  color: var(--bad);  border-color: color-mix(in srgb, var(--bad) 25%, transparent); }\n  .badge-muted { background: var(--surface-2);   color: var(--text-muted); border-color: var(--border); }\n  .badge-accent{ background: var(--accent-subtle); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 25%, transparent); }\n\n  /* ---- Forms & buttons ------------------------------------------------- */\n  input[type=search] { padding: .5rem .7rem; border-radius: var(--r-md); border: 1px solid var(--border-strong);\n    background: var(--surface); color: inherit; width: 300px; max-width: 100%; font-size: .9rem; margin-top: var(--sp-4); }\n  input[type=search]:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }\n  .actions-bar { display: flex; gap: var(--sp-3); align-items: center; margin: var(--sp-4) 0; flex-wrap: wrap; }\n  button { font: inherit; font-weight: 600; font-size: .9rem; padding: .5rem 1rem; border-radius: var(--r-md);\n    border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); cursor: pointer;\n    transition: background .12s, border-color .12s, box-shadow .12s; }\n  button:hover { background: var(--surface-2); border-color: var(--text-muted); }\n  button:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }\n  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }\n  button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }\n  button.danger { background: transparent; border-color: var(--bad); color: var(--bad); }\n  button.danger:hover { background: var(--bad); border-color: var(--bad); color: #fff; }\n\n  ul { padding-left: 1.2rem; }\n  li { margin: .15rem 0; }\n  code { font-family: var(--font-mono); font-size: .85em; background: var(--surface-2);\n         padding: .1rem .35rem; border-radius: var(--r-sm); border: 1px solid var(--border); }\n\n  /* ---- Style-guide page ------------------------------------------------ */\n  .sg-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);\n              padding: var(--sp-4) var(--sp-5); margin-top: var(--sp-4); box-shadow: var(--shadow-sm); }\n  .sg-swatches { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin-top: var(--sp-3); }\n  .sg-swatch { display: flex; flex-direction: column; gap: 2px; width: 180px; }\n  .sg-chip { height: 44px; border-radius: var(--r-md); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }\n  .sg-swatch code { align-self: flex-start; }\n  .sg-swatch .muted { font-size: .78rem; }\n  .sg-scale { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-3); }\n  .sg-scale-row { display: flex; align-items: center; gap: var(--sp-3); }\n  .sg-scale-row code { width: 5rem; flex: none; text-align: center; }\n  .sg-bar { height: 14px; background: var(--accent); border-radius: var(--r-sm); flex: none; }\n  .sg-radii { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); flex-wrap: wrap; }\n  .sg-radius { width: 72px; height: 72px; display: flex; align-items: center; justify-content: center;\n               background: var(--accent-subtle); color: var(--accent); font-size: .8rem; font-weight: 600;\n               border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); }\n\t</style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

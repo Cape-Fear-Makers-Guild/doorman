@@ -34,6 +34,7 @@ templ PlanPanel(pv planView) {
 					<span class="muted">reconcile pass running…</span>
 				} else {
 					<button
+						class="primary"
 						hx-post="/plan/check"
 						hx-target="#plan-panel"
 						hx-swap="outerHTML"

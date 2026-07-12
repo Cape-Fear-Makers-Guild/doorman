@@ -71,6 +71,7 @@ func run() error {
 		{"members", "/members"},
 		{"problems", "/problems"},
 		{"plan", "/plan"},
+		{"styleguide", "/styleguide"},
 	}
 	if memberID != "" {
 		pages = append(pages, page{"member-detail", "/members/" + memberID})

@@ -121,7 +121,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		return resp
 	}
 
-	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/plan"} {
+	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/plan", "/styleguide"} {
 		resp := get(path)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {

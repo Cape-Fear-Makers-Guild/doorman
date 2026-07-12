@@ -73,6 +73,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, OverviewPage(lastRun, runs, problemCount, unmatchedCount))
 }
 
+// handleStyleGuide serves the living style guide — a static page rendering every
+// design token and shared component with the real stylesheet. It touches no
+// store, so it works even before any reconcile pass has run.
+func (s *Server) handleStyleGuide(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, StyleGuidePage())
+}
+
 // handleOverviewPanel serves the fragment the overview page polls every 30s
 // (see OverviewPanel's hx-trigger) to refresh the tiles and recent-run table
 // in place.
