@@ -13,6 +13,7 @@ templ layout(title, active string) {
 			<title>{ title }</title>
 			@style()
 			<script src="/static/htmx.min.js"></script>
+			<script src="/static/tablesort.js"></script>
 		</head>
 		<body>
 			@nav(active)
@@ -175,6 +176,15 @@ templ style() {
        letter-spacing: .04em; background: var(--surface-2); }
   tbody tr:last-child td, table > tr:last-child td, table > tr:last-child th { border-bottom: none; }
   tbody tr:hover td { background: var(--surface-2); }
+
+  /* Sortable tables: headers are click-to-sort (see static/tablesort.js). A
+     ↕ marks a column as sortable; the active column shows its direction. */
+  table.sortable th { cursor: pointer; user-select: none; white-space: nowrap; transition: color .12s; }
+  table.sortable th:hover { color: var(--text); }
+  table.sortable th::after { content: " ↕"; font-size: 1.25em; color: var(--text); opacity: .75; }
+  table.sortable th:hover::after { opacity: 1; }
+  table.sortable th[aria-sort="ascending"]::after  { content: " ▲"; font-size: 1.15em; opacity: 1; color: var(--accent); }
+  table.sortable th[aria-sort="descending"]::after { content: " ▼"; font-size: 1.15em; opacity: 1; color: var(--accent); }
 
   /* ---- Badges ---------------------------------------------------------- */
   .badge { display: inline-block; padding: .16rem .55rem; border-radius: var(--r-pill);

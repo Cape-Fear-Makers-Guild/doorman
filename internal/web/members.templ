@@ -21,8 +21,10 @@ templ MembersPage(members []memberView) {
 			hx-target="#members-body"
 			hx-include="this"
 		/>
-		<table id="members">
-			<tr><th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th><th>Problems</th></tr>
+		<table id="members" class="sortable">
+			<thead>
+				<tr><th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th><th>Problems</th></tr>
+			</thead>
 			<tbody id="members-body">
 				@MemberRows(members, "no members yet")
 			</tbody>

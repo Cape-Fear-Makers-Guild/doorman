@@ -12,14 +12,18 @@ templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup
 		<h2>Member issues</h2>
 		for _, g := range memberGroups {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
-			<table>
-				<tr><th>Name</th><th>Email</th></tr>
-				for _, e := range g.Entries {
-					<tr>
-						<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>{ e.Name }</a></td>
-						<td>{ e.Email }</td>
-					</tr>
-				}
+			<table class="sortable">
+				<thead>
+					<tr><th>Name</th><th>Email</th></tr>
+				</thead>
+				<tbody>
+					for _, e := range g.Entries {
+						<tr>
+							<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>{ e.Name }</a></td>
+							<td>{ e.Email }</td>
+						</tr>
+					}
+				</tbody>
 			</table>
 		}
 		if len(memberGroups) == 0 {
@@ -30,16 +34,20 @@ templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup
 		<p class="muted">Entries found on Wix, Google, or UniFi with no correlating Doorman member row.</p>
 		for _, g := range unmatchedGroups {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
-			<table>
-				<tr><th>Source</th><th>Name</th><th>Email</th><th>Detail</th></tr>
-				for _, e := range g.Entries {
-					<tr>
-						<td>{ e.Source }</td>
-						<td>{ e.Label }</td>
-						<td>{ e.Email }</td>
-						<td>{ e.Detail }</td>
-					</tr>
-				}
+			<table class="sortable">
+				<thead>
+					<tr><th>Source</th><th>Name</th><th>Email</th><th>Detail</th></tr>
+				</thead>
+				<tbody>
+					for _, e := range g.Entries {
+						<tr>
+							<td>{ e.Source }</td>
+							<td>{ e.Label }</td>
+							<td>{ e.Email }</td>
+							<td>{ e.Detail }</td>
+						</tr>
+					}
+				</tbody>
 			</table>
 		}
 		if len(unmatchedGroups) == 0 {

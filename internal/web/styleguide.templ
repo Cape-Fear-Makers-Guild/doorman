@@ -95,25 +95,32 @@ templ StyleGuidePage() {
 		<input type="search" placeholder="search name, email, plan…"/>
 
 		<h2>Table</h2>
-		<table>
-			<tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr>
-			<tr>
-				<td><a class="rowlink" href="/styleguide">Ada Lovelace</a></td>
-				<td>Monthly</td>
-				<td>@badge("ok", "active")</td>
-				<td>@badge("ok", "provisioned")</td>
-				<td></td>
-			</tr>
-			<tr>
-				<td><a class="rowlink" href="/styleguide">Alan Turing</a> @badge("muted", "manual")</td>
-				<td>Annual</td>
-				<td>@badge("warn", "ending soon")</td>
-				<td>@badge("bad", "missing")</td>
-				<td>@badge("warn", "no google account")</td>
-			</tr>
-			<tr>
-				<td class="empty" colspan="5">empty-state row (.empty)</td>
-			</tr>
+		<p class="muted">
+			Data tables are <code>class="sortable"</code>: click a header to sort by that
+			column (see <code>static/tablesort.js</code>). The active column shows its
+			direction; the rest carry a faint ↕. Empty tables render an italic
+			<code>.empty</code> row instead.
+		</p>
+		<table class="sortable">
+			<thead>
+				<tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr>
+			</thead>
+			<tbody>
+				<tr>
+					<td><a class="rowlink" href="/styleguide">Ada Lovelace</a></td>
+					<td>Monthly</td>
+					<td>@badge("ok", "active")</td>
+					<td>@badge("ok", "provisioned")</td>
+					<td></td>
+				</tr>
+				<tr>
+					<td><a class="rowlink" href="/styleguide">Alan Turing</a> @badge("muted", "manual")</td>
+					<td>Annual</td>
+					<td>@badge("warn", "ending soon")</td>
+					<td>@badge("bad", "missing")</td>
+					<td>@badge("warn", "no google account")</td>
+				</tr>
+			</tbody>
 		</table>
 	}
 }

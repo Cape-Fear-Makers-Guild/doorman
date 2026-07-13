@@ -151,6 +151,38 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 	}
 }
 
+// The column sorter is a vendored static asset served alongside htmx; make sure
+// it's embedded and served (the layout <script> tag references it).
+func TestStaticTableSortServed(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	req, _ := http.NewRequest("GET", ts.URL+"/static/tablesort.js", nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /static/tablesort.js: status = %d, want 200", resp.StatusCode)
+	}
+	body := new(strings.Builder)
+	buf := make([]byte, 4096)
+	for {
+		n, err := resp.Body.Read(buf)
+		body.Write(buf[:n])
+		if err != nil {
+			break
+		}
+	}
+	if body.Len() == 0 {
+		t.Error("GET /static/tablesort.js returned an empty body")
+	}
+	if !strings.Contains(body.String(), "sortable") {
+		t.Errorf("tablesort.js does not look like the sorter script; body:\n%s", body.String())
+	}
+}
+
 // Without a reconciler (dashboard-only), the /plan page renders but the trigger
 // buttons are absent and POSTing a trigger is forbidden.
 func TestPlanPageReadOnlyWithoutReconciler(t *testing.T) {

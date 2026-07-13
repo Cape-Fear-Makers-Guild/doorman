@@ -74,10 +74,13 @@ templ PlanPanel(pv planView) {
 		}
 
 		<h2>Recent passes</h2>
-		<table>
-			<tr><th>Started</th><th>Mode</th><th>Entitled</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
-			for _, run := range pv.Recent {
-				<tr>
+		<table class="sortable">
+			<thead>
+				<tr><th>Started</th><th>Mode</th><th>Entitled</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
+			</thead>
+			<tbody>
+				for _, run := range pv.Recent {
+					<tr>
 					<td><a class="rowlink" href={ templ.URL("/plan/" + strconv.FormatInt(run.ID, 10)) }>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</a></td>
 					<td>@badge(runModeBadge(run))</td>
 					<td>{ strconv.Itoa(run.Entitled) }</td>
@@ -97,6 +100,7 @@ templ PlanPanel(pv planView) {
 			if len(pv.Recent) == 0 {
 				<tr><td colspan="8" class="empty">none yet</td></tr>
 			}
+			</tbody>
 		</table>
 	</div>
 }
@@ -124,15 +128,19 @@ templ planActionGroups(groups []actionGroup) {
 	} else {
 		for _, g := range groups {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Actions)) })</h3>
-			<table>
-				<tr><th>Member</th><th>Email</th><th>Reason</th></tr>
-				for _, a := range g.Actions {
-					<tr>
-						<td>{ a.Label }</td>
-						<td>{ a.Email }</td>
-						<td class="muted">{ a.Reason }</td>
-					</tr>
-				}
+			<table class="sortable">
+				<thead>
+					<tr><th>Member</th><th>Email</th><th>Reason</th></tr>
+				</thead>
+				<tbody>
+					for _, a := range g.Actions {
+						<tr>
+							<td>{ a.Label }</td>
+							<td>{ a.Email }</td>
+							<td class="muted">{ a.Reason }</td>
+						</tr>
+					}
+				</tbody>
 			</table>
 		}
 	}

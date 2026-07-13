@@ -33,10 +33,13 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 		}
 
 		<h2>Recent runs</h2>
-		<table>
-			<tr><th>Started</th><th>Entitled</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
-			for _, run := range runs {
-				<tr>
+		<table class="sortable">
+			<thead>
+				<tr><th>Started</th><th>Entitled</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
+			</thead>
+			<tbody>
+				for _, run := range runs {
+					<tr>
 					<td>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</td>
 					<td>{ strconv.Itoa(run.Entitled) }</td>
 					<td>{ strconv.Itoa(run.Provisioned) }</td>
@@ -60,6 +63,7 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 			if len(runs) == 0 {
 				<tr><td colspan="8" class="empty">none yet</td></tr>
 			}
+			</tbody>
 		</table>
 	</div>
 }

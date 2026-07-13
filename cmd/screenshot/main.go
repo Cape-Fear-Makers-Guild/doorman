@@ -22,6 +22,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path"
@@ -29,9 +30,16 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
+	cdppage "github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
+
+// baselineWidth is the fixed viewport width every page is laid out and captured
+// at, so wide tables (the members list) get the room they need and every
+// screenshot is a consistent width regardless of capture order.
+const baselineWidth = 1280
 
 func main() {
 	if err := run(); err != nil {
@@ -117,12 +125,8 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 		// localhost server, not untrusted content, so disabling the sandbox here
 		// is the standard/expected tradeoff for headless Chrome in CI.
 		chromedp.Flag("no-sandbox", true),
-		// Hide scrollbars. FullScreenshot resizes the emulated viewport to the
-		// page's content height and captures beyond the viewport; a scrollbar
-		// perturbs the layout metrics that drive that capture, which on a page
-		// taller than the viewport can make some Chrome builds tile/repeat the
-		// content (the long /plan page hit this). Hiding scrollbars keeps the
-		// capture a single clean render.
+		// Hide scrollbars so a scrollbar gutter can't eat into the captured
+		// width or perturb the content-height measurement (see captureFullPage).
 		chromedp.Flag("hide-scrollbars", true),
 		// The chromedp default (20s) has been observed timing out on loaded CI
 		// runners even when Chrome eventually starts fine.
@@ -139,11 +143,13 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 		err := chromedp.Run(browserCtx,
 			network.Enable(),
 			network.SetExtraHTTPHeaders(network.Headers{"Authorization": authHeader}),
+			// Pin the viewport width before navigating so the page lays out the
+			// same regardless of what the previous capture left behind.
+			emulation.SetDeviceMetricsOverride(baselineWidth, 900, 1, false),
 			chromedp.Navigate(url),
 			chromedp.WaitReady("body", chromedp.ByQuery),
-			// quality must be 100 for chromedp to actually capture PNG; anything
-			// less silently switches the format to JPEG.
-			chromedp.FullScreenshot(&buf, 100),
+			chromedp.Sleep(200*time.Millisecond),
+			captureFullPage(&buf),
 		)
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", p.path, err)
@@ -155,6 +161,43 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 		fmt.Println("wrote", dest)
 	}
 	return nil
+}
+
+// captureFullPage screenshots the whole page as a single PNG into *buf. It
+// measures the real content box at the current (pinned) viewport width, resizes
+// the emulated viewport to fit it, and captures beyond the viewport — so a page
+// taller than the window renders in one clean image instead of Chrome tiling the
+// viewport to fill an over-tall clip (which chromedp.FullScreenshot did on some
+// builds when a prior capture had left a mismatched viewport height behind).
+func captureFullPage(buf *[]byte) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var contentW, contentH float64
+		// getBoundingClientRect().bottom is the true content height, not floored
+		// to the viewport the way scrollHeight is, so short pages crop tightly.
+		if err := chromedp.Evaluate(`Math.ceil(document.documentElement.scrollWidth)`, &contentW).Do(ctx); err != nil {
+			return err
+		}
+		if err := chromedp.Evaluate(`Math.ceil(document.body.getBoundingClientRect().bottom)`, &contentH).Do(ctx); err != nil {
+			return err
+		}
+		w := int64(math.Max(contentW, baselineWidth))
+		h := int64(contentH)
+		if err := emulation.SetDeviceMetricsOverride(w, h, 1, false).Do(ctx); err != nil {
+			return err
+		}
+		// quality is ignored for PNG; captureBeyondViewport is what keeps a tall
+		// page a single render rather than a tiled one.
+		b, err := cdppage.CaptureScreenshot().
+			WithFormat(cdppage.CaptureScreenshotFormatPng).
+			WithCaptureBeyondViewport(true).
+			WithClip(&cdppage.Viewport{X: 0, Y: 0, Width: float64(w), Height: contentH, Scale: 1}).
+			Do(ctx)
+		if err != nil {
+			return err
+		}
+		*buf = b
+		return nil
+	})
 }
 
 var (

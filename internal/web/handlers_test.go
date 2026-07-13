@@ -133,6 +133,48 @@ func TestHandleMemberRows_FiltersServerSide(t *testing.T) {
 	}
 }
 
+// TestPagesRenderSortableTables checks every data-table page ships the markup the
+// client-side column sorter needs: a table.sortable with a <thead>. The sorting
+// itself is exercised in the browser (see cmd/screenshot), not here.
+func TestPagesRenderSortableTables(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	// Seed one member + one recorded pass so members/overview/plan tables render.
+	m := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "cc@cfmakers.com", GoogleUserID: "g1",
+		FirstName: "Cy", LastName: "Case", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSnapshot(ctx,
+		[]domain.MemberStatus{{MemberID: m.ID, Problems: []string{"no_access_method"}, SnapshotAt: time.Now()}},
+		[]domain.UnmatchedEntry{{Source: "unifi", Problem: "orphan_active_door", Label: "Stray", SnapshotAt: time.Now()}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: time.Now(), Duration: time.Second, Entitled: 1, Provisioned: 1,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/members", "/", "/plan", "/problems", "/styleguide"} {
+		status, body := getBody(t, ts.URL, path)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200", path, status)
+		}
+		if !contains(body, `class="sortable"`) {
+			t.Errorf("GET %s: expected a sortable table; body:\n%s", path, body)
+		}
+		if !contains(body, "<thead>") {
+			t.Errorf("GET %s: expected a <thead>; body:\n%s", path, body)
+		}
+	}
+}
+
 // contains is a tiny substring helper (avoids pulling strings into every assert).
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {

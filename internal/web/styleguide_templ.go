@@ -166,7 +166,7 @@ func StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><h2>Tiles</h2><div class=\"tiles\"><div class=\"tile\"><div class=\"n\">128</div><div class=\"l\">entitled</div></div><div class=\"tile\"><div class=\"n\">4</div><div class=\"l\">problems flagged</div></div><div class=\"tile\"><div class=\"n\">1</div><div class=\"l\">unmatched entries</div></div><div class=\"tile\"><div class=\"n\">0</div><div class=\"l\">errors (last pass)</div></div></div><h2>Buttons</h2><div class=\"actions-bar\"><button class=\"primary\" type=\"button\">Primary</button> <button type=\"button\">Secondary</button> <button class=\"danger\" type=\"button\">Danger</button></div><h2>Input</h2><input type=\"search\" placeholder=\"search name, email, plan…\"><h2>Table</h2><table><tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr><tr><td><a class=\"rowlink\" href=\"/styleguide\">Ada Lovelace</a></td><td>Monthly</td><td>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><h2>Tiles</h2><div class=\"tiles\"><div class=\"tile\"><div class=\"n\">128</div><div class=\"l\">entitled</div></div><div class=\"tile\"><div class=\"n\">4</div><div class=\"l\">problems flagged</div></div><div class=\"tile\"><div class=\"n\">1</div><div class=\"l\">unmatched entries</div></div><div class=\"tile\"><div class=\"n\">0</div><div class=\"l\">errors (last pass)</div></div></div><h2>Buttons</h2><div class=\"actions-bar\"><button class=\"primary\" type=\"button\">Primary</button> <button type=\"button\">Secondary</button> <button class=\"danger\" type=\"button\">Danger</button></div><h2>Input</h2><input type=\"search\" placeholder=\"search name, email, plan…\"><h2>Table</h2><p class=\"muted\">Data tables are <code>class=\"sortable\"</code>: click a header to sort by that column (see <code>static/tablesort.js</code>). The active column shows its direction; the rest carry a faint ↕. Empty tables render an italic <code>.empty</code> row instead.</p><table class=\"sortable\"><thead><tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr></thead> <tbody><tr><td><a class=\"rowlink\" href=\"/styleguide\">Ada Lovelace</a></td><td>Monthly</td><td>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -214,7 +214,7 @@ func StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</td></tr><tr><td class=\"empty\" colspan=\"5\">empty-state row (.empty)</td></tr></table>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "</td></tr></tbody></table>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -258,7 +258,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.SanitizeStyleAttributeValues("background:" + value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 125, Col: 52}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 132, Col: 52}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 		if templ_7745c5c3_Err != nil {
@@ -271,7 +271,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var5 string
 		templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(token)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 126, Col: 15}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 133, Col: 15}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 		if templ_7745c5c3_Err != nil {
@@ -284,7 +284,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var6 string
 		templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(note)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 127, Col: 28}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 134, Col: 28}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 		if templ_7745c5c3_Err != nil {
@@ -327,7 +327,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var8 string
 		templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(token)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 134, Col: 15}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 141, Col: 15}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 		if templ_7745c5c3_Err != nil {
@@ -340,7 +340,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var9 string
 		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.SanitizeStyleAttributeValues("width:" + value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 135, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 142, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 		if templ_7745c5c3_Err != nil {
@@ -353,7 +353,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 136, Col: 29}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 143, Col: 29}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 		if templ_7745c5c3_Err != nil {
