@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cfmakers/doorman/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -20,6 +21,12 @@ func (a *app) runCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+
+			release, err := store.LockExclusive(a.cfg.StateDBPath)
+			if err != nil {
+				return err
+			}
+			defer release()
 
 			d, err := a.build(ctx)
 			if err != nil {

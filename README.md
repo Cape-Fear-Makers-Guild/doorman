@@ -89,6 +89,11 @@ engine's snapshot step, refreshed every pass. Two consequences:
   for a secondary viewer with no third-party credentials at all. Setting *some
   but not all* of the integration vars is a startup error rather than a silent
   partial reconcile.
+- Any process that can reconcile (`run`, `reconcile-once`, or `serve` with
+  credentials set) takes an exclusive `flock` on `$STATE_DB_PATH.lock` at
+  startup, so at most one of them runs against a given database at a time. A
+  second one fails fast at startup rather than racing the first; a
+  read-only `serve` takes no lock and isn't affected.
 
 ### Plan page
 

@@ -38,9 +38,17 @@ func (a *app) serveCmd() *cobra.Command {
 			// With credentials, build the engine + runner so the dashboard can
 			// trigger passes and the periodic loop can run. Without them, the
 			// dashboard is read-only off whatever another process wrote (runner nil,
-			// trigger buttons hidden).
+			// trigger buttons hidden). Only this branch mutates the store, so only
+			// it needs the exclusive lock — a dashboard-only serve is meant to read
+			// a database another process is writing.
 			var d *deps
 			if a.cfg.HasIntegrationConfig() {
+				release, lockErr := store.LockExclusive(a.cfg.StateDBPath)
+				if lockErr != nil {
+					return lockErr
+				}
+				defer release()
+
 				d, err = a.buildWithStore(ctx, st)
 				if err != nil {
 					return err

@@ -3,7 +3,10 @@
 
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/cfmakers/doorman/internal/store"
+	"github.com/spf13/cobra"
+)
 
 func (a *app) reconcileOnceCmd() *cobra.Command {
 	var apply bool
@@ -16,6 +19,13 @@ func (a *app) reconcileOnceCmd() *cobra.Command {
 			"RECONCILE_APPLY=true) to converge Google/UniFi.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+
+			release, err := store.LockExclusive(a.cfg.StateDBPath)
+			if err != nil {
+				return err
+			}
+			defer release()
+
 			d, err := a.build(ctx)
 			if err != nil {
 				return err
