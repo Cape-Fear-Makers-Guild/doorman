@@ -104,6 +104,15 @@ func (a *app) serveCmd() *cobra.Command {
 			if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				return err
 			}
+
+			// ctx (the runner's base context) is cancelled by now, so any in-flight
+			// reconcile pass — periodic or UI-triggered — is unwinding. Wait for it to
+			// reach a clean boundary before exiting rather than killing it mid-pass.
+			if d != nil {
+				waitCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				d.runner.Wait(waitCtx)
+			}
 			return nil
 		},
 	}
