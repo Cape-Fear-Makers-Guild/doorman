@@ -221,12 +221,32 @@ func seed(dbPath, fixturePath string) error {
 	})
 
 	unmatched := []domain.UnmatchedEntry{
-		{Source: "unifi", Problem: "orphan_active_door", Label: "Nora Fields", Email: "nora.fields@personal.com", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", Label: "Sandbox Test", Email: "sandbox-test@" + orgDomain, SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Nora Fields", Email: "nora.fields@personal.com",
+			ExternalID: "cccccccc-0000-0000-0000-00000000000a", FirstName: "Nora", LastName: "Fields", SnapshotAt: now},
+		{Source: "google", Problem: "orphan_account", Label: "Sandbox Test", Email: "sandbox-test@" + orgDomain,
+			ExternalID: "gid-sandbox", FirstName: "Sandbox", LastName: "Test", SnapshotAt: now},
 		// The two entitled-but-unprovisioned members below are the same people the
 		// newest read-only pass plans to provision (see `pending`).
-		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Owen Brooks", Email: "owen.brooks@example.com", Detail: "Maker Membership", SnapshotAt: now},
-		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Detail: "Founding Member", SnapshotAt: now},
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Owen Brooks", Email: "owen.brooks@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-owen", FirstName: "Owen", LastName: "Brooks", SnapshotAt: now},
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com",
+			Detail: "Founding Member", ExternalID: "wix-tara", FirstName: "Tara", LastName: "Lindqvist", SnapshotAt: now},
+
+		// Two people whose accounts predate doorman, so the /links page has one
+		// proposal of each tier. Ivy's addresses agree everywhere (an exact email
+		// match — linking her is local-only); Dmitri's door user carries an old
+		// address, so his is a name match that first corrects the UniFi email.
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-ivy", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
+		{Source: "google", Problem: "orphan_account", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
+			ExternalID: "gid-ivy", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
+			ExternalID: "cccccccc-0000-0000-0000-00000000000b", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
+
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Dmitri Volkov", Email: "dmitri.volkov@example.com",
+			Detail: "Founding Member", ExternalID: "wix-dmitri", FirstName: "Dmitri", LastName: "Volkov", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Dmitri Volkov", Email: "dvolkov@" + orgDomain,
+			ExternalID: "cccccccc-0000-0000-0000-00000000000c", FirstName: "Dmitri", LastName: "Volkov", SnapshotAt: now},
 	}
 	if err := st.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)

@@ -253,3 +253,37 @@ func TestSQLite_PlanActionRetention(t *testing.T) {
 		t.Errorf("reconcile_runs = %d, want %d (history retained)", len(all), total)
 	}
 }
+
+func TestSQLite_UnmatchedEntriesRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	want := domain.UnmatchedEntry{
+		Source: "unifi", Problem: "orphan_active_door", Label: "Jane Doe",
+		Email: "jane.doe@example.com", ExternalID: "unifi-uuid-1",
+		FirstName: "Jane", LastName: "Doe", SnapshotAt: now,
+	}
+	if err := s.SaveSnapshot(ctx, nil, []domain.UnmatchedEntry{want}); err != nil {
+		t.Fatalf("SaveSnapshot: %v", err)
+	}
+
+	got, err := s.ListUnmatched(ctx)
+	if err != nil {
+		t.Fatalf("ListUnmatched: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d entries, want 1", len(got))
+	}
+	if got[0] != want {
+		t.Errorf("round trip = %+v, want %+v", got[0], want)
+	}
+
+	// Each pass replaces the table wholesale.
+	if err := s.SaveSnapshot(ctx, nil, nil); err != nil {
+		t.Fatalf("SaveSnapshot: %v", err)
+	}
+	if got, err := s.ListUnmatched(ctx); err != nil || len(got) != 0 {
+		t.Errorf("ListUnmatched after empty snapshot = %+v, %v; want empty", got, err)
+	}
+}

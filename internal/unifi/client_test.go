@@ -104,3 +104,26 @@ func TestErrorEnvelopeBecomesAPIError(t *testing.T) {
 		t.Fatalf("IsAPIError = false for %v", err)
 	}
 }
+
+func TestUpdateUserEmailSendsOnlyTheEmail(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		fmt.Fprint(w, `{"code":"SUCCESS"}`)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", false)
+	if err := c.UpdateUserEmail(context.Background(), "abc", "jane@example.com"); err != nil {
+		t.Fatalf("UpdateUserEmail: %v", err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/api/v1/developer/users/abc" {
+		t.Errorf("got %s %s, want PUT /api/v1/developer/users/abc", gotMethod, gotPath)
+	}
+	// Only the email: anything else in the body would overwrite live fields.
+	if len(gotBody) != 1 || gotBody["user_email"] != "jane@example.com" {
+		t.Errorf("body = %v, want just user_email=jane@example.com", gotBody)
+	}
+}

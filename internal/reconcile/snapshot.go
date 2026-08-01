@@ -65,16 +65,23 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		sum.Errors++
 		return byWixID
 	}
+	// googleIdentity carries what an orphan entry needs to be linkable: the
+	// immutable Directory id and the split name.
+	type googleIdentity struct {
+		id, full, first, last string
+	}
 	byGoogleEmail := make(map[string]bool, len(googleUsers)) // suspended flag folded in below
 	googleSuspended := make(map[string]bool, len(googleUsers))
-	googleName := make(map[string]string, len(googleUsers))
+	googleIdent := make(map[string]googleIdentity, len(googleUsers))
 	for _, u := range googleUsers {
 		email := strings.ToLower(u.PrimaryEmail)
 		byGoogleEmail[email] = true
 		googleSuspended[email] = u.Suspended
+		gi := googleIdentity{id: u.Id}
 		if u.Name != nil {
-			googleName[email] = u.Name.FullName
+			gi.full, gi.first, gi.last = u.Name.FullName, u.Name.GivenName, u.Name.FamilyName
 		}
+		googleIdent[email] = gi
 	}
 
 	unifiUsers, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
@@ -176,7 +183,8 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		if m.Entitled && !matchedWixID[m.ID] {
 			unmatched = append(unmatched, domain.UnmatchedEntry{
 				Source: "wix", Problem: "entitled_not_provisioned", Label: m.Name,
-				Email: m.Email, Detail: m.PlanName, SnapshotAt: now,
+				Email: m.Email, Detail: m.PlanName, ExternalID: m.ID,
+				FirstName: m.FirstName, LastName: m.LastName, SnapshotAt: now,
 			})
 		}
 	}
@@ -186,16 +194,19 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		if email == adminEmail || matchedGoogleEmail[email] {
 			continue
 		}
+		gi := googleIdent[email]
 		unmatched = append(unmatched, domain.UnmatchedEntry{
-			Source: "google", Problem: "orphan_account", Label: googleName[email],
-			Email: u.PrimaryEmail, SnapshotAt: now,
+			Source: "google", Problem: "orphan_account", Label: gi.full,
+			Email: u.PrimaryEmail, ExternalID: gi.id,
+			FirstName: gi.first, LastName: gi.last, SnapshotAt: now,
 		})
 	}
 	for _, u := range unifiUsers {
 		if u.IsActive() && !matchedUnifiID[u.ID] {
 			unmatched = append(unmatched, domain.UnmatchedEntry{
 				Source: "unifi", Problem: "orphan_active_door", Label: audit.DisplayName(u),
-				Email: u.Email, SnapshotAt: now,
+				Email: u.Email, ExternalID: u.ID,
+				FirstName: u.FirstName, LastName: u.LastName, SnapshotAt: now,
 			})
 		}
 	}

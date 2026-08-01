@@ -89,6 +89,36 @@ templ StyleGuidePage() {
 			<button class="primary" type="button">Primary</button>
 			<button type="button">Secondary</button>
 			<button class="danger" type="button">Danger</button>
+			<button class="primary" type="button" disabled title="unavailable here">Disabled</button>
+		</div>
+
+		<h2>Link card</h2>
+		<p class="muted">
+			The side-by-side comparison card the Links page uses to propose joining
+			unmatched Wix/Google/UniFi entries into one member.
+		</p>
+		<div class="link-card">
+			<div class="link-sides">
+				<div class="link-side">
+					<div class="link-system">Wix</div>
+					<div class="link-name">Ivy Calderon</div>
+					<div class="muted">ivy.calderon@example.com</div>
+					<div class="muted">Maker Membership</div>
+				</div>
+				<div class="link-side">
+					<div class="link-system">Google</div>
+					<div class="link-name">Ivy Calderon</div>
+					<div class="muted">ivy.calderon@example.com</div>
+				</div>
+				<div class="link-side">
+					<div class="link-system">UniFi</div>
+					<div class="empty">nothing to link</div>
+				</div>
+			</div>
+			<div class="link-confirm">
+				@badge("ok", "email match")
+				<button class="primary" type="button">Link</button>
+			</div>
 		</div>
 
 		<h2>Input</h2>

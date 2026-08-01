@@ -61,6 +61,10 @@ type DoorAccess interface {
 	// FindUserByEmail returns the id of a door user by email and whether one was
 	// found; used to adopt an existing account after CreateUser returns a conflict.
 	FindUserByEmail(ctx context.Context, email string) (string, bool, error)
+	// UpdateUserEmail corrects a door user's email; used only when linking a
+	// pre-existing account whose address doesn't match the member's (see
+	// LinkAccounts), never during ordinary provisioning.
+	UpdateUserEmail(ctx context.Context, userID, email string) error
 	// ListUsers returns every door user; used only by the read-only dashboard
 	// snapshot step, never during provisioning/deprovisioning.
 	ListUsers(ctx context.Context) ([]unifi.User, error)

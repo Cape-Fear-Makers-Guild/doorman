@@ -132,7 +132,7 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		WorkspaceAdminEmail: a.cfg.GoogleImpersonate,
 		EndingSoonDays:      a.cfg.WebEndingSoonDays,
 	})
-	runner := reconcile.NewRunner(eng, a.log, ctx)
+	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply)
 
 	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng, runner: runner}, nil
 }

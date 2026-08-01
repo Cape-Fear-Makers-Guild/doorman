@@ -17,11 +17,33 @@ import (
 	"github.com/cfmakers/doorman/internal/store"
 )
 
-// fakeReconciler records Trigger calls and reports a settable Running state.
+// fakeReconciler records Trigger/Link calls and reports settable Running and
+// apply states.
 type fakeReconciler struct {
 	mu       sync.Mutex
 	triggers []bool
+	links    []domain.LinkRequest
+	linkErr  error
 	running  atomic.Bool
+	apply    atomic.Bool
+}
+
+func (f *fakeReconciler) ApplyEnabled() bool { return f.apply.Load() }
+
+func (f *fakeReconciler) Link(_ context.Context, req domain.LinkRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.linkErr != nil {
+		return f.linkErr
+	}
+	f.links = append(f.links, req)
+	return nil
+}
+
+func (f *fakeReconciler) linkCalls() []domain.LinkRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.LinkRequest(nil), f.links...)
 }
 
 func (f *fakeReconciler) Trigger(apply bool) bool {
@@ -121,7 +143,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		return resp
 	}
 
-	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/plan", "/styleguide"} {
+	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/links", "/plan", "/styleguide"} {
 		resp := get(path)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {

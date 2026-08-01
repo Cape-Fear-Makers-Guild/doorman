@@ -1,0 +1,167 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package reconcile
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
+)
+
+func emailMatchRequest() domain.LinkRequest {
+	return domain.LinkRequest{
+		WixMemberID: "wix-1", FirstName: "Jane", LastName: "Doe",
+		PersonalEmail: "jane.doe@example.com", PlanName: "Maker",
+		GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "g-1", UnifiUserID: "u-1",
+	}
+}
+
+func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
+	ctx := context.Background()
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
+		t.Fatalf("LinkAccounts: %v", err)
+	}
+
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("GetByWixID: %v", err)
+	}
+	if row.GoogleEmail != "jdoe@cfmakers.com" || row.GoogleUserID != "g-1" || row.UnifiUserID != "u-1" {
+		t.Errorf("accounts not recorded: %+v", row)
+	}
+	if row.ManagedBy != domain.ManagedByWix || row.Status != domain.StatusMemberActive {
+		t.Errorf("managed_by/status = %q/%q, want wix/active", row.ManagedBy, row.Status)
+	}
+	if row.FirstName != "Jane" || row.PersonalEmail != "jane.doe@example.com" || row.PlanName != "Maker" {
+		t.Errorf("identity fields not carried over: %+v", row)
+	}
+	// An adopted account already has a working password: leaving welcome_sent=0
+	// would let the welcome retry reset it and mail out a temporary one.
+	if !row.WelcomeSent {
+		t.Error("adopted row must be marked welcome_sent so the retry path leaves it alone")
+	}
+	pending, err := st.ListWelcomePending(ctx)
+	if err != nil {
+		t.Fatalf("ListWelcomePending: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Errorf("adopted row is queued for a welcome email: %+v", pending)
+	}
+	if len(door.emailUpdates) != 0 {
+		t.Errorf("an email match should call nothing out to UniFi, got %v", door.emailUpdates)
+	}
+}
+
+func TestLinkAccounts_UpdatesExistingRowInPlace(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	existing := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "g-1",
+		FirstName: "Jane", LastName: "Doe", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, existing); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	// Only the door user is missing on this row.
+	req := domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"}
+	if err := eng.LinkAccounts(ctx, req, false); err != nil {
+		t.Fatalf("LinkAccounts: %v", err)
+	}
+
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("GetByWixID: %v", err)
+	}
+	if row.ID != existing.ID {
+		t.Errorf("linked a second row (%s) instead of updating %s", row.ID, existing.ID)
+	}
+	if row.UnifiUserID != "u-1" {
+		t.Errorf("unifi id = %q, want u-1", row.UnifiUserID)
+	}
+	if row.GoogleEmail != "jdoe@cfmakers.com" {
+		t.Errorf("existing Google account was clobbered: %q", row.GoogleEmail)
+	}
+}
+
+func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
+	ctx := context.Background()
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	req := emailMatchRequest()
+	req.UnifiEmailFix = "jane.doe@example.com"
+	err := eng.LinkAccounts(ctx, req, false)
+	if !errors.Is(err, ErrLinkNeedsApply) {
+		t.Fatalf("err = %v, want ErrLinkNeedsApply", err)
+	}
+	if len(door.emailUpdates) != 0 {
+		t.Errorf("read-only mode still called UniFi: %v", door.emailUpdates)
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("a refused link must not write a member row")
+	}
+}
+
+func TestLinkAccounts_EmailFixAppliedThenLinked(t *testing.T) {
+	ctx := context.Background()
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	req := emailMatchRequest()
+	req.UnifiEmailFix = "jane.doe@example.com"
+	if err := eng.LinkAccounts(ctx, req, true); err != nil {
+		t.Fatalf("LinkAccounts: %v", err)
+	}
+
+	if len(door.emailUpdates) != 1 || door.emailUpdates[0] != "u-1=jane.doe@example.com" {
+		t.Errorf("unifi email updates = %v, want one u-1=jane.doe@example.com", door.emailUpdates)
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); err != nil {
+		t.Fatalf("member row not written: %v", err)
+	}
+}
+
+// The store is only touched once UniFi has agreed, so a failed correction leaves
+// the proposal to be made again rather than half-applied.
+func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
+	ctx := context.Background()
+	// A definitive 4xx, so retry gives up immediately.
+	door, st := &fakeDoor{updateErr: &unifi.APIError{Op: "UpdateUserEmail", Status: 400}}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	req := emailMatchRequest()
+	req.UnifiEmailFix = "jane.doe@example.com"
+	if err := eng.LinkAccounts(ctx, req, true); err == nil {
+		t.Fatal("want an error when UniFi rejects the email change")
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("a failed link must not write a member row")
+	}
+}
+
+func TestLinkAccounts_RejectsIncompleteRequests(t *testing.T) {
+	ctx := context.Background()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
+
+	cases := map[string]domain.LinkRequest{
+		"no wix anchor":    {GoogleUserID: "g-1"},
+		"nothing to link":  {WixMemberID: "wix-1"},
+		"fix without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
+	}
+	for name, req := range cases {
+		if err := eng.LinkAccounts(ctx, req, true); err == nil {
+			t.Errorf("%s: want an error, got nil", name)
+		}
+	}
+}

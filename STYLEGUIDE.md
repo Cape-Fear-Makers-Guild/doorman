@@ -70,7 +70,8 @@ Templates reference this stable set of class names; keep them when adding markup
 | `.tiles` / `.tile` (`.n`, `.l`) | stat cards with an accent edge, big number + uppercase label |
 | `table`, `th`, `td` | card-style table: rounded surface, shaded header, row hover |
 | `.badge` + `.badge-{ok,warn,bad,muted,accent}` | status pill; tinted background + coloured text. Variant string comes from Go (`view.go`); text may be untrusted and is escaped by templ (`badge.templ`) |
-| `button`, `button.primary`, `button.danger` | secondary (default), teal primary, outline danger — all with focus rings |
+| `button`, `button.primary`, `button.danger` | secondary (default), teal primary, outline danger — all with focus rings. `[disabled]` dims and blocks the hover state |
+| `.link-card` (`.link-sides` / `.link-side` / `.link-system` / `.link-name` / `.link-confirm`) | side-by-side comparison card used by the Links page: one column per system, badge + confirm button on the right |
 | `input[type=search]` | filter box with an accent focus ring |
 | `.muted`, `.empty`, `a.rowlink` | secondary text, empty-state note, inherit-colour row link |
 

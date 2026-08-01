@@ -1,0 +1,237 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/link"
+	"github.com/cfmakers/doorman/internal/store"
+)
+
+// seedLinkable writes the snapshot behind one email-match proposal (Jane, whose
+// addresses agree everywhere) and one name-match proposal (Chris, whose door
+// account carries a different address).
+func seedLinkable(t *testing.T, st *store.Memory) {
+	t.Helper()
+	now := time.Now()
+	entries := []domain.UnmatchedEntry{
+		{Source: "wix", Problem: "entitled_not_provisioned", ExternalID: "wix-jane",
+			Label: "Jane Doe", FirstName: "Jane", LastName: "Doe",
+			Email: "jane.doe@example.com", Detail: "Maker", SnapshotAt: now},
+		{Source: "google", Problem: "orphan_account", ExternalID: "g-jane",
+			Label: "Jane Doe", FirstName: "Jane", LastName: "Doe",
+			Email: "jane.doe@example.com", SnapshotAt: now},
+
+		{Source: "wix", Problem: "entitled_not_provisioned", ExternalID: "wix-chris",
+			Label: "Chris Ray", FirstName: "Chris", LastName: "Ray",
+			Email: "chris.ray@example.com", Detail: "Maker", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-chris",
+			Label: "Chris Ray", FirstName: "Chris", LastName: "Ray",
+			Email: "cray@old-address.example", SnapshotAt: now},
+	}
+	if err := st.SaveSnapshot(context.Background(), nil, entries); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// candidateID recomputes a proposal's id the way the handler does, so a test can
+// post one without scraping the HTML.
+func candidateIDFor(t *testing.T, st *store.Memory, wixID string) string {
+	t.Helper()
+	entries, err := st.ListUnmatched(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range link.Propose(entries) {
+		if c.Wix.ExternalID == wixID {
+			return c.ID
+		}
+	}
+	t.Fatalf("no proposal for %s", wixID)
+	return ""
+}
+
+func postForm(t *testing.T, tsURL, path string, form url.Values) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", tsURL+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestHandleLinks_RendersBothTiers(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	status, body := getBody(t, ts.URL, "/links")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{"Email matches (1)", "Name matches (1)", "Jane Doe", "Chris Ray",
+		"email → chris.ray@example.com"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q", want)
+		}
+	}
+}
+
+func TestHandleLinks_HidesAlreadyLinkedEntries(t *testing.T) {
+	ctx := context.Background()
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	// Jane has since been linked; the snapshot won't catch up until the next pass,
+	// so the page has to drop her proposal itself.
+	if err := st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-jane", GoogleEmail: "jane.doe@example.com", GoogleUserID: "g-jane",
+		FirstName: "Jane", LastName: "Doe", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := getBody(t, ts.URL, "/links")
+	if !strings.Contains(body, "Email matches (0)") {
+		t.Error("an already-linked proposal is still being offered")
+	}
+	if !strings.Contains(body, "Name matches (1)") {
+		t.Error("the unrelated proposal should still be listed")
+	}
+}
+
+func TestHandleLinkApply_ForwardsTheProposal(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-jane")
+	status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {id}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	calls := fr.linkCalls()
+	if len(calls) != 1 {
+		t.Fatalf("got %d link calls, want 1", len(calls))
+	}
+	want := domain.LinkRequest{
+		WixMemberID: "wix-jane", FirstName: "Jane", LastName: "Doe",
+		PersonalEmail: "jane.doe@example.com", PlanName: "Maker",
+		GoogleEmail: "jane.doe@example.com", GoogleUserID: "g-jane",
+	}
+	if calls[0] != want {
+		t.Errorf("link request = %+v, want %+v", calls[0], want)
+	}
+}
+
+func TestHandleLinkApply_NameMatchCarriesTheEmailFix(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-chris")
+	if status, body := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {id}}); status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	calls := fr.linkCalls()
+	if len(calls) != 1 || calls[0].UnifiEmailFix != "chris.ray@example.com" {
+		t.Errorf("link calls = %+v, want one carrying the personal email as the fix", calls)
+	}
+}
+
+// Read-only mode still links what needs no third-party call, but not the tier
+// that rewrites a live door user's email.
+func TestHandleLinkApply_NameMatchNeedsApplyMode(t *testing.T) {
+	fr := &fakeReconciler{} // apply left false
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	nameID := candidateIDFor(t, st, "wix-chris")
+	if status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {nameID}}); status != http.StatusForbidden {
+		t.Errorf("name match in read-only mode: status = %d, want 403", status)
+	}
+	if calls := fr.linkCalls(); len(calls) != 0 {
+		t.Errorf("refused link still reached the engine: %+v", calls)
+	}
+
+	emailID := candidateIDFor(t, st, "wix-jane")
+	if status, body := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {emailID}}); status != http.StatusOK {
+		t.Errorf("email match in read-only mode: status = %d (%s), want 200", status, body)
+	}
+
+	// The button for the blocked proposal renders disabled, not missing.
+	_, page := getBody(t, ts.URL, "/links")
+	if !strings.Contains(page, "disabled") {
+		t.Error("expected a disabled Link button for the name match")
+	}
+}
+
+// A dashboard-only deployment reads a database another process owns and holds the
+// flock for, so it must not write to it at all.
+func TestHandleLinkApply_ForbiddenWithoutReconciler(t *testing.T) {
+	ts, st := newTestServerWith(t, nil)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-jane")
+	if status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {id}}); status != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", status)
+	}
+	if _, body := getBody(t, ts.URL, "/links"); !strings.Contains(body, "not apply them") {
+		t.Error("read-only viewer should be told it can't apply proposals")
+	}
+}
+
+func TestHandleLinkApply_RejectsStaleAndMissingIDs(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	if status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {"deadbeef"}}); status != http.StatusConflict {
+		t.Errorf("stale id: status = %d, want 409", status)
+	}
+	if status, _ := postForm(t, ts.URL, "/links/apply", url.Values{}); status != http.StatusBadRequest {
+		t.Errorf("missing id: status = %d, want 400", status)
+	}
+	if calls := fr.linkCalls(); len(calls) != 0 {
+		t.Errorf("rejected posts still reached the engine: %+v", calls)
+	}
+}
+
+// A pass holds the runner's lock for its whole duration; the link would block the
+// request rather than apply promptly, so it's refused with a reason instead.
+func TestHandleLinkApply_RefusedWhileAPassRuns(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	fr.running.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-jane")
+	if status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {id}}); status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+	if calls := fr.linkCalls(); len(calls) != 0 {
+		t.Errorf("link reached the engine mid-pass: %+v", calls)
+	}
+}

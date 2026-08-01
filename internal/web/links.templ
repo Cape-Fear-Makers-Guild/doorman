@@ -1,0 +1,104 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/link"
+)
+
+// LinksPage proposes links between unmatched Wix/Google/UniFi entries, so
+// accounts created out-of-band can be adopted into a member row instead of being
+// duplicated by the next reconcile pass.
+templ LinksPage(lv linksView) {
+	@layout("doorman — links", "links") {
+		<h1>Proposed links</h1>
+		<p class="muted">
+			Unmatched entries that look like the same person. Confirming one records the
+			existing Google/UniFi accounts against a member row, so the next pass sees them
+			as already provisioned instead of planning duplicates.
+		</p>
+		@LinkList(lv)
+	}
+}
+
+// LinkList is the confirmable list on its own, swapped in place after a link is
+// applied (the applied proposal drops off, the rest stay put).
+templ LinkList(lv linksView) {
+	<div id="link-list">
+		if !lv.HasRunner {
+			<p class="muted">
+				This viewer has no Wix/Google/UniFi credentials and doesn't own the state
+				database, so it can show proposals but not apply them.
+			</p>
+		} else if !lv.ApplyEnabled {
+			<p class="muted">
+				This process is running read-only (no <code>RECONCILE_APPLY</code>/<code>--apply</code>),
+				so email matches can be linked — that only writes doorman's own records — but a
+				name match can't, since it has to edit the UniFi user's email first.
+			</p>
+		}
+
+		<h2>Email matches ({ strconv.Itoa(len(lv.EmailMatches)) })</h2>
+		<p class="muted">
+			The addresses already agree, so linking these calls nothing out to Google or UniFi.
+		</p>
+		@linkCards(lv.EmailMatches, lv, "No email matches to propose.")
+
+		<h2>Name matches ({ strconv.Itoa(len(lv.NameMatches)) })</h2>
+		<p class="muted">
+			Same name, different (or missing) email — lower confidence, so check these before
+			confirming. Linking one first corrects the UniFi user's email to the member's
+			personal address.
+		</p>
+		@linkCards(lv.NameMatches, lv, "No name matches to propose.")
+	</div>
+}
+
+templ linkCards(candidates []link.Candidate, lv linksView, emptyText string) {
+	if len(candidates) == 0 {
+		<p class="empty">{ emptyText }</p>
+	} else {
+		for _, c := range candidates {
+			<div class="link-card">
+				<div class="link-sides">
+					for _, side := range linkSides(c) {
+						<div class="link-side">
+							<div class="link-system">{ side.System }</div>
+							if side.Found {
+								<div class="link-name">{ side.Label }</div>
+								<div class="muted">{ side.Email }</div>
+								if side.Detail != "" {
+									<div class="muted">{ side.Detail }</div>
+								}
+							} else {
+								<div class="empty">nothing to link</div>
+							}
+						</div>
+					}
+				</div>
+				<div class="link-confirm">
+					if c.Tier == link.TierEmail {
+						@badge("ok", "email match")
+					} else {
+						@badge("warn", "name match")
+					}
+					if lv.HasRunner && (c.EmailFix == nil || lv.ApplyEnabled) {
+						<button
+							class="primary"
+							hx-post="/links/apply"
+							hx-vals={ `{"candidate_id":"` + c.ID + `"}` }
+							hx-target="#link-list"
+							hx-swap="outerHTML"
+							hx-confirm={ linkConfirm(c) }
+						>Link</button>
+					} else if lv.HasRunner {
+						<button class="primary" disabled title="needs apply mode">Link</button>
+					}
+				</div>
+			</div>
+		}
+	}
+}

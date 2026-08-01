@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+
+	"github.com/cfmakers/doorman/internal/domain"
 )
 
 // Runner serializes reconcile passes so a UI-triggered pass never overlaps the
@@ -17,6 +19,7 @@ type Runner struct {
 	engine  *Engine
 	log     *slog.Logger
 	baseCtx context.Context // process-lifecycle context for triggered passes
+	apply   bool            // whether this process is allowed to mutate Google/UniFi
 	mu      sync.Mutex      // held for the duration of a pass; one pass at a time
 	busy    atomic.Bool     // observable "is a pass running right now"
 }
@@ -25,14 +28,17 @@ type Runner struct {
 // long-lived process context that triggered passes derive from (see Trigger); a
 // nil baseCtx defaults to context.Background(). Cancelling baseCtx during shutdown
 // unwinds an in-flight triggered pass at a clean boundary — pair it with Wait.
-func NewRunner(engine *Engine, log *slog.Logger, baseCtx context.Context) *Runner {
+// apply mirrors the process's configured apply mode (RECONCILE_APPLY/--apply); it
+// gates operations that mutate a third party outside of a pass, like a link that
+// corrects a UniFi email.
+func NewRunner(engine *Engine, log *slog.Logger, baseCtx context.Context, apply bool) *Runner {
 	if log == nil {
 		log = engine.log
 	}
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	return &Runner{engine: engine, log: log, baseCtx: baseCtx}
+	return &Runner{engine: engine, log: log, baseCtx: baseCtx, apply: apply}
 }
 
 // RunSync runs a pass and blocks until it completes, waiting for any in-flight
@@ -87,3 +93,20 @@ func (r *Runner) Wait(waitCtx context.Context) {
 
 // Running reports whether a pass is in flight right now.
 func (r *Runner) Running() bool { return r.busy.Load() }
+
+// ApplyEnabled reports whether this process may mutate Google/UniFi.
+func (r *Runner) ApplyEnabled() bool { return r.apply }
+
+// Link applies a confirmed account link, serialized against reconcile passes by
+// the same lock so it can never interleave with one (a pass mid-flight could
+// otherwise plan a duplicate provision from a snapshot the link just invalidated).
+// Unlike Trigger it is synchronous: the caller wants the result. It fails fast
+// rather than queueing behind an in-flight pass, which could easily outlast the
+// HTTP request that asked for it.
+func (r *Runner) Link(ctx context.Context, req domain.LinkRequest) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.LinkAccounts(ctx, req, r.apply)
+}

@@ -86,12 +86,37 @@ type MemberStatus struct {
 // has no corresponding Member row at all (an orphan, or an entitlement not yet
 // provisioned).
 type UnmatchedEntry struct {
-	Source     string // "wix" | "google" | "unifi"
-	Problem    string // e.g. "orphan_active_door", "entitled_not_provisioned"
-	Label      string
-	Email      string
-	Detail     string
+	Source  string // "wix" | "google" | "unifi"
+	Problem string // e.g. "orphan_active_door", "entitled_not_provisioned"
+	Label   string
+	Email   string
+	Detail  string
+	// ExternalID identifies the entry in its own system: a Wix member id, a Google
+	// Directory user id, or a UniFi user id. It is what a link records into the
+	// Member row, so an out-of-band account can be adopted instead of duplicated.
+	ExternalID string
+	FirstName  string
+	LastName   string
 	SnapshotAt time.Time
+}
+
+// LinkRequest adopts pre-existing Google/UniFi accounts into the member row for a
+// Wix member, so a later pass sees them as already provisioned rather than
+// proposing duplicates. Every field comes from the cached snapshot; applying one
+// calls out to a third party only when UnifiEmailFix is set.
+type LinkRequest struct {
+	WixMemberID   string
+	FirstName     string
+	LastName      string
+	PersonalEmail string
+	PlanName      string
+	GoogleEmail   string // both Google fields empty = don't link a Google account
+	GoogleUserID  string
+	UnifiUserID   string // empty = don't link a UniFi door user
+	// UnifiEmailFix, when set, is the address the UniFi user's email must be
+	// corrected to before linking (the lower-confidence name-match tier). It is a
+	// mutating UniFi call, so it requires apply mode.
+	UnifiEmailFix string
 }
 
 // ReconcileRun is one row of persisted reconcile-pass history, driving the

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/link"
 	"github.com/cfmakers/doorman/internal/unifi"
 )
 
@@ -48,6 +49,57 @@ type planView struct {
 	Recent    []domain.ReconcileRun  // recent passes, newest first (for the history table)
 	HasRunner bool                   // reconcile credentials present → show trigger buttons
 	Running   bool                   // a pass is in flight right now
+}
+
+// linksView is everything the /links page needs: the proposals split by
+// confidence tier, plus what this process is allowed to do about them.
+type linksView struct {
+	EmailMatches []link.Candidate // exact email match — linking is local-only
+	NameMatches  []link.Candidate // name match, emails differ — may correct a UniFi email
+	HasRunner    bool             // this process owns the state database → links can be applied
+	ApplyEnabled bool             // …and may mutate UniFi, which the name-match tier needs
+}
+
+// Total is the number of proposals on offer, for the page's summary line.
+func (lv linksView) Total() int { return len(lv.EmailMatches) + len(lv.NameMatches) }
+
+// linkSide is one system's entry in a proposal row, flattened for rendering.
+type linkSide struct {
+	System string // "Wix" | "Google" | "UniFi"
+	Label  string
+	Email  string
+	Detail string
+	Found  bool // false renders a "nothing to link" placeholder
+}
+
+// linkSides flattens a candidate into the fixed Wix/Google/UniFi column order.
+func linkSides(c link.Candidate) []linkSide {
+	sides := []linkSide{{System: "Wix", Label: c.Wix.Label, Email: c.Wix.Email, Detail: c.Wix.Detail, Found: true}}
+	if c.Google != nil {
+		sides = append(sides, linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true})
+	} else {
+		sides = append(sides, linkSide{System: "Google"})
+	}
+	if c.Unifi != nil {
+		u := linkSide{System: "UniFi", Label: c.Unifi.Label, Email: c.Unifi.Email, Found: true}
+		if c.EmailFix != nil {
+			u.Detail = "email → " + c.EmailFix.Wanted
+		}
+		sides = append(sides, u)
+	} else {
+		sides = append(sides, linkSide{System: "UniFi"})
+	}
+	return sides
+}
+
+// linkConfirm is the hx-confirm text for a proposal: the name-match tier spells
+// out the UniFi email rewrite, since that one edits a live door user.
+func linkConfirm(c link.Candidate) string {
+	if c.EmailFix != nil {
+		return fmt.Sprintf("This changes the UniFi user's email from %s to %s, then links these accounts to %s. Continue?",
+			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
+	}
+	return fmt.Sprintf("Link these accounts to %s? This only updates doorman's own records.", c.Wix.Label)
 }
 
 // planActionOrder fixes the display order and heading for each action type.

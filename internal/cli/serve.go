@@ -29,6 +29,11 @@ func (a *app) serveCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			// --apply is just another way of setting RECONCILE_APPLY; fold it in
+			// before building so the runner (which gates UI-triggered mutations
+			// like account links) sees the same answer as the periodic loop.
+			a.cfg.Apply = a.cfg.Apply || apply
+
 			st, err := store.OpenSQLite(a.cfg.StateDBPath)
 			if err != nil {
 				return err
@@ -82,7 +87,7 @@ func (a *app) serveCmd() *cobra.Command {
 			}
 
 			if d != nil {
-				apply = apply || a.cfg.Apply
+				apply = a.cfg.Apply
 				a.log.Info("doorman serve starting: dashboard + reconcile",
 					"addr", a.cfg.WebAddr, "poll_interval", a.cfg.PollInterval.String(), "apply", apply)
 				go a.reconcileLoop(ctx, d, apply)

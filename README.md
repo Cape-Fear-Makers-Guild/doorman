@@ -108,12 +108,38 @@ open to review what was pending at the time (those historical views have no
 trigger buttons). On a viewer with no credentials the page still shows the last
 recorded plan, but the trigger buttons are hidden.
 
+### Links page
+
+Accounts made before doorman existed (or by hand since) have no member row
+pointing at them, so the same person can show up on the Problems page three times
+over — an entitled Wix member, an orphan Google account, and an orphan door user —
+and a reconcile pass would happily create duplicates alongside them.
+
+The **Links** page proposes putting those back together. It pairs each unmatched,
+entitled Wix member with the Google and/or UniFi orphan that looks like the same
+person and asks you to confirm, in two tiers:
+
+- **Email matches** — the addresses already agree, so confirming only records the
+  existing accounts against a member row. Nothing is called out to Google or UniFi.
+- **Name matches** — same name, different (or missing) email. Lower confidence, so
+  check these first: confirming one corrects the UniFi user's email to the member's
+  personal address (the one Wix has, and the one door users are supposed to carry)
+  and then links. That edits a live door user, so it needs apply mode.
+
+Proposals are always anchored on a Wix member — linking a Google account to a door
+user with no entitlement behind it would create a member row that is structurally
+exempt from auto-deprovisioning, so it's deliberately not offered. Anything
+ambiguous (two people sharing a name, say) is dropped rather than guessed. Linked
+rows are marked as already welcomed, since the member has a working password
+already. Applying a link needs the process that owns the state database; a
+credential-less viewer can see the proposals but not confirm them.
+
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
 HTTP Basic Auth) — a deliberately simple v1; see
 [#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned
 switch to Workspace-restricted Google OAuth. Aside from triggering reconcile
-passes from the Plan page, member-level mutations (suspend/reactivate/resend-welcome/etc.)
-stay in the CLI for now — see
+passes from the Plan page and confirming links from the Links page, member-level
+mutations (suspend/reactivate/resend-welcome/etc.) stay in the CLI for now — see
 [#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21) for planned
 write actions. Run it behind a reverse proxy or on a trusted LAN/VPN; it serves
 plain HTTP.

@@ -111,9 +111,21 @@ type fakeDoor struct {
 	policies     []string
 	deactivated  []string
 	reactivated  []string
+	emailUpdates []string          // "id=email" per UpdateUserEmail call (link path)
 	unifiUsers   []unifi.User      // seeded return value for ListUsers, snapshot tests only
 	createErr    error             // if set, CreateUser returns it without recording a create
+	updateErr    error             // if set, UpdateUserEmail returns it without recording
 	usersByEmail map[string]string // email -> id returned by FindUserByEmail (adoption path)
+}
+
+func (f *fakeDoor) UpdateUserEmail(_ context.Context, id, email string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.emailUpdates = append(f.emailUpdates, id+"="+email)
+	return nil
 }
 
 func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, error) {

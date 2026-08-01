@@ -109,6 +109,10 @@ type statusRequest struct {
 	Status string `json:"status"`
 }
 
+type emailRequest struct {
+	Email string `json:"user_email"`
+}
+
 type policyRequest struct {
 	AccessPolicyIDs []string `json:"access_policy_ids"`
 }

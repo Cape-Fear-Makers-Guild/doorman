@@ -34,6 +34,7 @@ templ nav(active string) {
 			@navLink("/", "Overview", active == "overview")
 			@navLink("/members", "Members", active == "members")
 			@navLink("/problems", "Problems", active == "problems")
+			@navLink("/links", "Links", active == "links")
 			@navLink("/plan", "Plan", active == "plan")
 		</nav>
 		<a class="nav-styleguide" href="/styleguide" title="Style guide">Style guide</a>
@@ -215,6 +216,20 @@ templ style() {
   li { margin: .15rem 0; }
   code { font-family: var(--font-mono); font-size: .85em; background: var(--surface-2);
          padding: .1rem .35rem; border-radius: var(--r-sm); border: 1px solid var(--border); }
+
+  /* ---- Link proposals (/links) ----------------------------------------- */
+  .link-card { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap;
+               background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+               padding: var(--sp-4) var(--sp-5); margin-top: var(--sp-3); box-shadow: var(--shadow-sm); }
+  .link-sides { display: flex; gap: var(--sp-5); flex-wrap: wrap; flex: 1 1 480px; }
+  .link-side { min-width: 190px; flex: 1 1 190px; font-size: .9rem; }
+  .link-system { font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+                 color: var(--text-muted); }
+  .link-name { font-weight: 600; }
+  .link-side .empty { padding: 0; font-size: .85rem; }
+  .link-confirm { display: flex; align-items: center; gap: var(--sp-3); margin-left: auto; }
+  button[disabled] { opacity: .5; cursor: not-allowed; }
+  button[disabled]:hover { background: var(--accent); border-color: var(--accent); }
 
   /* ---- Style-guide page ------------------------------------------------ */
   .sg-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);

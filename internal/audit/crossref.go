@@ -17,12 +17,14 @@ import (
 
 // WixMember is a resolved Wix member with at least one pricing-plan order.
 type WixMember struct {
-	ID       string
-	Name     string
-	Email    string   // best display email (login email, else first contact)
-	Emails   []string // all known emails, normalized, for matching
-	PlanName string
-	Entitled bool
+	ID        string
+	Name      string
+	FirstName string
+	LastName  string
+	Email     string   // best display email (login email, else first contact)
+	Emails    []string // all known emails, normalized, for matching
+	PlanName  string
+	Entitled  bool
 }
 
 // MemberClient resolves a Wix member id to their name and contact emails.
@@ -77,11 +79,13 @@ func ResolveWixMembers(ctx context.Context, client MemberClient, orders []domain
 				return
 			}
 			wm := WixMember{
-				ID:       id,
-				Name:     strings.TrimSpace(m.FirstName + " " + m.LastName),
-				Email:    m.PersonalEmail(),
-				PlanName: s.planName,
-				Entitled: s.entitled,
+				ID:        id,
+				Name:      strings.TrimSpace(m.FirstName + " " + m.LastName),
+				FirstName: m.FirstName,
+				LastName:  m.LastName,
+				Email:     m.PersonalEmail(),
+				PlanName:  s.planName,
+				Entitled:  s.entitled,
 			}
 			for _, e := range append([]string{m.LoginEmail}, m.Contacts...) {
 				if n := NormEmail(e); n != "" {

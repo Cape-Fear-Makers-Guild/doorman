@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func newRunnerTestEngine(st store.Store) *Engine {
 }
 
 func TestRunner_RunSyncRuns(t *testing.T) {
-	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background())
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true)
 	if r.Running() {
 		t.Fatal("runner should be idle before any run")
 	}
@@ -40,7 +41,7 @@ func TestRunner_RunSyncRuns(t *testing.T) {
 // Trigger while a pass is already in flight is a no-op (the lock is held), so
 // passes never stack. We simulate an in-flight pass by taking the runner's lock.
 func TestRunner_TriggerNoOpWhenBusy(t *testing.T) {
-	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background())
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true)
 
 	r.mu.Lock() // stand in for a pass in progress
 	if r.Trigger(false) {
@@ -86,7 +87,7 @@ func TestRunner_TriggerUsesBaseContext(t *testing.T) {
 
 	baseCtx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled: stands in for a shutdown in progress
-	r := NewRunner(eng, discardLogger(), baseCtx)
+	r := NewRunner(eng, discardLogger(), baseCtx, true)
 
 	if !r.Trigger(false) {
 		t.Fatal("Trigger while idle should return true")
@@ -106,7 +107,7 @@ func TestRunner_TriggerUsesBaseContext(t *testing.T) {
 
 // Wait blocks while a pass is in flight and returns once it finishes.
 func TestRunner_WaitBlocksUntilIdle(t *testing.T) {
-	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background())
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true)
 
 	r.mu.Lock() // stand in for a pass in progress
 
@@ -132,7 +133,7 @@ func TestRunner_WaitBlocksUntilIdle(t *testing.T) {
 
 // Wait is bounded: it returns when waitCtx is done even if a pass never finishes.
 func TestRunner_WaitRespectsDeadline(t *testing.T) {
-	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background())
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true)
 
 	r.mu.Lock()         // pass "in flight"...
 	defer r.mu.Unlock() // ...and never released during the test
@@ -162,4 +163,24 @@ func waitIdle(t *testing.T, r *Runner) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("runner still running after 2s")
+}
+
+func TestRunnerLinkFailsFastDuringAPass(t *testing.T) {
+	st := store.NewMemory()
+	r := NewRunner(newRunnerTestEngine(st), discardLogger(), context.Background(), true)
+
+	r.mu.Lock() // stand in for a pass holding the lock
+	err := r.Link(context.Background(), domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"})
+	r.mu.Unlock()
+	if !errors.Is(err, ErrLinkBusy) {
+		t.Fatalf("err = %v, want ErrLinkBusy", err)
+	}
+
+	// Once the pass is done the same link goes through.
+	if err := r.Link(context.Background(), domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"}); err != nil {
+		t.Fatalf("Link after the pass: %v", err)
+	}
+	if _, err := st.GetByWixID(context.Background(), "wix-1"); err != nil {
+		t.Errorf("member row not written: %v", err)
+	}
 }

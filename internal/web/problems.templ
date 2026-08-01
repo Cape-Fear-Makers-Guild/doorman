@@ -31,7 +31,11 @@ templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup
 		}
 
 		<h2>Unmatched / orphan entries</h2>
-		<p class="muted">Entries found on Wix, Google, or UniFi with no correlating Doorman member row.</p>
+		<p class="muted">
+			Entries found on Wix, Google, or UniFi with no correlating Doorman member row.
+			Several of these are often one person with accounts made outside doorman —
+			<a class="rowlink" href="/links">review proposed links →</a>
+		</p>
 		for _, g := range unmatchedGroups {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
 			<table class="sortable">

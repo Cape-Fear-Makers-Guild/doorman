@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/link"
 )
 
 // memberViews loads every member joined with its cached status, sorted by name.
@@ -227,6 +228,120 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, a
 	}
 	s.reconciler.Trigger(apply)
 	s.handlePlanPanel(w, r)
+}
+
+// linkCandidates recomputes the current link proposals from the cached snapshot.
+//
+// Entries whose account is already recorded on some member row are dropped first:
+// the snapshot is only refreshed by a reconcile pass, so without this a link the
+// operator just confirmed would keep being proposed until the next pass ran.
+func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, error) {
+	ctx := r.Context()
+	unmatched, err := s.store.ListUnmatched(ctx)
+	if err != nil {
+		return nil, err
+	}
+	members, err := s.store.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	linked := make(map[string]bool, len(members)*3)
+	for _, m := range members {
+		for _, id := range []string{m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
+			if id != "" {
+				linked[id] = true
+			}
+		}
+	}
+	fresh := unmatched[:0:0]
+	for _, u := range unmatched {
+		if !linked[u.ExternalID] {
+			fresh = append(fresh, u)
+		}
+	}
+	return link.Propose(fresh), nil
+}
+
+func (s *Server) linksData(r *http.Request) (linksView, error) {
+	candidates, err := s.linkCandidates(r)
+	if err != nil {
+		return linksView{}, err
+	}
+	lv := linksView{
+		HasRunner:    s.reconciler != nil,
+		ApplyEnabled: s.reconciler != nil && s.reconciler.ApplyEnabled(),
+	}
+	for _, c := range candidates {
+		if c.Tier == link.TierEmail {
+			lv.EmailMatches = append(lv.EmailMatches, c)
+		} else {
+			lv.NameMatches = append(lv.NameMatches, c)
+		}
+	}
+	return lv, nil
+}
+
+func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
+	lv, err := s.linksData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, LinksPage(lv))
+}
+
+// handleLinkApply confirms one proposal. The form posts only the candidate id: the
+// handler re-derives the proposals and looks that id up, so what gets written is
+// always something this server computed, never fields a client supplied. A stale
+// page (the snapshot moved on, so the id no longer matches) is rejected rather
+// than applied against different accounts than the operator saw.
+func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, "this dashboard is read-only: it doesn't own the state database", http.StatusForbidden)
+		return
+	}
+	id := strings.TrimSpace(r.FormValue("candidate_id"))
+	if id == "" {
+		http.Error(w, "candidate_id required", http.StatusBadRequest)
+		return
+	}
+	candidates, err := s.linkCandidates(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var found *link.Candidate
+	for i := range candidates {
+		if candidates[i].ID == id {
+			found = &candidates[i]
+			break
+		}
+	}
+	if found == nil {
+		http.Error(w, "that proposal is no longer current — reload the page", http.StatusConflict)
+		return
+	}
+	// A pass in flight holds the runner's lock for its whole duration, which can
+	// outlast this request — say so rather than hanging on to it.
+	if s.reconciler.Running() {
+		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
+		return
+	}
+	if found.EmailFix != nil && !s.reconciler.ApplyEnabled() {
+		http.Error(w, "this link edits the UniFi user's email, which needs apply mode", http.StatusForbidden)
+		return
+	}
+	if err := s.reconciler.Link(r.Context(), found.Request()); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Re-render the list, now without the proposal just applied.
+	lv, err := s.linksData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, LinkList(lv))
 }
 
 // memberProblemEntry is one row under a problem group on the /problems page.

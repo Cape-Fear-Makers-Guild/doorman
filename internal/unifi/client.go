@@ -31,6 +31,7 @@ type Client interface {
 	AssignPolicy(ctx context.Context, userID, policyID string) error
 	Deactivate(ctx context.Context, userID string) error
 	Reactivate(ctx context.Context, userID string) error
+	UpdateUserEmail(ctx context.Context, userID, email string) error
 }
 
 // HTTPClient is the concrete UniFi Access client.
@@ -141,6 +142,16 @@ func (c *HTTPClient) Reactivate(ctx context.Context, userID string) error {
 	return c.do(ctx, "Reactivate", http.MethodPut,
 		"/api/v1/developer/users/"+userID,
 		statusRequest{Status: StatusActive}, nil)
+}
+
+// UpdateUserEmail rewrites a door user's email address, leaving every other field
+// alone. Used when adopting an account that predates doorman and whose address
+// doesn't match the member's — the same PUT endpoint as Deactivate, with only the
+// email in the body.
+func (c *HTTPClient) UpdateUserEmail(ctx context.Context, userID, email string) error {
+	return c.do(ctx, "UpdateUserEmail", http.MethodPut,
+		"/api/v1/developer/users/"+userID,
+		emailRequest{Email: email}, nil)
 }
 
 // GetUser fetches a door user by id, with access policies expanded. Used by `doctor`

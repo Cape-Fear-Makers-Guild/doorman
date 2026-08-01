@@ -240,9 +240,11 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 	}
 	for _, u := range unmatched {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO unmatched_entries (source, problem, label, email, detail, snapshot_at)
-			VALUES (?,?,?,?,?,?)
-		`, u.Source, u.Problem, u.Label, u.Email, u.Detail, u.SnapshotAt.UTC().Format(time.RFC3339)); err != nil {
+			INSERT INTO unmatched_entries (source, problem, label, email, detail,
+				external_id, first_name, last_name, snapshot_at)
+			VALUES (?,?,?,?,?,?,?,?,?)
+		`, u.Source, u.Problem, u.Label, u.Email, u.Detail,
+			u.ExternalID, u.FirstName, u.LastName, u.SnapshotAt.UTC().Format(time.RFC3339)); err != nil {
 			return fmt.Errorf("insert unmatched_entry: %w", err)
 		}
 	}
@@ -303,7 +305,8 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 
 func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT source, problem, label, email, detail, snapshot_at FROM unmatched_entries ORDER BY source, label`)
+		`SELECT source, problem, label, email, detail, external_id, first_name, last_name, snapshot_at
+		 FROM unmatched_entries ORDER BY source, label`)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +316,8 @@ func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, er
 	for rows.Next() {
 		var u domain.UnmatchedEntry
 		var snapshotAt string
-		if err := rows.Scan(&u.Source, &u.Problem, &u.Label, &u.Email, &u.Detail, &snapshotAt); err != nil {
+		if err := rows.Scan(&u.Source, &u.Problem, &u.Label, &u.Email, &u.Detail,
+			&u.ExternalID, &u.FirstName, &u.LastName, &snapshotAt); err != nil {
 			return nil, err
 		}
 		u.SnapshotAt, _ = time.Parse(time.RFC3339, snapshotAt)

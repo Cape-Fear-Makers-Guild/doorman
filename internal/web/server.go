@@ -10,12 +10,14 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"embed"
 	"net/http"
 
 	"github.com/a-h/templ"
 
+	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/store"
 )
 
@@ -36,13 +38,19 @@ type Config struct {
 	Password string
 }
 
-// Reconciler is the reconcile surface the /plan page drives: kick off a pass
-// (read-only or applying) and report whether one is in flight. It's satisfied by
-// *reconcile.Runner. Nil in dashboard-only mode (no credentials), which hides the
-// trigger buttons.
+// Reconciler is the reconcile surface the dashboard drives: kick off a pass
+// (read-only or applying), report whether one is in flight, and apply a confirmed
+// account link. It's satisfied by *reconcile.Runner. Nil in dashboard-only mode
+// (no credentials), which hides the trigger buttons — and, since that process
+// doesn't own the state database, blocks every write.
 type Reconciler interface {
 	Trigger(apply bool) bool
 	Running() bool
+	// ApplyEnabled reports whether this process may mutate Google/UniFi, gating
+	// the links that need a UniFi email correction.
+	ApplyEnabled() bool
+	// Link adopts pre-existing accounts into a member row (see /links).
+	Link(ctx context.Context, req domain.LinkRequest) error
 }
 
 // Server serves the dashboard.
@@ -67,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /members/rows", s.handleMemberRows)
 	mux.HandleFunc("GET /members/{id}", s.handleMemberDetail)
 	mux.HandleFunc("GET /problems", s.handleProblems)
+	mux.HandleFunc("GET /links", s.handleLinks)
+	mux.HandleFunc("POST /links/apply", s.handleLinkApply)
 	mux.HandleFunc("GET /plan", s.handlePlan)
 	mux.HandleFunc("GET /plan/panel", s.handlePlanPanel)
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
