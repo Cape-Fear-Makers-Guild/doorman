@@ -310,6 +310,66 @@ func seed(dbPath, fixturePath string) error {
 		SnapshotAt:     now,
 	})
 
+	// Two "no longer entitled" members for the /plan page's deprovision group,
+	// demonstrating the Google/UniFi badges: Sofia is still fully active in
+	// both systems, so suspending her is a real external change; Felix was
+	// already suspended/deactivated in both long ago, so his "suspend" only
+	// catches up doorman's own record. Both are still Status=active locally —
+	// that's the state the plan is proposing to fix.
+	sofia := &domain.Member{
+		ID:            "seed-sofia",
+		GoogleEmail:   "smarino@" + orgDomain,
+		GoogleUserID:  "gid-sofia",
+		UnifiUserID:   "uid-sofia",
+		FirstName:     "Sofia",
+		LastName:      "Marino",
+		PersonalEmail: "sofia.marino@gmail.com",
+		PlanName:      "Maker Membership",
+		ManagedBy:     domain.ManagedByWix,
+		Status:        domain.StatusMemberActive,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, sofia); err != nil {
+		return fmt.Errorf("upsert sofia: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID:       sofia.ID,
+		WixOrderStatus: "CANCELED",
+		WixPlanName:    sofia.PlanName,
+		GoogleExists:   true,
+		UnifiExists:    true,
+		UnifiStatus:    "ACTIVE",
+		UnifiHasPolicy: true,
+		SnapshotAt:     now,
+	})
+
+	felix := &domain.Member{
+		ID:            "seed-felix",
+		GoogleEmail:   "fito@" + orgDomain,
+		GoogleUserID:  "gid-felix",
+		UnifiUserID:   "uid-felix",
+		FirstName:     "Felix",
+		LastName:      "Ito",
+		PersonalEmail: "felix.ito@gmail.com",
+		PlanName:      "Maker Membership",
+		ManagedBy:     domain.ManagedByWix,
+		Status:        domain.StatusMemberActive,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, felix); err != nil {
+		return fmt.Errorf("upsert felix: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID:        felix.ID,
+		WixOrderStatus:  "CANCELED",
+		WixPlanName:     felix.PlanName,
+		GoogleExists:    true,
+		GoogleSuspended: true,
+		UnifiExists:     true,
+		UnifiStatus:     "INACTIVE",
+		SnapshotAt:      now,
+	})
+
 	unmatched := []domain.UnmatchedEntry{
 		// A Google + UniFi orphan sharing Frank Mbeki's last name — the /links
 		// family-match tier proposes linking them as his dependent.
@@ -413,6 +473,7 @@ func seed(dbPath, fixturePath string) error {
 		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
 		{Type: domain.ActionUpdateName, MemberID: noName.ID, Label: "Nadia Torres", Email: noName.PersonalEmail, Reason: `name changed in Wix: "(no name)" → "Nadia Torres"`},
 		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
+		{Type: domain.ActionDeprovision, MemberID: "seed-felix", Label: "Felix Ito", Email: "fito@" + orgDomain, Reason: "no longer entitled; suspend"},
 		{Type: domain.ActionResendWelcome, MemberID: "seed-hana", Label: "Hana Berg", Email: "hberg@" + orgDomain, Reason: "welcome email not yet delivered"},
 	}
 	// An earlier applied pass with its own actions, so opening a non-newest pass in

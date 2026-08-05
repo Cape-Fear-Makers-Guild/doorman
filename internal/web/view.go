@@ -68,11 +68,12 @@ type memberFormView struct {
 // the most recent pass and its pending actions, a short history of recent passes,
 // and the runner state that decides whether the trigger buttons show.
 type planView struct {
-	LatestRun *domain.ReconcileRun   // nil until at least one pass has run
-	Actions   []domain.PlannedAction // actions recorded for LatestRun
-	Recent    []domain.ReconcileRun  // recent passes, newest first (for the history table)
-	HasRunner bool                   // reconcile credentials present → show trigger buttons
-	Running   bool                   // a pass is in flight right now
+	LatestRun *domain.ReconcileRun           // nil until at least one pass has run
+	Actions   []domain.PlannedAction         // actions recorded for LatestRun
+	Recent    []domain.ReconcileRun          // recent passes, newest first (for the history table)
+	HasRunner bool                           // reconcile credentials present → show trigger buttons
+	Running   bool                           // a pass is in flight right now
+	Statuses  map[string]domain.MemberStatus // latest cached cross-system status, keyed by member id
 }
 
 // linksView is everything the /links page needs: the proposals split by
@@ -265,6 +266,7 @@ var planActionOrder = []struct{ typ, label string }{
 }
 
 type actionGroup struct {
+	Type    string
 	Label   string
 	Actions []domain.PlannedAction
 }
@@ -279,7 +281,7 @@ func groupActions(actions []domain.PlannedAction) []actionGroup {
 	out := make([]actionGroup, 0, len(planActionOrder))
 	for _, g := range planActionOrder {
 		if len(byType[g.typ]) > 0 {
-			out = append(out, actionGroup{Label: g.label, Actions: byType[g.typ]})
+			out = append(out, actionGroup{Type: g.typ, Label: g.label, Actions: byType[g.typ]})
 		}
 	}
 	return out
@@ -391,4 +393,12 @@ func unifiBadge(v memberView) (class, text string) {
 		return "bad", "deactivated"
 	}
 	return "ok", "active"
+}
+
+// statusView adapts the plan page's member-id-keyed status cache into the
+// memberView shape googleBadge/unifiBadge expect, so a plan row can reuse the
+// same badges as the member list without needing the full Member row.
+func statusView(statuses map[string]domain.MemberStatus, memberID string) memberView {
+	st, ok := statuses[memberID]
+	return memberView{Status: st, HasStatus: ok}
 }

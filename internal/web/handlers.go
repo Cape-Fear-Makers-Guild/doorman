@@ -157,10 +157,15 @@ func (s *Server) planData(r *http.Request) (planView, error) {
 	if err != nil {
 		return planView{}, err
 	}
+	statuses, err := s.store.ListMemberStatus(ctx)
+	if err != nil {
+		return planView{}, err
+	}
 	pv := planView{
 		Recent:    runs,
 		HasRunner: s.reconciler != nil,
 		Running:   s.reconciler != nil && s.reconciler.Running(),
+		Statuses:  statuses,
 	}
 	if len(runs) > 0 {
 		pv.LatestRun = &runs[0]
@@ -210,7 +215,12 @@ func (s *Server) handlePlanDetail(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			s.render(w, r, PlanDetailPage(runs[i], actions))
+			statuses, err := s.store.ListMemberStatus(ctx)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			s.render(w, r, PlanDetailPage(runs[i], actions, statuses))
 			return
 		}
 	}

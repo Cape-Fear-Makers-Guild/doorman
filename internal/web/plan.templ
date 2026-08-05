@@ -68,7 +68,7 @@ templ PlanPanel(pv planView) {
 					{ " This pass applied them." }
 				}
 			</p>
-			@planActionGroups(groupActions(pv.Actions))
+			@planActionGroups(groupActions(pv.Actions), pv.Statuses)
 		} else {
 			<p class="empty">No reconcile pass has run yet.</p>
 		}
@@ -107,7 +107,7 @@ templ PlanPanel(pv planView) {
 
 // PlanDetailPage is a read-only view of one past pass's recorded plan. It has no
 // trigger buttons — strictly a historical record.
-templ PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction) {
+templ PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction, statuses map[string]domain.MemberStatus) {
 	@layout("doorman — plan detail", "plan") {
 		<h1>
 			Pass { run.StartedAt.Local().Format("2006-01-02 15:04:05") }
@@ -117,12 +117,16 @@ templ PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction) {
 			<a class="rowlink" href="/plan">← back to plan</a>
 			&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
 		</p>
-		@planActionGroups(groupActions(actions))
+		@planActionGroups(groupActions(actions), statuses)
 	}
 }
 
 // planActionGroups renders planned actions grouped by type, or an empty note.
-templ planActionGroups(groups []actionGroup) {
+// The deprovision group additionally shows each member's current Google/UniFi
+// badges, so it's obvious at a glance whether "suspend" is a real external
+// change or just catching up doorman's own record on someone already
+// deactivated everywhere else.
+templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberStatus) {
 	if len(groups) == 0 {
 		<p class="empty">No pending actions — everything is converged.</p>
 	} else {
@@ -130,7 +134,12 @@ templ planActionGroups(groups []actionGroup) {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Actions)) })</h3>
 			<table class="sortable">
 				<thead>
-					<tr><th>Member</th><th>Email</th><th>Reason</th></tr>
+					<tr>
+						<th>Member</th><th>Email</th><th>Reason</th>
+						if g.Type == domain.ActionDeprovision {
+							<th>Google</th><th>UniFi</th>
+						}
+					</tr>
 				</thead>
 				<tbody>
 					for _, a := range g.Actions {
@@ -138,6 +147,10 @@ templ planActionGroups(groups []actionGroup) {
 							<td>{ a.Label }</td>
 							<td>{ a.Email }</td>
 							<td class="muted">{ a.Reason }</td>
+							if g.Type == domain.ActionDeprovision {
+								<td>@badge(googleBadge(statusView(statuses, a.MemberID)))</td>
+								<td>@badge(unifiBadge(statusView(statuses, a.MemberID)))</td>
+							}
 						</tr>
 					}
 				</tbody>
