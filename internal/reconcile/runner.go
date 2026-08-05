@@ -16,29 +16,31 @@ import (
 // periodic loop (or another trigger), and exposes whether one is in flight. Both
 // the scheduler tick and the web handlers go through it, sharing one lock.
 type Runner struct {
-	engine  *Engine
-	log     *slog.Logger
-	baseCtx context.Context // process-lifecycle context for triggered passes
-	apply   bool            // whether this process is allowed to mutate Google/UniFi
-	mu      sync.Mutex      // held for the duration of a pass; one pass at a time
-	busy    atomic.Bool     // observable "is a pass running right now"
+	engine     *Engine
+	log        *slog.Logger
+	baseCtx    context.Context // process-lifecycle context for triggered passes
+	apply      bool            // whether this process is allowed to mutate Google/UniFi
+	linksApply bool            // whether the /links page may mutate UniFi, independent of apply
+	mu         sync.Mutex      // held for the duration of a pass; one pass at a time
+	busy       atomic.Bool     // observable "is a pass running right now"
 }
 
 // NewRunner wraps an engine. A nil logger defaults to the engine's. baseCtx is the
 // long-lived process context that triggered passes derive from (see Trigger); a
 // nil baseCtx defaults to context.Background(). Cancelling baseCtx during shutdown
 // unwinds an in-flight triggered pass at a clean boundary — pair it with Wait.
-// apply mirrors the process's configured apply mode (RECONCILE_APPLY/--apply); it
-// gates operations that mutate a third party outside of a pass, like a link that
-// corrects a UniFi email.
-func NewRunner(engine *Engine, log *slog.Logger, baseCtx context.Context, apply bool) *Runner {
+// apply mirrors the process's configured apply mode (RECONCILE_APPLY/--apply) and
+// gates periodic/triggered reconcile passes. linksApply (LINKS_APPLY, or apply)
+// separately gates Link's UniFi email correction, so an operator can allow
+// one-off link fixes from the dashboard without enabling the autonomous loop.
+func NewRunner(engine *Engine, log *slog.Logger, baseCtx context.Context, apply, linksApply bool) *Runner {
 	if log == nil {
 		log = engine.log
 	}
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
-	return &Runner{engine: engine, log: log, baseCtx: baseCtx, apply: apply}
+	return &Runner{engine: engine, log: log, baseCtx: baseCtx, apply: apply, linksApply: linksApply}
 }
 
 // RunSync runs a pass and blocks until it completes, waiting for any in-flight
@@ -94,8 +96,13 @@ func (r *Runner) Wait(waitCtx context.Context) {
 // Running reports whether a pass is in flight right now.
 func (r *Runner) Running() bool { return r.busy.Load() }
 
-// ApplyEnabled reports whether this process may mutate Google/UniFi.
+// ApplyEnabled reports whether this process may mutate Google/UniFi via the
+// periodic/triggered reconcile loop.
 func (r *Runner) ApplyEnabled() bool { return r.apply }
+
+// LinkApplyEnabled reports whether the /links page may mutate UniFi (correcting
+// a door user's email as part of confirming a name-matched link).
+func (r *Runner) LinkApplyEnabled() bool { return r.linksApply }
 
 // Link applies a confirmed account link, serialized against reconcile passes by
 // the same lock so it can never interleave with one (a pass mid-flight could
@@ -108,5 +115,5 @@ func (r *Runner) Link(ctx context.Context, req domain.LinkRequest) error {
 		return ErrLinkBusy
 	}
 	defer r.mu.Unlock()
-	return r.engine.LinkAccounts(ctx, req, r.apply)
+	return r.engine.LinkAccounts(ctx, req, r.linksApply)
 }

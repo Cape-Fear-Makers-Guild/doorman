@@ -39,8 +39,13 @@ type Config struct {
 	// read-only by default (reads every system, refreshes the snapshot, records
 	// the plan, mutates nothing); Apply=true (env RECONCILE_APPLY, or --apply)
 	// lets the periodic loop / one-shot pass actually converge the systems.
-	Apply    bool
-	LogLevel string
+	Apply bool
+	// LinksApply gates whether the /links page may mutate UniFi (correcting a
+	// door user's email as part of confirming a name-matched link), independent
+	// of the periodic/triggered reconcile loop. It's true if either LINKS_APPLY
+	// or RECONCILE_APPLY is true, so full apply mode still implies link apply.
+	LinksApply bool
+	LogLevel   string
 
 	// Web dashboard (`doorman serve`). WebAddr empty means the dashboard is
 	// disabled entirely.
@@ -132,6 +137,11 @@ func loadRaw() (*Config, []string) {
 	if c.Apply, err = parseBoolOr("RECONCILE_APPLY", false); err != nil {
 		problems = append(problems, err.Error())
 	}
+	var linksApply bool
+	if linksApply, err = parseBoolOr("LINKS_APPLY", false); err != nil {
+		problems = append(problems, err.Error())
+	}
+	c.LinksApply = c.Apply || linksApply
 	if c.UnifiTLSInsecure, err = parseBoolOr("UNIFI_TLS_INSECURE", false); err != nil {
 		problems = append(problems, err.Error())
 	}

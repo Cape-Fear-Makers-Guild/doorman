@@ -46,9 +46,12 @@ type Config struct {
 type Reconciler interface {
 	Trigger(apply bool) bool
 	Running() bool
-	// ApplyEnabled reports whether this process may mutate Google/UniFi, gating
-	// the links that need a UniFi email correction.
+	// ApplyEnabled reports whether this process may mutate Google/UniFi via the
+	// periodic/triggered reconcile loop.
 	ApplyEnabled() bool
+	// LinkApplyEnabled reports whether the /links page may mutate UniFi, gating
+	// the links that need a UniFi email correction. Independent of ApplyEnabled.
+	LinkApplyEnabled() bool
 	// Link adopts pre-existing accounts into a member row (see /links).
 	Link(ctx context.Context, req domain.LinkRequest) error
 }

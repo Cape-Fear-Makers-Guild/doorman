@@ -16,7 +16,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
-		"POLL_INTERVAL", "RECONCILE_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
+		"POLL_INTERVAL", "RECONCILE_APPLY", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
 		t.Setenv(k, "")
 	}
 }
@@ -89,6 +89,45 @@ func TestLoadForServe_RequiresWebAddrAndPassword(t *testing.T) {
 	t.Setenv("WEB_ADDR", ":8080")
 	if _, err := LoadForServe(); err == nil {
 		t.Fatal("expected error with no WEB_PASSWORD")
+	}
+}
+
+func TestLinksApply_DerivedFromEitherFlag(t *testing.T) {
+	cases := []struct {
+		name           string
+		reconcileApply string
+		linksApply     string
+		wantApply      bool
+		wantLinksApply bool
+	}{
+		{"neither set", "", "", false, false},
+		{"only LINKS_APPLY", "", "true", false, true},
+		{"only RECONCILE_APPLY", "true", "", true, true},
+		{"both set", "true", "true", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("WEB_ADDR", ":8080")
+			t.Setenv("WEB_PASSWORD", "secret")
+			if tc.reconcileApply != "" {
+				t.Setenv("RECONCILE_APPLY", tc.reconcileApply)
+			}
+			if tc.linksApply != "" {
+				t.Setenv("LINKS_APPLY", tc.linksApply)
+			}
+
+			cfg, err := LoadForServe()
+			if err != nil {
+				t.Fatalf("LoadForServe(): %v", err)
+			}
+			if cfg.Apply != tc.wantApply {
+				t.Errorf("Apply = %v, want %v", cfg.Apply, tc.wantApply)
+			}
+			if cfg.LinksApply != tc.wantLinksApply {
+				t.Errorf("LinksApply = %v, want %v", cfg.LinksApply, tc.wantLinksApply)
+			}
+		})
 	}
 }
 

@@ -30,6 +30,8 @@ type fakeReconciler struct {
 
 func (f *fakeReconciler) ApplyEnabled() bool { return f.apply.Load() }
 
+func (f *fakeReconciler) LinkApplyEnabled() bool { return f.apply.Load() }
+
 func (f *fakeReconciler) Link(_ context.Context, req domain.LinkRequest) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -269,7 +269,7 @@ func (s *Server) linksData(r *http.Request) (linksView, error) {
 	}
 	lv := linksView{
 		HasRunner:    s.reconciler != nil,
-		ApplyEnabled: s.reconciler != nil && s.reconciler.ApplyEnabled(),
+		ApplyEnabled: s.reconciler != nil && s.reconciler.LinkApplyEnabled(),
 	}
 	for _, c := range candidates {
 		if c.Tier == link.TierEmail {
@@ -327,7 +327,7 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
 		return
 	}
-	if found.EmailFix != nil && !s.reconciler.ApplyEnabled() {
+	if found.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
 		http.Error(w, "this link edits the UniFi user's email, which needs apply mode", http.StatusForbidden)
 		return
 	}
@@ -396,7 +396,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 			staleCount++
 			continue
 		}
-		if c.EmailFix != nil && !s.reconciler.ApplyEnabled() {
+		if c.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
 			result.Failed = append(result.Failed, linkFailure{
 				Label: c.Wix.Label, Reason: "edits the UniFi user's email, which needs apply mode",
 			})

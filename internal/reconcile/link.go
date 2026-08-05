@@ -14,7 +14,7 @@ import (
 
 // ErrLinkNeedsApply is returned when a link would mutate UniFi (correcting a door
 // user's email) but the process is running read-only.
-var ErrLinkNeedsApply = errors.New("this link edits the UniFi user's email, which needs apply mode (RECONCILE_APPLY=true or --apply)")
+var ErrLinkNeedsApply = errors.New("this link edits the UniFi user's email, which needs apply mode (LINKS_APPLY=true or RECONCILE_APPLY=true)")
 
 // ErrLinkBusy is returned when a reconcile pass is in flight: the link would have
 // to wait out a pass that can run far longer than the request asking for it.

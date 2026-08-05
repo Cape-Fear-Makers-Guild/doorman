@@ -182,6 +182,7 @@ All config comes from the environment; required values are validated at startup.
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |
 | `POLL_INTERVAL` | – | default `10m` |
 | `RECONCILE_APPLY` | – | let reconcile passes mutate Google/UniFi; default `false` (read-only). Same as `--apply`. |
+| `LINKS_APPLY` | – | let the `/links` page correct a UniFi user's email when confirming a name-matched link, without enabling `RECONCILE_APPLY`'s autonomous loop; default `false`. Implied by `RECONCILE_APPLY=true`. |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
 | `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
