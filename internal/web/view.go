@@ -58,10 +58,28 @@ type linksView struct {
 	NameMatches  []link.Candidate // name match, emails differ — may correct a UniFi email
 	HasRunner    bool             // this process owns the state database → links can be applied
 	ApplyEnabled bool             // …and may mutate UniFi, which the name-match tier needs
+	Bulk         *linkBulkResult  // set only right after a bulk apply, to report the outcome
 }
 
 // Total is the number of proposals on offer, for the page's summary line.
 func (lv linksView) Total() int { return len(lv.EmailMatches) + len(lv.NameMatches) }
+
+// linkBulkResult reports the outcome of a POST /links/apply-bulk request, so the
+// re-rendered list can tell the operator which of their selections landed
+// instead of the failures just silently staying in the list.
+type linkBulkResult struct {
+	Attempted int // how many ids were posted, after de-duping
+	Applied   int
+	Failed    []linkFailure
+}
+
+// linkFailure is one proposal a bulk apply couldn't link. Label is empty for
+// the aggregated "no longer current" bucket, since a stale id carries no
+// candidate to read a name off of.
+type linkFailure struct {
+	Label  string
+	Reason string
+}
 
 // linkSide is one system's entry in a proposal row, flattened for rendering.
 type linkSide struct {
@@ -90,6 +108,22 @@ func linkSides(c link.Candidate) []linkSide {
 		sides = append(sides, linkSide{System: "UniFi"})
 	}
 	return sides
+}
+
+// linkSelectableCount is how many of the given proposals can currently be
+// checked for a bulk apply — mirrors the per-row Link button's own enabled
+// condition, so a row that can't be linked alone can't be bulk-selected either.
+func linkSelectableCount(candidates []link.Candidate, lv linksView) int {
+	if !lv.HasRunner {
+		return 0
+	}
+	n := 0
+	for _, c := range candidates {
+		if c.EmailFix == nil || lv.ApplyEnabled {
+			n++
+		}
+	}
+	return n
 }
 
 // linkConfirm is the hx-confirm text for a proposal: the name-match tier spells

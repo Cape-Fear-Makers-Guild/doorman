@@ -247,6 +247,28 @@ func seed(dbPath, fixturePath string) error {
 			Detail: "Founding Member", ExternalID: "wix-dmitri", FirstName: "Dmitri", LastName: "Volkov", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Dmitri Volkov", Email: "dvolkov@" + orgDomain,
 			ExternalID: "cccccccc-0000-0000-0000-00000000000c", FirstName: "Dmitri", LastName: "Volkov", SnapshotAt: now},
+
+		// A few more of each tier, so the /links page's "select all" and bulk-link
+		// controls have enough rows to be worth demonstrating.
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Wesley Chen", Email: "wesley.chen@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-wesley", FirstName: "Wesley", LastName: "Chen", SnapshotAt: now},
+		{Source: "google", Problem: "orphan_account", Label: "Wesley Chen", Email: "wesley.chen@example.com",
+			ExternalID: "gid-wesley", FirstName: "Wesley", LastName: "Chen", SnapshotAt: now},
+
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Naomi Ortiz", Email: "naomi.ortiz@example.com",
+			Detail: "Founding Member", ExternalID: "wix-naomi", FirstName: "Naomi", LastName: "Ortiz", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Naomi Ortiz", Email: "naomi.ortiz@example.com",
+			ExternalID: "cccccccc-0000-0000-0000-00000000000d", FirstName: "Naomi", LastName: "Ortiz", SnapshotAt: now},
+
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Felix Huang", Email: "felix.huang@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-felix", FirstName: "Felix", LastName: "Huang", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Felix Huang", Email: "fhuang@" + orgDomain,
+			ExternalID: "cccccccc-0000-0000-0000-00000000000e", FirstName: "Felix", LastName: "Huang", SnapshotAt: now},
+
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Grace Okafor", Email: "grace.okafor@example.com",
+			Detail: "Founding Member", ExternalID: "wix-grace", FirstName: "Grace", LastName: "Okafor", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Grace Okafor", Email: "gokafor@" + orgDomain,
+			ExternalID: "cccccccc-0000-0000-0000-00000000000f", FirstName: "Grace", LastName: "Okafor", SnapshotAt: now},
 	}
 	if err := st.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)

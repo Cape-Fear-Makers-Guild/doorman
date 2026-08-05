@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -233,5 +234,130 @@ func TestHandleLinkApply_RefusedWhileAPassRuns(t *testing.T) {
 	}
 	if calls := fr.linkCalls(); len(calls) != 0 {
 		t.Errorf("link reached the engine mid-pass: %+v", calls)
+	}
+}
+
+func TestHandleLinkApplyBulk_AppliesEveryValidSelection(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	jane := candidateIDFor(t, st, "wix-jane")
+	chris := candidateIDFor(t, st, "wix-chris")
+	status, body := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {jane, chris}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	if calls := fr.linkCalls(); len(calls) != 2 {
+		t.Fatalf("got %d link calls, want 2: %+v", len(calls), calls)
+	}
+	if !strings.Contains(body, "Linked 2.") {
+		t.Errorf("body missing bulk summary: %s", body)
+	}
+}
+
+// A stale selection (the snapshot moved on since the page was loaded) doesn't
+// abort the rest of the batch — the still-current ones apply, and the stale
+// one is reported rather than silently dropped.
+func TestHandleLinkApplyBulk_ContinuesPastAStaleID(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	jane := candidateIDFor(t, st, "wix-jane")
+	status, body := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {jane, "deadbeef"}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	if calls := fr.linkCalls(); len(calls) != 1 {
+		t.Fatalf("got %d link calls, want 1: %+v", len(calls), calls)
+	}
+	for _, want := range []string{"Linked 1 of 2.", "no longer current"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q: %s", want, body)
+		}
+	}
+}
+
+// A name match selected without apply mode is skipped with a reason, same as
+// the single-apply path, but doesn't block the email match alongside it.
+func TestHandleLinkApplyBulk_SkipsNameMatchWithoutApplyMode(t *testing.T) {
+	fr := &fakeReconciler{} // apply left false
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	jane := candidateIDFor(t, st, "wix-jane")
+	chris := candidateIDFor(t, st, "wix-chris")
+	status, body := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {jane, chris}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	calls := fr.linkCalls()
+	if len(calls) != 1 || calls[0].WixMemberID != "wix-jane" {
+		t.Fatalf("link calls = %+v, want only Jane's email match applied", calls)
+	}
+	for _, want := range []string{"Linked 1 of 2.", "Chris Ray", "needs apply mode"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q: %s", want, body)
+		}
+	}
+}
+
+// An error from the engine itself (not a stale id, not a mode gate) is
+// reported per-candidate too, rather than failing the whole request.
+func TestHandleLinkApplyBulk_ReportsEngineErrorsPerCandidate(t *testing.T) {
+	fr := &fakeReconciler{linkErr: errors.New("unifi: connection refused")}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	jane := candidateIDFor(t, st, "wix-jane")
+	status, body := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {jane}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", status, body)
+	}
+	for _, want := range []string{"Linked 0 of 1.", "Jane Doe", "unifi: connection refused"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q: %s", want, body)
+		}
+	}
+}
+
+func TestHandleLinkApplyBulk_ForbiddenWithoutReconciler(t *testing.T) {
+	ts, st := newTestServerWith(t, nil)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-jane")
+	if status, _ := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {id}}); status != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", status)
+	}
+}
+
+func TestHandleLinkApplyBulk_RefusedWhileAPassRuns(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	fr.running.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	id := candidateIDFor(t, st, "wix-jane")
+	if status, _ := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {id}}); status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+	if calls := fr.linkCalls(); len(calls) != 0 {
+		t.Errorf("link reached the engine while a pass was running: %+v", calls)
+	}
+}
+
+func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedLinkable(t, st)
+
+	if status, _ := postForm(t, ts.URL, "/links/apply-bulk", url.Values{}); status != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", status)
 	}
 }

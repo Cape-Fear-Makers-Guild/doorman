@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -156,6 +157,86 @@ func TestSQLite_MigrationsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	s2.Close()
+}
+
+// A members table created before this migration set existed can carry a
+// legacy UNIQUE on google_email that 001_initial.sql never declares. That
+// collides the moment a second member with no Google account (google_email
+// = "", the only sentinel available on a NOT NULL column) is upserted --
+// exactly what /links hits linking two UniFi-only name-match proposals in a
+// row. This reproduces that legacy table directly, then confirms
+// 005_relax_member_uniqueness.sql fixes it on the next open.
+func TestSQLite_MigrationRelaxesLegacyGoogleEmailUniqueness(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`
+		CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+		INSERT INTO schema_migrations (version, applied_at) VALUES ('001_initial.sql', '2020-01-01T00:00:00Z');
+		CREATE TABLE members (
+			id             TEXT PRIMARY KEY,
+			wix_member_id  TEXT UNIQUE,
+			google_email   TEXT UNIQUE NOT NULL,
+			google_user_id TEXT,
+			unifi_user_id  TEXT,
+			first_name     TEXT NOT NULL,
+			last_name      TEXT NOT NULL,
+			personal_email TEXT,
+			plan_name      TEXT,
+			managed_by     TEXT NOT NULL,
+			status         TEXT NOT NULL,
+			welcome_sent   INTEGER NOT NULL DEFAULT 0,
+			created_at     TEXT NOT NULL,
+			updated_at     TEXT NOT NULL
+		);
+		INSERT INTO members (id, google_email, first_name, last_name, managed_by, status, created_at, updated_at)
+		VALUES ('existing-1', '', 'Chris', 'Ray', 'wix', 'active', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopening runs every migration after 001_initial.sql, including this
+	// one, against the legacy table above -- the same path a real upgrade
+	// takes.
+	s, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer s.Close()
+
+	// Before the fix, this second empty-google_email member would fail with
+	// "UNIQUE constraint failed: members.google_email".
+	second := &domain.Member{
+		WixMemberID: "wix-dmitri", GoogleEmail: "", UnifiUserID: "u-dmitri",
+		FirstName: "Dmitri", LastName: "Volkov",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := s.Upsert(ctx, second); err != nil {
+		t.Fatalf("Upsert second Google-less member: %v", err)
+	}
+
+	got, err := s.GetByWixID(ctx, "wix-dmitri")
+	if err != nil || got.FirstName != "Dmitri" {
+		t.Errorf("round-trip mismatch: %+v err=%v", got, err)
+	}
+
+	// The pre-existing row (created directly, before OpenSQLite ever ran)
+	// must have survived the table rebuild untouched.
+	row := s.db.QueryRowContext(ctx, `SELECT first_name FROM members WHERE id = ?`, "existing-1")
+	var name string
+	if err := row.Scan(&name); err != nil {
+		t.Fatalf("pre-existing row lost in migration: %v", err)
+	}
+	if name != "Chris" {
+		t.Errorf("pre-existing row corrupted: got name %q", name)
+	}
 }
 
 func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {

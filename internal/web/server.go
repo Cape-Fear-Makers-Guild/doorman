@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /problems", s.handleProblems)
 	mux.HandleFunc("GET /links", s.handleLinks)
 	mux.HandleFunc("POST /links/apply", s.handleLinkApply)
+	mux.HandleFunc("POST /links/apply-bulk", s.handleLinkApplyBulk)
 	mux.HandleFunc("GET /plan", s.handlePlan)
 	mux.HandleFunc("GET /plan/panel", s.handlePlanPanel)
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)

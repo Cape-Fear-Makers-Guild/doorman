@@ -106,6 +106,30 @@ func TestPropose_MixedSidesDowngradeToNameTier(t *testing.T) {
 	}
 }
 
+// A Google account correctly using its org-generated address (rather than the
+// member's personal one) is the expected shape, not a lower-confidence signal
+// — only a UniFi side that needed a name match should downgrade the tier.
+func TestPropose_GoogleOrgAddressDoesNotDowngradeTier(t *testing.T) {
+	got := Propose([]domain.UnmatchedEntry{
+		wix("w1", "Andrew", "Harlow", "andrew@harlow.example", "Monthly"),
+		google("g1", "Andrew", "Harlow", "aharlow@cfmakers.com"), // org address; expected to differ
+		door("u1", "Andrew", "Harlow", "andrew@harlow.example"),     // agrees with Wix exactly
+	})
+	if len(got) != 1 {
+		t.Fatalf("want 1 candidate, got %d", len(got))
+	}
+	c := got[0]
+	if c.Tier != TierEmail {
+		t.Errorf("tier = %q, want %q — UniFi already agrees with Wix", c.Tier, TierEmail)
+	}
+	if c.EmailFix != nil {
+		t.Errorf("want no UniFi correction, got %+v", c.EmailFix)
+	}
+	if c.Google == nil || c.Google.ExternalID != "g1" {
+		t.Errorf("the org-address Google account should still be proposed, got %+v", c.Google)
+	}
+}
+
 func TestPropose_AmbiguousSideIsDropped(t *testing.T) {
 	got := Propose([]domain.UnmatchedEntry{
 		wix("w1", "Jane", "Doe", "jane.doe@example.com", "Monthly"),

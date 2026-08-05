@@ -19,13 +19,18 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-// Confidence tiers for a proposal.
+// Confidence tiers for a proposal. Tiering is driven entirely by the UniFi
+// side: Google's address is expected to differ from Wix's (it's the org
+// address; audit.Classify flags that same shape as a problem on a UniFi
+// door user, see EmailFix), so a Google-only name match is the normal case
+// and doesn't affect the tier — only whether UniFi needed one does.
 const (
-	// TierEmail is an exact email match on every included side: linking is a
-	// local-only operation, since the addresses already agree.
+	// TierEmail means UniFi's email (if present at all) already agrees with
+	// Wix's, so linking is a local-only operation: nothing gets corrected.
 	TierEmail = "email"
-	// TierName matched on name with the emails differing (or one missing). Lower
-	// confidence, and adopting the UniFi side additionally corrects its email.
+	// TierName means UniFi matched by name, its email differing from Wix's.
+	// Adopting it corrects the door user's email as part of the link (see
+	// EmailFix).
 	TierName = "name"
 )
 
@@ -109,17 +114,15 @@ func Propose(entries []domain.UnmatchedEntry) []Candidate {
 
 	out := make([]Candidate, 0, len(wixEntries))
 	for _, w := range wixEntries {
-		g, gTier := match(w, googleByEmail, googleByName, wixByEmail, wixByName)
+		g, _ := match(w, googleByEmail, googleByName, wixByEmail, wixByName)
 		u, uTier := match(w, unifiByEmail, unifiByName, wixByEmail, wixByName)
 		if g == nil && u == nil {
 			continue
 		}
 
 		c := Candidate{Tier: TierEmail, Wix: w, Google: g, Unifi: u}
-		if gTier == TierName || uTier == TierName {
+		if uTier == TierName {
 			c.Tier = TierName
-		}
-		if u != nil && uTier == TierName {
 			c.EmailFix = &EmailFix{UnifiUserID: u.ExternalID, Current: u.Email, Wanted: w.Email}
 		}
 		c.ID = candidateID(c)

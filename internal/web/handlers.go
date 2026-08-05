@@ -344,6 +344,87 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, LinkList(lv))
 }
 
+// handleLinkApplyBulk confirms several proposals from one dialog. It applies
+// each requested id independently — one stale or rejected selection doesn't
+// abort the rest — and reports what happened via linksView.Bulk so the
+// re-rendered list can show which selections landed.
+func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, "this dashboard is read-only: it doesn't own the state database", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	seen := make(map[string]bool)
+	var ids []string
+	for _, id := range r.Form["candidate_id"] {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		http.Error(w, "select at least one proposal", http.StatusBadRequest)
+		return
+	}
+	// Same rationale as the single-apply handler: a pass holds the lock for its
+	// whole duration, which can easily outlast this request.
+	if s.reconciler.Running() {
+		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
+		return
+	}
+
+	candidates, err := s.linkCandidates(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	byID := make(map[string]*link.Candidate, len(candidates))
+	for i := range candidates {
+		byID[candidates[i].ID] = &candidates[i]
+	}
+
+	result := &linkBulkResult{Attempted: len(ids)}
+	staleCount := 0
+	for _, id := range ids {
+		c, ok := byID[id]
+		if !ok {
+			staleCount++
+			continue
+		}
+		if c.EmailFix != nil && !s.reconciler.ApplyEnabled() {
+			result.Failed = append(result.Failed, linkFailure{
+				Label: c.Wix.Label, Reason: "edits the UniFi user's email, which needs apply mode",
+			})
+			continue
+		}
+		if err := s.reconciler.Link(r.Context(), c.Request()); err != nil {
+			result.Failed = append(result.Failed, linkFailure{Label: c.Wix.Label, Reason: err.Error()})
+			continue
+		}
+		result.Applied++
+	}
+	if staleCount > 0 {
+		reason := "no longer current — reload the page"
+		if staleCount > 1 {
+			reason = strconv.Itoa(staleCount) + " selections are " + reason
+		}
+		result.Failed = append(result.Failed, linkFailure{Reason: reason})
+	}
+
+	lv, err := s.linksData(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	lv.Bulk = result
+	s.render(w, r, LinkList(lv))
+}
+
 // memberProblemEntry is one row under a problem group on the /problems page.
 type memberProblemEntry struct {
 	ID, Name, Email string
