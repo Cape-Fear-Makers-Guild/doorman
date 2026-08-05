@@ -160,9 +160,14 @@ func TestHandleLinks_CanceledAndAlreadySuspendedIsANoopLink(t *testing.T) {
 	}
 }
 
-func TestHandleLinks_FlagsDeactivatedUnifiCandidateForReactivation(t *testing.T) {
+// Linking an entitled member to a deactivated door user is a local-only
+// operation now — doorman no longer reactivates UniFi as part of a link, so
+// this candidate needs no apply-mode gating or reactivation badge. The
+// reconcile loop restores door access on its own once the row is entitled and
+// active.
+func TestHandleLinks_DeactivatedUnifiCandidateNeedsNoApply(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.apply.Store(false)
 	ts, st := newTestServerWith(t, fr)
 
 	now := time.Now()
@@ -182,10 +187,14 @@ func TestHandleLinks_FlagsDeactivatedUnifiCandidateForReactivation(t *testing.T)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	for _, want := range []string{"Resub Member", "will reactivate", "restores"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q; body:\n%s", want, body)
-		}
+	if !strings.Contains(body, "Resub Member") {
+		t.Errorf("body missing %q; body:\n%s", "Resub Member", body)
+	}
+	if strings.Contains(body, "will reactivate") {
+		t.Error("body should not advertise a reactivation that no longer happens")
+	}
+	if strings.Contains(body, `disabled title="needs apply mode"`) {
+		t.Error("linking a deactivated door user should not require apply mode")
 	}
 }
 

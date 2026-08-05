@@ -325,6 +325,68 @@ func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 	}
 }
 
+// An entitled, active member whose UniFi door user was left deactivated by
+// something other than reconcile (a stale link, a manual change in the UniFi
+// console) gets it restored automatically — this is the drift-correction step
+// that replaced LinkAccounts' old eager reactivation.
+func TestReconcile_FixesUnifiDriftForEntitledActiveMember(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	})
+	door := &fakeDoor{unifiUsers: []unifi.User{
+		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
+	}}
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(door.reactivated) != 1 || door.reactivated[0] != "uid-1" {
+		t.Errorf("unifi reactivations = %v, want one uid-1", door.reactivated)
+	}
+	if len(dir.reactivd) != 0 {
+		t.Errorf("drift correction must not touch Google, got %v", dir.reactivd)
+	}
+	if sum.Reactivated != 1 {
+		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
+	}
+	row, _ := st.GetByWixID(ctx, "wix-1")
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("status = %q, want unchanged active", row.Status)
+	}
+}
+
+// A member whose row is active but who is NOT entitled must not have UniFi
+// reactivated even though the same unifi_inactive_drift condition is true —
+// that member is handled by deprovision, not drift correction.
+func TestReconcile_DoesNotReactivateUnentitledActiveMember(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	})
+	door := &fakeDoor{unifiUsers: []unifi.User{
+		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
+	}}
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(door.reactivated) != 0 {
+		t.Errorf("must not reactivate an unentitled member's door user, got %v", door.reactivated)
+	}
+}
+
 // The crucial guard: a manual active row with an empty Wix entitled set must NOT be
 // deprovisioned (PLAN §11).
 func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {

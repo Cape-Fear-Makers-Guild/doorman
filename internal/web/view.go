@@ -159,16 +159,9 @@ func linkConfirm(c link.Candidate) string {
 		return fmt.Sprintf("This Wix subscription is canceled. Linking will cause the next reconcile pass to "+
 			"suspend %s's Google account and remove UniFi door access. Continue?", c.Wix.Label)
 	}
-	if c.EmailFix != nil && c.Reactivate {
-		return fmt.Sprintf("This changes the UniFi user's email from %s to %s and restores their door access, then links these accounts to %s. Continue?",
-			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
-	}
 	if c.EmailFix != nil {
 		return fmt.Sprintf("This changes the UniFi user's email from %s to %s, then links these accounts to %s. Continue?",
 			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
-	}
-	if c.Reactivate {
-		return fmt.Sprintf("This restores %s's UniFi door access, then links these accounts. Continue?", c.Wix.Label)
 	}
 	return fmt.Sprintf("Link these accounts to %s? This only updates doorman's own records.", c.Wix.Label)
 }
@@ -178,6 +171,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionProvision, "Provision new member"},
 	{domain.ActionReactivate, "Reactivate member"},
 	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
+	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
 	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
 	{domain.ActionResendWelcome, "Resend welcome email"},
 }

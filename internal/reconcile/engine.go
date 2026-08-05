@@ -226,9 +226,36 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// 4. refresh the cached cross-system status for the web dashboard — always,
 	// even on a read-only pass, since that cache is the whole point of reading.
 	// Entirely read-only against Wix/Google/UniFi. Returns the resolved Wix
-	// members so provision-action labels can be enriched with real names.
-	byWixID := e.snapshot(ctx, orders, &sum)
+	// members so provision-action labels can be enriched with real names, plus
+	// the entitled active rows whose UniFi door user has drifted inactive.
+	unifiUsers, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+		return e.door.ListUsers(ctx)
+	})
+	if err != nil {
+		e.log.Error("list unifi users failed", "err", err)
+		sum.Errors++
+	}
+	byWixID, driftFixes := e.snapshot(ctx, orders, unifiUsers, &sum)
 	enrichProvisionLabels(plan, byWixID)
+
+	// 5. fix UniFi drift: an entitled, active member whose door user was left
+	// deactivated by something other than reconcile (a stale link, a manual
+	// change in the UniFi console) gets it restored here rather than by
+	// whatever adopted the account — this is the one place that revisits an
+	// already-linked UnifiUserID's live status.
+	for _, row := range driftFixes {
+		plan = append(plan, planAction(domain.ActionFixUnifiDrift, row, "entitled and active; UniFi door user deactivated"))
+		if apply {
+			if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
+				return e.door.Reactivate(ctx, row.UnifiUserID)
+			}); err != nil {
+				e.log.Error("reactivate drifted unifi user failed", "email", row.GoogleEmail, "err", err)
+				sum.Errors++
+			} else {
+				sum.Reactivated++
+			}
+		}
+	}
 
 	// On a read-only pass the summary counts describe what a full pass would do
 	// (so the overview "recent runs" row still reads meaningfully). On an applied
@@ -287,7 +314,7 @@ func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, wel
 		switch a.Type {
 		case domain.ActionProvision:
 			provision++
-		case domain.ActionReactivate:
+		case domain.ActionReactivate, domain.ActionFixUnifiDrift:
 			reactivate++
 		case domain.ActionDeprovision:
 			suspend++

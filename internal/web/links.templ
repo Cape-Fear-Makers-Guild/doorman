@@ -208,9 +208,6 @@ templ linkCards(candidates []link.Candidate, lv linksView, emptyText string) {
 					if c.Wix.Problem == "wix_canceled_unlinked" && !(c.Unifi != nil && c.Unifi.Problem == "orphan_inactive_door") {
 						@badge("bad", "will deactivate")
 					}
-					if c.Reactivate {
-						@badge("ok", "will reactivate")
-					}
 					if lv.HasRunner && (!c.NeedsApply() || lv.ApplyEnabled) {
 						<button
 							class="primary"

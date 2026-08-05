@@ -48,20 +48,21 @@ type EmailFix struct {
 // Candidate is one proposed link: an unmatched, entitled Wix member plus the
 // Google and/or UniFi orphan believed to be the same person.
 type Candidate struct {
-	ID         string // stable across snapshots; the value a confirmation posts back
-	Tier       string // TierEmail | TierName
-	Wix        domain.UnmatchedEntry
-	Google     *domain.UnmatchedEntry
-	Unifi      *domain.UnmatchedEntry
-	EmailFix   *EmailFix // set only when the UniFi side matched by name
-	Reactivate bool      // set when the UniFi side is deactivated and the Wix side is entitled
+	ID       string // stable across snapshots; the value a confirmation posts back
+	Tier     string // TierEmail | TierName
+	Wix      domain.UnmatchedEntry
+	Google   *domain.UnmatchedEntry
+	Unifi    *domain.UnmatchedEntry
+	EmailFix *EmailFix // set only when the UniFi side matched by name
 }
 
 // NeedsApply reports whether confirming this candidate makes a mutating UniFi
-// call (an email correction or a reactivation), which requires apply mode —
-// as opposed to a plain link, which only writes doorman's own records.
+// call (an email correction), which requires apply mode — as opposed to a
+// plain link, which only writes doorman's own records. A UniFi door user left
+// deactivated is not fixed here: the reconcile loop reactivates it once the
+// link makes the member row entitled and active, same as any other drift.
 func (c Candidate) NeedsApply() bool {
-	return c.EmailFix != nil || c.Reactivate
+	return c.EmailFix != nil
 }
 
 // Request converts a confirmed candidate into the link the engine applies.
@@ -83,7 +84,6 @@ func (c Candidate) Request() domain.LinkRequest {
 	if c.EmailFix != nil {
 		req.UnifiEmailFix = c.EmailFix.Wanted
 	}
-	req.UnifiReactivate = c.Reactivate
 	return req
 }
 
@@ -133,13 +133,6 @@ func Propose(entries []domain.UnmatchedEntry) []Candidate {
 		if uTier == TierName {
 			c.Tier = TierName
 			c.EmailFix = &EmailFix{UnifiUserID: u.ExternalID, Current: u.Email, Wanted: w.Email}
-		}
-		// An entitled member adopting a door user that was left deactivated should
-		// get their access back as part of linking, same as the email correction
-		// above — otherwise it silently stays broken (nothing else in reconcile
-		// revisits an already-linked UnifiUserID).
-		if w.Problem == "entitled_not_provisioned" && u != nil && u.Problem == "orphan_inactive_door" {
-			c.Reactivate = true
 		}
 		c.ID = candidateID(c)
 		out = append(out, c)

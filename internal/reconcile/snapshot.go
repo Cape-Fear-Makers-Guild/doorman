@@ -20,9 +20,11 @@ import (
 // UniFi — so a failure here is logged and counted but never aborts the reconcile
 // pass. It returns the resolved Wix members keyed by id (used to enrich
 // provision-action labels back in ReconcileOnce), which may be nil if resolution
-// or a later step failed.
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summary) map[string]audit.WixMember {
+// or a later step failed, plus the entitled, active rows whose UniFi door user
+// has drifted inactive (used by ReconcileOnce to plan reactivating them).
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, sum *Summary) (map[string]audit.WixMember, []*domain.Member) {
 	now := e.opt.Now()
+	var driftFixes []*domain.Member
 
 	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
 		return IsEntitled(o, now)
@@ -30,7 +32,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: resolve wix members failed", "err", err)
 		sum.Errors++
-		return nil
+		return nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -63,7 +65,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: list google users failed", "err", err)
 		sum.Errors++
-		return byWixID
+		return byWixID, nil
 	}
 	// googleIdentity carries what an orphan entry needs to be linkable: the
 	// immutable Directory id and the split name.
@@ -84,14 +86,6 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		googleIdent[email] = gi
 	}
 
-	unifiUsers, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
-		return e.door.ListUsers(ctx)
-	})
-	if err != nil {
-		e.log.Error("snapshot: list unifi users failed", "err", err)
-		sum.Errors++
-		return byWixID
-	}
 	byUnifiID := make(map[string]unifi.User, len(unifiUsers))
 	for _, u := range unifiUsers {
 		byUnifiID[u.ID] = u
@@ -108,7 +102,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	if err != nil {
 		e.log.Error("snapshot: list members failed", "err", err)
 		sum.Errors++
-		return byWixID
+		return byWixID, nil
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -164,6 +158,13 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 				st.UnifiHasPolicy = e.opt.BaseAccessPolicyID == "" || uu.HasPolicy(e.opt.BaseAccessPolicyID)
 				if row.Status == domain.StatusMemberActive && uu.Status != unifi.StatusActive {
 					problems = append(problems, "unifi_inactive_drift")
+					// Only entitled members get their door access restored
+					// automatically; an unentitled active row is a separate
+					// problem (unentitled_still_active) that the deprovision
+					// step corrects on its own, deactivating UniFi to match.
+					if st.WixEntitled {
+						driftFixes = append(driftFixes, row)
+					}
 				}
 				for _, p := range unifiProblems[uu.ID] {
 					problems = append(problems, p.Code())
@@ -233,5 +234,5 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 		e.log.Error("snapshot: save failed", "err", err)
 		sum.Errors++
 	}
-	return byWixID
+	return byWixID, driftFixes
 }

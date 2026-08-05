@@ -21,10 +21,14 @@ func emailMatchRequest() domain.LinkRequest {
 	}
 }
 
+func entitledWix(wixMemberID string) *fakeWix {
+	return &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: wixMemberID}}}
+}
+
 func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
@@ -71,7 +75,7 @@ func TestLinkAccounts_UpdatesExistingRowInPlace(t *testing.T) {
 	if err := st.Upsert(ctx, existing); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 
 	// Only the door user is missing on this row.
 	req := domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"}
@@ -97,7 +101,7 @@ func TestLinkAccounts_UpdatesExistingRowInPlace(t *testing.T) {
 func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -116,7 +120,7 @@ func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
 func TestLinkAccounts_EmailFixAppliedThenLinked(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -138,7 +142,7 @@ func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 	ctx := context.Background()
 	// A definitive 4xx, so retry gives up immediately.
 	door, st := &fakeDoor{updateErr: &unifi.APIError{Op: "UpdateUserEmail", Status: 400}}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -150,38 +154,19 @@ func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 	}
 }
 
-func TestLinkAccounts_ReactivateNeedsApply(t *testing.T) {
+// Linking never reactivates UniFi itself, even for an entitled member adopting
+// a deactivated door user — that's left for the reconcile loop's drift
+// correction, so a read-only link succeeds instead of demanding apply mode.
+func TestLinkAccounts_NeverReactivatesUnifi(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
-	req := emailMatchRequest()
-	req.UnifiReactivate = true
-	err := eng.LinkAccounts(ctx, req, false)
-	if !errors.Is(err, ErrLinkNeedsApply) {
-		t.Fatalf("err = %v, want ErrLinkNeedsApply", err)
-	}
-	if len(door.reactivated) != 0 {
-		t.Errorf("read-only mode still called UniFi: %v", door.reactivated)
-	}
-	if _, err := st.GetByWixID(ctx, "wix-1"); !errors.Is(err, store.ErrNotFound) {
-		t.Error("a refused link must not write a member row")
-	}
-}
-
-func TestLinkAccounts_ReactivateAppliedThenLinked(t *testing.T) {
-	ctx := context.Background()
-	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
-
-	req := emailMatchRequest()
-	req.UnifiReactivate = true
-	if err := eng.LinkAccounts(ctx, req, true); err != nil {
+	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
 	}
-
-	if len(door.reactivated) != 1 || door.reactivated[0] != "u-1" {
-		t.Errorf("unifi reactivations = %v, want one u-1", door.reactivated)
+	if len(door.reactivated) != 0 {
+		t.Errorf("linking must never reactivate UniFi itself, got %v", door.reactivated)
 	}
 	row, err := st.GetByWixID(ctx, "wix-1")
 	if err != nil {
@@ -192,15 +177,35 @@ func TestLinkAccounts_ReactivateAppliedThenLinked(t *testing.T) {
 	}
 }
 
+// A link derives the row's status from current Wix entitlement rather than
+// assuming active, so adopting accounts for a member whose order has already
+// lapsed doesn't misreport them as active until the next reconcile pass.
+func TestLinkAccounts_DerivesStatusFromEntitlement(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	lapsed := &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
+	eng := newTestEngine(lapsed, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
+		t.Fatalf("LinkAccounts: %v", err)
+	}
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("GetByWixID: %v", err)
+	}
+	if row.Status != domain.StatusMemberSuspended {
+		t.Errorf("status = %q, want suspended for an unentitled member", row.Status)
+	}
+}
+
 func TestLinkAccounts_RejectsIncompleteRequests(t *testing.T) {
 	ctx := context.Background()
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
+	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
 
 	cases := map[string]domain.LinkRequest{
-		"no wix anchor":           {GoogleUserID: "g-1"},
-		"nothing to link":         {WixMemberID: "wix-1"},
-		"fix without user":        {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
-		"reactivate without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiReactivate: true},
+		"no wix anchor":    {GoogleUserID: "g-1"},
+		"nothing to link":  {WixMemberID: "wix-1"},
+		"fix without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
 	}
 	for name, req := range cases {
 		if err := eng.LinkAccounts(ctx, req, true); err == nil {

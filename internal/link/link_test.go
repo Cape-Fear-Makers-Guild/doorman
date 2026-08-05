@@ -255,9 +255,11 @@ func TestPropose_CanceledWixEntryMatchesLikeEntitledOne(t *testing.T) {
 	}
 }
 
-// An entitled Wix member adopting a deactivated door user should get their
-// access restored as part of linking.
-func TestPropose_EntitledMatchToDeactivatedDoorUserSetsReactivate(t *testing.T) {
+// An entitled Wix member adopting a deactivated door user is still a
+// local-only link: doorman doesn't reactivate UniFi as part of linking
+// anymore, it leaves the drift for the reconcile loop to fix once the member
+// row is entitled and active.
+func TestPropose_EntitledMatchToDeactivatedDoorUserDoesNotReactivate(t *testing.T) {
 	inactive := door("u1", "Jane", "Doe", "jane.doe@example.com")
 	inactive.Problem = "orphan_inactive_door"
 
@@ -268,35 +270,8 @@ func TestPropose_EntitledMatchToDeactivatedDoorUserSetsReactivate(t *testing.T) 
 	if len(got) != 1 {
 		t.Fatalf("want 1 candidate, got %d", len(got))
 	}
-	c := got[0]
-	if !c.Reactivate {
-		t.Error("want Reactivate set for an entitled member matched to a deactivated door user")
-	}
-	if !c.NeedsApply() {
-		t.Error("a reactivating link needs apply mode")
-	}
-	if req := c.Request(); !req.UnifiReactivate {
-		t.Error("Request().UnifiReactivate should carry the reactivation through")
-	}
-}
-
-// A canceled buyer matched to a deactivated door user has nothing to
-// reactivate — the point of that link is to let deprovision clean it up.
-func TestPropose_CanceledMatchToDeactivatedDoorUserDoesNotReactivate(t *testing.T) {
-	canceled := wix("w1", "Jane", "Doe", "jane.doe@example.com", "Monthly")
-	canceled.Problem = "wix_canceled_unlinked"
-	inactive := door("u1", "Jane", "Doe", "jane.doe@example.com")
-	inactive.Problem = "orphan_inactive_door"
-
-	got := Propose([]domain.UnmatchedEntry{canceled, inactive})
-	if len(got) != 1 {
-		t.Fatalf("want 1 candidate, got %d", len(got))
-	}
-	if got[0].Reactivate {
-		t.Error("a canceled buyer's link should not reactivate the door user")
-	}
 	if got[0].NeedsApply() {
-		t.Error("this link should be local-only, not requiring apply mode")
+		t.Error("linking an entitled member to a deactivated door user should be local-only")
 	}
 }
 

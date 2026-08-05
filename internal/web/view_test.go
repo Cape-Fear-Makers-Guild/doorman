@@ -71,27 +71,6 @@ func TestLinkConfirm_WarnsAboutDeactivationForCanceledWixMember(t *testing.T) {
 	}
 }
 
-func TestLinkConfirm_WarnsAboutReactivation(t *testing.T) {
-	reactivating := link.Candidate{
-		Wix: domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"}, Reactivate: true,
-	}
-	if got := linkConfirm(reactivating); !strings.Contains(got, "restores") || !strings.Contains(got, "door access") {
-		t.Errorf("linkConfirm = %q, want a reactivation notice", got)
-	}
-
-	// A reactivating name match should mention both the email correction and
-	// the reactivation, not just one.
-	both := link.Candidate{
-		Wix:        domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"},
-		EmailFix:   &link.EmailFix{Current: "old@example.com", Wanted: "new@example.com"},
-		Reactivate: true,
-	}
-	got := linkConfirm(both)
-	if !strings.Contains(got, "old@example.com") || !strings.Contains(got, "new@example.com") || !strings.Contains(got, "restores") {
-		t.Errorf("linkConfirm = %q, want both the email fix and the reactivation mentioned", got)
-	}
-}
-
 func TestLinkSides_FlagsEachSidesOwnStatus(t *testing.T) {
 	c := link.Candidate{
 		Wix:    domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
