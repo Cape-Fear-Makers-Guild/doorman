@@ -221,6 +221,45 @@ func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
 	// still have found+authorized the manual row before calling it.
 }
 
+func TestHandleResendWelcomeManualMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
+		t.Errorf("resends = %v, want [%s]", calls, m.ID)
+	}
+}
+
+func TestHandleResendWelcomeMember_WorksForWixMember(t *testing.T) {
+	// Unlike deprovision/reactivate/delete, resend-welcome isn't manual-only.
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedWixMember(t, st)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
+		t.Errorf("resends = %v, want [%s]", calls, m.ID)
+	}
+}
+
+func TestHandleResendWelcomeMember_UnknownID(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+
+	status, _ := postForm(t, ts.URL, "/members/nope/resend-welcome", nil)
+	if status != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", status)
+	}
+}
+
 func TestHandleManualMemberActions_RejectNonManual(t *testing.T) {
 	fr := &fakeReconciler{}
 	ts, st := newTestServerWith(t, fr)
@@ -245,11 +284,22 @@ func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
 	}
 }
 
+func TestHandleResendWelcomeManualMember_BusyReconciler(t *testing.T) {
+	fr := &fakeReconciler{resendErr: reconcile.ErrLinkBusy}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
+	if status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+}
+
 func TestHandleManualMemberActions_NilReconciler(t *testing.T) {
 	ts, st := newTestServer(t)
 	m := seedManualMember(t, st, domain.StatusMemberActive)
 
-	for _, action := range []string{"deprovision", "reactivate", "delete"} {
+	for _, action := range []string{"deprovision", "reactivate", "delete", "resend-welcome"} {
 		status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/"+action, nil)
 		if status != http.StatusForbidden {
 			t.Errorf("%s without reconciler: status = %d, want 403", action, status)
@@ -276,6 +326,11 @@ func TestMemberPage_ShowsActionsOnlyWhenWritable(t *testing.T) {
 	if strings.Contains(body, ">Reactivate<") {
 		t.Error("active member should not show Reactivate")
 	}
+	// No snapshot saved for this member, so GoogleExists is false — resend
+	// welcome has nothing to reset and shouldn't render.
+	if strings.Contains(body, ">Resend welcome email<") {
+		t.Error("member with no Google account should not show Resend welcome email")
+	}
 
 	// dashboard-only mode: no reconciler, so no action buttons at all.
 	roTS, roSt := newTestServer(t)
@@ -284,6 +339,49 @@ func TestMemberPage_ShowsActionsOnlyWhenWritable(t *testing.T) {
 	for _, unwanted := range []string{">Edit<", ">Deprovision<", ">Delete<"} {
 		if strings.Contains(roBody, unwanted) {
 			t.Errorf("dashboard-only member page must not show %q", unwanted)
+		}
+	}
+}
+
+func TestMemberPage_ShowsResendWelcomeOnlyWhenGoogleAccountExists(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+	if err := st.SaveSnapshot(context.Background(), []domain.MemberStatus{
+		{MemberID: m.ID, GoogleExists: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/members/"+m.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(body, ">Resend welcome email<") {
+		t.Error("member with a Google account should show Resend welcome email")
+	}
+}
+
+func TestMemberPage_WixMemberShowsOnlyResendWelcome(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedWixMember(t, st)
+	if err := st.SaveSnapshot(context.Background(), []domain.MemberStatus{
+		{MemberID: m.ID, GoogleExists: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/members/"+m.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(body, ">Resend welcome email<") {
+		t.Error("Wix member with a Google account should show Resend welcome email")
+	}
+	for _, unwanted := range []string{">Edit<", ">Deprovision<", ">Reactivate<", ">Delete<"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("Wix member page must not show %q", unwanted)
 		}
 	}
 }

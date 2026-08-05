@@ -41,8 +41,9 @@ A correlation row per person lives in a local SQLite store — the join table ac
 Wix, Google, and UniFi. Temp passwords are random, held only in memory, emailed once,
 and **never persisted**.
 
-**Manual members** (created via the CLI) are flagged `managed_by=manual` and are
-structurally excluded from the deprovision diff — they are never auto-suspended.
+**Manual members** (created via the web dashboard) are flagged `managed_by=manual`
+and are structurally excluded from the deprovision diff — they are never
+auto-suspended.
 
 **Family-plan dependents** (`managed_by=family`) ride on another member's
 entitlement instead of having a Wix order of their own — see
@@ -53,31 +54,17 @@ entitlement instead of having a Wix order of their own — see
 ```
 doorman run [--apply]                        # daemon: reconcile every POLL_INTERVAL (read-only unless --apply)
 doorman reconcile-once [--apply]             # a single pass (cron-friendly / debugging; read-only unless --apply)
-doorman members add-manual --first F --last L [--personal-email E] [--no-google] [--no-unifi]
-doorman members suspend <email>
-doorman members reactivate <email>
-doorman members resend-welcome <email>       # reset Google password + re-send welcome
 doorman doctor                               # validate config + connectivity
 doorman serve [--apply]                      # web dashboard (+ reconcile, if credentials are set)
 ```
 
-Only `--first`/`--last` are required for `add-manual`; omitting `--personal-email`
-skips the recovery-address setup and the welcome email.
-
 `--apply` (or `RECONCILE_APPLY=true`) lets a pass converge Google + UniFi. Without
 it — the default — `run`, `reconcile-once`, and `serve`'s periodic loop are
 **read-only**: they read every system, refresh the dashboard snapshot, and record
-the plan of pending actions without mutating anything. The `doorman members …`
-subcommands are explicit, human-invoked mutations and always apply, regardless of
-`--apply`.
+the plan of pending actions without mutating anything.
 
-> **CLI scope:** `doorman members …` is a small, pre-existing set of emergency/
-> bootstrapping mutations kept for now (see
-> [#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21)), not a
-> pattern to keep extending. The CLI's job going forward is running the daemon
-> and `serve`; new member/account mutations belong on the web dashboard (the
-> Links page's confirm flow, or a future write action there), not as additional
-> `doorman members` subcommands.
+The CLI has no member/account-mutating subcommands — those live on the web
+dashboard (see [Web dashboard](#web-dashboard) below).
 
 ## Web dashboard
 
@@ -120,6 +107,22 @@ open to review what was pending at the time (those historical views have no
 trigger buttons). On a viewer with no credentials the page still shows the last
 recorded plan, but the trigger buttons are hidden.
 
+### Member detail page
+
+A member's detail page carries the write actions that used to be the
+`doorman members …` CLI. **Resend welcome email** (reset the Google password
+and re-send the welcome message) works for any member — manual or Wix-managed —
+and shows only once a Google account exists; resetting a password and
+re-sending an email doesn't touch status or the entitlement diff, so it's safe
+regardless of how the member is managed. **Edit** (name/personal email),
+**Deprovision**/**Reactivate** (hand-suspend or restore Google + UniFi access,
+bypassing the entitlement diff), and **Delete** (remove the row without
+touching Google/UniFi) are manual-member-only (`managed_by=manual`, created via
+**Add manual member**): a Wix-managed member has no equivalent hand-operated
+suspend/reactivate — Wix drives their status through the entitlement diff
+instead, and there's no local name/email to edit. Each action is behind a
+confirmation prompt describing exactly what it will do.
+
 ### Links page
 
 Accounts made before doorman existed (or by hand since) have no member row
@@ -155,12 +158,8 @@ see the proposals but not confirm them.
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
 HTTP Basic Auth) — a deliberately simple v1; see
 [#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned
-switch to Workspace-restricted Google OAuth. Aside from triggering reconcile
-passes from the Plan page and confirming links from the Links page, member-level
-mutations (suspend/reactivate/resend-welcome/etc.) stay in the CLI for now — see
-[#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21) for planned
-write actions. Run it behind a reverse proxy or on a trusted LAN/VPN; it serves
-plain HTTP.
+switch to Workspace-restricted Google OAuth. Run it behind a reverse proxy or on
+a trusted LAN/VPN; it serves plain HTTP.
 
 ```sh
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
@@ -187,9 +186,8 @@ its own Problems, rather than left orphaned-active with no sponsor.
 
 A family dependent is created by confirming a **family match** on the Links page
 (existing accounts that predate doorman or were made by hand) — see
-[Links page](#links-page) above. There is deliberately no CLI path for this (see
-[CLI scope](#cli) above); provisioning a *brand-new* dependent — someone who
-doesn't yet exist in Google/UniFi at all — is also out of scope: only
+[Links page](#links-page) above. Provisioning a *brand-new* dependent — someone
+who doesn't yet exist in Google/UniFi at all — is out of scope: only
 pre-existing accounts can be adopted as a dependent, the same constraint the
 email/name tiers place on ordinary members.
 

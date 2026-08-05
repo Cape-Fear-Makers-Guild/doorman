@@ -72,6 +72,9 @@ type Reconciler interface {
 	// DeleteManualMember permanently removes a manual member's row, without
 	// touching Google/UniFi (see /members/{id}/delete).
 	DeleteManualMember(ctx context.Context, id string) error
+	// ResendWelcome resets a member's Google password and re-sends the welcome
+	// email on demand (any managed_by — see /members/{id}/resend-welcome).
+	ResendWelcome(ctx context.Context, id string) error
 }
 
 // Server serves the dashboard.
@@ -102,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /members/{id}/deprovision", s.handleDeprovisionManualMember)
 	mux.HandleFunc("POST /members/{id}/reactivate", s.handleReactivateManualMember)
 	mux.HandleFunc("POST /members/{id}/delete", s.handleDeleteManualMember)
+	mux.HandleFunc("POST /members/{id}/resend-welcome", s.handleResendWelcomeMember)
 	mux.HandleFunc("GET /problems", s.handleProblems)
 	mux.HandleFunc("GET /links", s.handleLinks)
 	mux.HandleFunc("POST /links/apply", s.handleLinkApply)

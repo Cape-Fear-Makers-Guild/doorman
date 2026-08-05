@@ -34,6 +34,17 @@ func (s *Server) lookupManualMember(w http.ResponseWriter, r *http.Request, id s
 	return m, true
 }
 
+// lookupMember fetches a member by ID (any managed_by). It writes a 404
+// itself and returns ok=false when the caller should stop.
+func (s *Server) lookupMember(w http.ResponseWriter, r *http.Request, id string) (m *domain.Member, ok bool) {
+	m, err := s.store.GetByID(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	return m, true
+}
+
 // handleNewMemberForm serves the "add manual member" form. It 404s in
 // dashboard-only (read-only) mode, same as any other page this process can't
 // act on.
@@ -174,7 +185,22 @@ func (s *Server) handleDeleteManualMember(w http.ResponseWriter, r *http.Request
 	s.manualMemberAction(w, r, s.reconciler.DeleteManualMember, "/members")
 }
 
-// manualMemberAction is the shared body for the three no-payload manual
+// handleResendWelcomeMember resets the member's Google password and re-sends
+// the welcome email. Unlike the other member-detail actions, this isn't
+// manual-only — it applies to any managed_by (see reconcile.Engine.ResendWelcome).
+func (s *Server) handleResendWelcomeMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	id := r.PathValue("id")
+	if _, ok := s.lookupMember(w, r, id); !ok {
+		return
+	}
+	s.memberAction(w, r, id, s.reconciler.ResendWelcome, "/members/"+id)
+}
+
+// manualMemberAction is the shared body for the manual-only, no-payload
 // member actions (deprovision/reactivate/delete), called only once the
 // caller has confirmed s.reconciler is non-nil: validate the target is
 // manual-managed, run the action, then redirect.
@@ -183,6 +209,14 @@ func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, acti
 	if _, ok := s.lookupManualMember(w, r, id); !ok {
 		return
 	}
+	s.memberAction(w, r, id, action, redirectTo)
+}
+
+// memberAction runs a no-payload id-keyed action and redirects on success,
+// mapping reconcile.ErrLinkBusy to 409. Shared by manualMemberAction and
+// handleResendWelcomeMember, which each look up (and authorize) the target
+// row differently before calling this.
+func (s *Server) memberAction(w http.ResponseWriter, r *http.Request, id string, action func(ctx context.Context, id string) error, redirectTo string) {
 	if err := action(r.Context(), id); err != nil {
 		if errors.Is(err, reconcile.ErrLinkBusy) {
 			http.Error(w, err.Error(), http.StatusConflict)

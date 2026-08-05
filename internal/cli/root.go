@@ -65,7 +65,6 @@ func newRootCmd() (*cobra.Command, *app) {
 	root.AddCommand(
 		a.runCmd(),
 		a.reconcileOnceCmd(),
-		a.membersCmd(),
 		a.doctorCmd(),
 		a.serveCmd(),
 	)

@@ -17,6 +17,12 @@ func newManualTestEngine() (*Engine, *fakeDir, *fakeDoor, store.Store) {
 	return eng, dir, door, st
 }
 
+func newManualTestEngineWithMail() (*Engine, *fakeDir, *fakeMail, store.Store) {
+	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, dir, mail, &fakeDoor{}, st)
+	return eng, dir, mail, st
+}
+
 func mustProvisionManual(t *testing.T, eng *Engine) *domain.Member {
 	t.Helper()
 	m, err := eng.ProvisionManual(context.Background(), ManualOptions{
@@ -160,6 +166,44 @@ func TestDeprovisionReactivateDelete_RejectNonManual(t *testing.T) {
 	}
 }
 
+func TestResendWelcome_ResetsPasswordAndSendsEmail(t *testing.T) {
+	eng, dir, mail, _ := newManualTestEngineWithMail()
+	m := mustProvisionManual(t, eng)
+
+	if err := eng.ResendWelcome(context.Background(), m.ID); err != nil {
+		t.Fatalf("ResendWelcome: %v", err)
+	}
+	if len(dir.pwReset) != 1 || dir.pwReset[0] != m.GoogleEmail {
+		t.Errorf("dir.pwReset = %v, want [%s]", dir.pwReset, m.GoogleEmail)
+	}
+	// mustProvisionManual already sends the initial welcome email; resend adds a second.
+	if len(mail.sent) != 2 || mail.sent[1] != m.PersonalEmail {
+		t.Errorf("mail.sent = %v, want a second send to [%s]", mail.sent, m.PersonalEmail)
+	}
+}
+
+func TestResendWelcome_WorksForNonManual(t *testing.T) {
+	// Unlike edit/deprovision/reactivate/delete, resend-welcome isn't
+	// manual-only: it doesn't touch status or the entitlement diff.
+	eng, dir, mail, st := newManualTestEngineWithMail()
+	row := &domain.Member{
+		GoogleEmail: "wix@cfmakers.com", PersonalEmail: "wix-personal@example.com",
+		FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(context.Background(), row); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ResendWelcome(context.Background(), row.ID); err != nil {
+		t.Fatalf("ResendWelcome on a Wix-managed row: %v", err)
+	}
+	if len(dir.pwReset) != 1 || dir.pwReset[0] != row.GoogleEmail {
+		t.Errorf("dir.pwReset = %v, want [%s]", dir.pwReset, row.GoogleEmail)
+	}
+	if len(mail.sent) != 1 || mail.sent[0] != row.PersonalEmail {
+		t.Errorf("mail.sent = %v, want [%s]", mail.sent, row.PersonalEmail)
+	}
+}
+
 func TestManualOps_UnknownID(t *testing.T) {
 	eng, _, _, _ := newManualTestEngine()
 	if _, err := eng.UpdateManual(context.Background(), "nope", ManualUpdateOptions{First: "A", Last: "B"}); err == nil {
@@ -172,6 +216,9 @@ func TestManualOps_UnknownID(t *testing.T) {
 		t.Error("expected error for unknown id")
 	}
 	if err := eng.DeleteManual(context.Background(), "nope"); err == nil {
+		t.Error("expected error for unknown id")
+	}
+	if err := eng.ResendWelcome(context.Background(), "nope"); err == nil {
 		t.Error("expected error for unknown id")
 	}
 }

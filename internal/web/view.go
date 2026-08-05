@@ -249,6 +249,10 @@ func deleteConfirm(name string) string {
 		"their Google account or UniFi door access — deprovision them first if you want those removed too.", name)
 }
 
+func resendWelcomeConfirm(name string) string {
+	return fmt.Sprintf("Reset %s's Google password and re-send the welcome email to their personal address?", name)
+}
+
 // planActionOrder fixes the display order and heading for each action type.
 var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionProvision, "Provision new member"},

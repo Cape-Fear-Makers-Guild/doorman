@@ -105,8 +105,7 @@ func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOp
 
 // DeprovisionManual suspends a manual member's Google account and removes
 // UniFi door access, but leaves the member row in the store (status becomes
-// suspended). It's the ID-keyed, manual-only counterpart to SuspendByEmail —
-// the web dashboard works with member IDs, not emails.
+// suspended).
 func (e *Engine) DeprovisionManual(ctx context.Context, id string) error {
 	row, err := e.lookupManual(ctx, id)
 	if err != nil {
@@ -142,14 +141,24 @@ func (e *Engine) DeleteManual(ctx context.Context, id string) error {
 	return e.store.Delete(ctx, row.ID)
 }
 
-// lookupManual fetches a member by internal ID and rejects it if not
-// managed_by=manual, so edit/deprovision/reactivate/delete can't be used
-// against a Wix or family row.
-func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, error) {
+// lookupByID fetches a member by internal ID, wrapping store.ErrNotFound in a
+// message that names the id.
+func (e *Engine) lookupByID(ctx context.Context, id string) (*domain.Member, error) {
 	row, err := e.store.GetByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("no member with id %s", id)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// lookupManual fetches a member by internal ID and rejects it if not
+// managed_by=manual, so edit/deprovision/reactivate/delete can't be used
+// against a Wix or family row.
+func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -159,33 +168,13 @@ func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, e
 	return row, nil
 }
 
-// SuspendByEmail suspends a member (manual or Wix) by Google email, by hand.
-func (e *Engine) SuspendByEmail(ctx context.Context, email string) error {
-	row, err := e.lookupByEmail(ctx, email)
-	if err != nil {
-		return err
-	}
-	if !e.deprovision(ctx, row) {
-		return fmt.Errorf("suspend %s failed (see logs)", email)
-	}
-	return nil
-}
-
-// ReactivateByEmail reactivates a member by Google email, by hand.
-func (e *Engine) ReactivateByEmail(ctx context.Context, email string) error {
-	row, err := e.lookupByEmail(ctx, email)
-	if err != nil {
-		return err
-	}
-	if !e.reactivate(ctx, row) {
-		return fmt.Errorf("reactivate %s failed (see logs)", email)
-	}
-	return nil
-}
-
-// ResendWelcome resets the Google password and re-sends the welcome email on demand.
-func (e *Engine) ResendWelcome(ctx context.Context, email string) error {
-	row, err := e.lookupByEmail(ctx, email)
+// ResendWelcome resets a member's Google password and re-sends the welcome
+// email on demand. Unlike edit/deprovision/reactivate/delete, this isn't
+// manual-only: resetting a password and re-sending an email doesn't touch
+// status or the entitlement diff, so it's safe to offer for a Wix-managed
+// member too.
+func (e *Engine) ResendWelcome(ctx context.Context, id string) error {
+	row, err := e.lookupByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -194,18 +183,7 @@ func (e *Engine) ResendWelcome(ctx context.Context, email string) error {
 		return fmt.Errorf("reset password: %w", err)
 	}
 	if !e.sendWelcome(ctx, row, row.GoogleEmail, fresh) {
-		return fmt.Errorf("resend welcome to %s failed (see logs)", email)
+		return fmt.Errorf("resend welcome to %s failed (see logs)", row.GoogleEmail)
 	}
 	return nil
-}
-
-func (e *Engine) lookupByEmail(ctx context.Context, email string) (*domain.Member, error) {
-	row, err := e.store.GetByEmail(ctx, email)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("no member with email %s", email)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
 }

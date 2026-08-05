@@ -180,3 +180,14 @@ func (r *Runner) DeleteManualMember(ctx context.Context, id string) error {
 	defer r.mu.Unlock()
 	return r.engine.DeleteManual(ctx, id)
 }
+
+// ResendWelcome resets a member's Google password and re-sends the welcome
+// email on demand (any managed_by), serialized against reconcile passes the
+// same way Link is.
+func (r *Runner) ResendWelcome(ctx context.Context, id string) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.ResendWelcome(ctx, id)
+}

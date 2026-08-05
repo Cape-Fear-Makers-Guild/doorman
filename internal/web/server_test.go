@@ -43,6 +43,8 @@ type fakeReconciler struct {
 	reactivErr   error
 	deletes      []string
 	deleteErr    error
+	resends      []string
+	resendErr    error
 }
 
 type manualUpdateCall struct {
@@ -100,6 +102,16 @@ func (f *fakeReconciler) DeleteManualMember(_ context.Context, id string) error 
 		return f.deleteErr
 	}
 	f.deletes = append(f.deletes, id)
+	return nil
+}
+
+func (f *fakeReconciler) ResendWelcome(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.resendErr != nil {
+		return f.resendErr
+	}
+	f.resends = append(f.resends, id)
 	return nil
 }
 

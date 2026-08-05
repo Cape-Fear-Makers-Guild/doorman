@@ -68,7 +68,7 @@ func TestNewRootCmd_Wiring(t *testing.T) {
 		t.Error("root should silence usage and errors")
 	}
 	want := map[string]bool{
-		"run": false, "reconcile-once": false, "members": false,
+		"run": false, "reconcile-once": false,
 		"doctor": false, "serve": false,
 	}
 	for _, c := range root.Commands() {
