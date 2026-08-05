@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package web serves the read-only member dashboard: cross-system status
-// (Wix/Google/UniFi) and flagged problems, formatted for a browser. It only ever
-// reads from store.Store — it never calls Wix, Google, or UniFi itself. That data
-// is cached by the reconcile engine's snapshot step (internal/reconcile) every
-// pass, so the dashboard process needs no third-party credentials at all.
+// (Wix/Google/UniFi) and flagged problems, formatted for a browser. It never
+// calls Wix, Google, or UniFi itself — that data is cached by the reconcile
+// engine's snapshot step (internal/reconcile) every pass, so the dashboard
+// process needs no third-party credentials at all. It otherwise only reads
+// from store.Store, with one exception: it appends an audit_log row (via
+// store.Store.RecordAuditEntry) for every mutation it drives, recording who
+// used the dashboard's write actions and when (see audit.go).
 package web
 
 import (
@@ -13,6 +16,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"embed"
+	"log/slog"
 	"net/http"
 
 	"github.com/a-h/templ"
@@ -82,12 +86,18 @@ type Server struct {
 	store      store.Store
 	cfg        Config
 	reconciler Reconciler // nil when serving read-only with no credentials
+	log        *slog.Logger
 }
 
 // New builds a Server. reconciler may be nil: the dashboard then serves read-only
-// off the cached data with the /plan trigger buttons hidden.
-func New(st store.Store, cfg Config, reconciler Reconciler) (*Server, error) {
-	return &Server{store: st, cfg: cfg, reconciler: reconciler}, nil
+// off the cached data with the /plan trigger buttons hidden. A nil log defaults
+// to slog.Default(); it's used only to report a failed audit-log write (see
+// audit.go), never to fail the mutation that triggered it.
+func New(st store.Store, cfg Config, reconciler Reconciler, log *slog.Logger) (*Server, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Server{store: st, cfg: cfg, reconciler: reconciler, log: log}, nil
 }
 
 // Handler returns the auth-wrapped HTTP handler.
@@ -115,6 +125,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
 	mux.HandleFunc("POST /plan/check", s.handlePlanCheck)
 	mux.HandleFunc("POST /plan/reconcile", s.handlePlanReconcile)
+	mux.HandleFunc("GET /audit", s.handleAudit)
 	mux.HandleFunc("GET /styleguide", s.handleStyleGuide)
 	mux.Handle("GET /static/", staticHandler())
 	return s.basicAuth(mux)

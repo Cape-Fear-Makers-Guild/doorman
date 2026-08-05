@@ -29,6 +29,7 @@ type fakeReconciler struct {
 	familyErr   error
 	running     atomic.Bool
 	apply       atomic.Bool
+	triggerNoop bool // when true, Trigger reports it started nothing (a pass was already in flight)
 
 	// manual member calls/errors — one slice/err pair per Reconciler method,
 	// mirroring the links/linkErr pattern above.
@@ -167,7 +168,7 @@ func (f *fakeReconciler) Trigger(apply bool) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.triggers = append(f.triggers, apply)
-	return true
+	return !f.triggerNoop
 }
 func (f *fakeReconciler) Running() bool { return f.running.Load() }
 func (f *fakeReconciler) calls() []bool {
@@ -186,7 +187,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *store.Memory) {
 func newTestServerWith(t *testing.T, reconciler Reconciler) (*httptest.Server, *store.Memory) {
 	t.Helper()
 	st := store.NewMemory()
-	srv, err := New(st, Config{Username: "admin", Password: "secret"}, reconciler)
+	srv, err := New(st, Config{Username: "admin", Password: "secret"}, reconciler, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -260,7 +261,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		return resp
 	}
 
-	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/links", "/plan", "/styleguide"} {
+	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/links", "/plan", "/audit", "/styleguide"} {
 		resp := get(path)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -365,7 +366,7 @@ func TestPlanPageReadOnlyWithoutReconciler(t *testing.T) {
 // with the right apply flag, returning the refreshed panel.
 func TestPlanPageTriggersReconciler(t *testing.T) {
 	fr := &fakeReconciler{}
-	ts, _ := newTestServerWith(t, fr)
+	ts, st := newTestServerWith(t, fr)
 	do := func(method, path string) (*http.Response, string) {
 		t.Helper()
 		req, _ := http.NewRequest(method, ts.URL+path, nil)
@@ -402,4 +403,20 @@ func TestPlanPageTriggersReconciler(t *testing.T) {
 	if len(got) != 2 || got[0] != false || got[1] != true {
 		t.Errorf("trigger calls = %v, want [false true] (read-only then apply)", got)
 	}
+	// The read-only check isn't a mutation and shouldn't be audited; the full
+	// reconcile trigger should be.
+	assertOneAudit(t, st, "plan.reconcile", "", "admin")
+}
+
+// A trigger that starts nothing (a pass was already in flight) shouldn't be
+// audited — nothing new actually happened.
+func TestPlanPageReconcileTrigger_NoopNotAudited(t *testing.T) {
+	fr := &fakeReconciler{triggerNoop: true}
+	ts, st := newTestServerWith(t, fr)
+
+	status, _ := postForm(t, ts.URL, "/plan/reconcile", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	assertNoAudit(t, st)
 }

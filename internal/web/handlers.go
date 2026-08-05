@@ -187,6 +187,18 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, PlanPage(pv))
 }
 
+// auditEntryLimit caps how many audit_log rows the /audit page shows.
+const auditEntryLimit = 200
+
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
+	entries, err := s.store.ListAuditEntries(r.Context(), auditEntryLimit)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, AuditPage(entries))
+}
+
 func (s *Server) handlePlanPanel(w http.ResponseWriter, r *http.Request) {
 	pv, err := s.planData(r)
 	if err != nil {
@@ -244,7 +256,14 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, a
 		http.Error(w, "no reconcile credentials configured", http.StatusForbidden)
 		return
 	}
-	s.reconciler.Trigger(apply)
+	started := s.reconciler.Trigger(apply)
+	// Only a full (apply) pass is a mutation worth auditing; a read-only check
+	// changes nothing, and a no-op trigger (one was already running) didn't
+	// start anything new to record. What the applied pass actually did is
+	// already captured separately in reconcile_runs/planned_actions.
+	if started && apply {
+		s.recordAudit(r, "plan.reconcile", "", "triggered a full reconcile pass")
+	}
 	s.handlePlanPanel(w, r)
 }
 
@@ -371,11 +390,13 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.recordAudit(r, "link.apply", found.Wix.ExternalID, linkCandidateDetail(found))
 	} else {
 		if err := s.reconciler.LinkFamily(r.Context(), foundFamily.Request()); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		s.recordAudit(r, "link.apply", foundFamily.SponsorID, familyCandidateDetail(foundFamily))
 	}
 	// Re-render the list, now without the proposal just applied.
 	lv, err := s.linksData(r)
@@ -449,6 +470,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			result.Applied++
+			s.recordAudit(r, "link.apply_bulk", c.Wix.ExternalID, linkCandidateDetail(c))
 			continue
 		}
 		if fc, ok := byFamilyID[id]; ok {
@@ -457,6 +479,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			result.Applied++
+			s.recordAudit(r, "link.apply_bulk", fc.SponsorID, familyCandidateDetail(fc))
 			continue
 		}
 		staleCount++

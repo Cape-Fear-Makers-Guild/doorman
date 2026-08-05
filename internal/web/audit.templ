@@ -1,0 +1,38 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// AuditPage lists recent web-dashboard mutations: who did what, and when.
+// Strictly a historical record — no actions here mutate anything.
+templ AuditPage(entries []domain.AuditEntry) {
+	@layout("doorman — audit log", "audit") {
+		<h1>Audit log</h1>
+		<p class="muted">
+			Web-dashboard mutations: who did what, and when. "Who" is the shared
+			dashboard login until per-user sign-in lands.
+		</p>
+		<table class="sortable">
+			<thead>
+				<tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
+			</thead>
+			<tbody>
+				for _, e := range entries {
+					<tr>
+						<td>{ e.At.Local().Format("2006-01-02 15:04:05") }</td>
+						<td>{ e.Actor }</td>
+						<td><code>{ e.Action }</code></td>
+						<td>{ e.Detail }</td>
+					</tr>
+				}
+				if len(entries) == 0 {
+					<tr><td colspan="4" class="empty">none yet</td></tr>
+				}
+			</tbody>
+		</table>
+	}
+}

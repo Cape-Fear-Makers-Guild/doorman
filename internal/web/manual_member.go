@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -16,6 +17,14 @@ import (
 // readOnlyMessage is returned for POST mutations when this process doesn't
 // own the state database (nil reconciler) — same wording handleLinkApply uses.
 const readOnlyMessage = "this dashboard is read-only: it doesn't own the state database"
+
+// manualActionVerbs gives manualMemberAction's audit detail a readable verb
+// for each action code it's called with.
+var manualActionVerbs = map[string]string{
+	"member.deprovision": "deprovisioned",
+	"member.reactivate":  "reactivated",
+	"member.delete":      "deleted",
+}
 
 // lookupManualMember fetches a member by ID and confirms it's manual-managed,
 // so edit/deprovision/reactivate/delete can't be pointed at a Wix or family
@@ -93,6 +102,7 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
 		return
 	}
+	s.recordAudit(r, "member.create", member.ID, "created manual member "+memberLabel(member))
 	http.Redirect(w, r, "/members/"+member.ID, http.StatusSeeOther)
 }
 
@@ -139,7 +149,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
 		return
 	}
-	_, err := s.reconciler.UpdateManualMember(r.Context(), id, reconcile.ManualUpdateOptions{
+	updated, err := s.reconciler.UpdateManualMember(r.Context(), id, reconcile.ManualUpdateOptions{
 		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
 	})
 	if err != nil {
@@ -151,6 +161,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
 		return
 	}
+	s.recordAudit(r, "member.edit", id, "edited manual member "+memberLabel(updated))
 	http.Redirect(w, r, "/members/"+id, http.StatusSeeOther)
 }
 
@@ -161,7 +172,7 @@ func (s *Server) handleDeprovisionManualMember(w http.ResponseWriter, r *http.Re
 		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
-	s.manualMemberAction(w, r, s.reconciler.DeprovisionManualMember, "/members/"+r.PathValue("id"))
+	s.manualMemberAction(w, r, "member.deprovision", s.reconciler.DeprovisionManualMember, "/members/"+r.PathValue("id"))
 }
 
 // handleReactivateManualMember restores a deprovisioned member's Google/UniFi
@@ -171,7 +182,7 @@ func (s *Server) handleReactivateManualMember(w http.ResponseWriter, r *http.Req
 		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
-	s.manualMemberAction(w, r, s.reconciler.ReactivateManualMember, "/members/"+r.PathValue("id"))
+	s.manualMemberAction(w, r, "member.reactivate", s.reconciler.ReactivateManualMember, "/members/"+r.PathValue("id"))
 }
 
 // handleDeleteManualMember permanently removes the member's row without
@@ -182,7 +193,7 @@ func (s *Server) handleDeleteManualMember(w http.ResponseWriter, r *http.Request
 		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
-	s.manualMemberAction(w, r, s.reconciler.DeleteManualMember, "/members")
+	s.manualMemberAction(w, r, "member.delete", s.reconciler.DeleteManualMember, "/members")
 }
 
 // handleResendWelcomeMember resets the member's Google password and re-sends
@@ -194,29 +205,35 @@ func (s *Server) handleResendWelcomeMember(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	id := r.PathValue("id")
-	if _, ok := s.lookupMember(w, r, id); !ok {
+	m, ok := s.lookupMember(w, r, id)
+	if !ok {
 		return
 	}
-	s.memberAction(w, r, id, s.reconciler.ResendWelcome, "/members/"+id)
+	s.memberAction(w, r, id, s.reconciler.ResendWelcome, "member.resend_welcome",
+		"resent welcome email to "+memberLabel(m), "/members/"+id)
 }
 
 // manualMemberAction is the shared body for the manual-only, no-payload
 // member actions (deprovision/reactivate/delete), called only once the
 // caller has confirmed s.reconciler is non-nil: validate the target is
-// manual-managed, run the action, then redirect.
-func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, action func(ctx context.Context, id string) error, redirectTo string) {
+// manual-managed, run the action, then redirect. actionCode must be a key of
+// manualActionVerbs.
+func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, actionCode string, action func(ctx context.Context, id string) error, redirectTo string) {
 	id := r.PathValue("id")
-	if _, ok := s.lookupManualMember(w, r, id); !ok {
+	m, ok := s.lookupManualMember(w, r, id)
+	if !ok {
 		return
 	}
-	s.memberAction(w, r, id, action, redirectTo)
+	detail := fmt.Sprintf("%s manual member %s", manualActionVerbs[actionCode], memberLabel(m))
+	s.memberAction(w, r, id, action, actionCode, detail, redirectTo)
 }
 
 // memberAction runs a no-payload id-keyed action and redirects on success,
-// mapping reconcile.ErrLinkBusy to 409. Shared by manualMemberAction and
+// mapping reconcile.ErrLinkBusy to 409 and recording an audit_log entry once
+// the action has actually succeeded. Shared by manualMemberAction and
 // handleResendWelcomeMember, which each look up (and authorize) the target
 // row differently before calling this.
-func (s *Server) memberAction(w http.ResponseWriter, r *http.Request, id string, action func(ctx context.Context, id string) error, redirectTo string) {
+func (s *Server) memberAction(w http.ResponseWriter, r *http.Request, id string, action func(ctx context.Context, id string) error, actionCode, detail, redirectTo string) {
 	if err := action(r.Context(), id); err != nil {
 		if errors.Is(err, reconcile.ErrLinkBusy) {
 			http.Error(w, err.Error(), http.StatusConflict)
@@ -225,5 +242,6 @@ func (s *Server) memberAction(w http.ResponseWriter, r *http.Request, id string,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	s.recordAudit(r, actionCode, id, detail)
 	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
 }

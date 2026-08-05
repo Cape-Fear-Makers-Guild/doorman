@@ -205,8 +205,13 @@ func TestPagesRenderSortableTables(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RecordAuditEntry(ctx, domain.AuditEntry{
+		Actor: "admin", Action: "member.create", TargetID: m.ID, Detail: "created manual member Cy Case",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
-	for _, path := range []string{"/members", "/", "/plan", "/problems", "/styleguide"} {
+	for _, path := range []string{"/members", "/", "/plan", "/problems", "/audit", "/styleguide"} {
 		status, body := getBody(t, ts.URL, path)
 		if status != http.StatusOK {
 			t.Fatalf("GET %s: status = %d, want 200", path, status)

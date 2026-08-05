@@ -80,6 +80,7 @@ func run() error {
 		{"problems", "/problems"},
 		{"links", "/links"},
 		{"plan", "/plan"},
+		{"audit", "/audit"},
 		{"styleguide", "/styleguide"},
 	}
 	if memberID != "" {

@@ -182,3 +182,16 @@ type PlannedAction struct {
 	Email       string
 	Reason      string // human-readable why
 }
+
+// AuditEntry records one web-dashboard mutation: who did it, what it was, and
+// when. Actor is the HTTP Basic Auth username — the only identity available
+// until per-user OAuth lands (see issue #20) — so today it's effectively "the
+// shared login" rather than a real individual.
+type AuditEntry struct {
+	ID       int64 // store-assigned; 0 until persisted
+	At       time.Time
+	Actor    string
+	Action   string // e.g. "member.create", "link.apply", "plan.reconcile"
+	TargetID string // member id or candidate id when applicable, else ""
+	Detail   string // human-readable summary of what happened
+}

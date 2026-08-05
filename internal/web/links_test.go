@@ -247,6 +247,7 @@ func TestHandleLinkApply_ForwardsTheProposal(t *testing.T) {
 	if calls[0] != want {
 		t.Errorf("link request = %+v, want %+v", calls[0], want)
 	}
+	assertOneAudit(t, st, "link.apply", "wix-jane", "admin")
 }
 
 func TestHandleLinkApply_NameMatchCarriesTheEmailFix(t *testing.T) {
@@ -263,6 +264,7 @@ func TestHandleLinkApply_NameMatchCarriesTheEmailFix(t *testing.T) {
 	if len(calls) != 1 || calls[0].UnifiEmailFix != "chris.ray@example.com" {
 		t.Errorf("link calls = %+v, want one carrying the personal email as the fix", calls)
 	}
+	assertOneAudit(t, st, "link.apply", "wix-chris", "admin")
 }
 
 // Read-only mode still links what needs no third-party call, but not the tier
@@ -290,6 +292,8 @@ func TestHandleLinkApply_NameMatchNeedsApplyMode(t *testing.T) {
 	if !strings.Contains(page, "disabled") {
 		t.Error("expected a disabled Link button for the name match")
 	}
+	// Only the successful email-match apply should have been audited.
+	assertOneAudit(t, st, "link.apply", "wix-jane", "admin")
 }
 
 // A dashboard-only deployment reads a database another process owns and holds the
@@ -305,6 +309,7 @@ func TestHandleLinkApply_ForbiddenWithoutReconciler(t *testing.T) {
 	if _, body := getBody(t, ts.URL, "/links"); !strings.Contains(body, "not apply them") {
 		t.Error("read-only viewer should be told it can't apply proposals")
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleLinkApply_RejectsStaleAndMissingIDs(t *testing.T) {
@@ -322,6 +327,7 @@ func TestHandleLinkApply_RejectsStaleAndMissingIDs(t *testing.T) {
 	if calls := fr.linkCalls(); len(calls) != 0 {
 		t.Errorf("rejected posts still reached the engine: %+v", calls)
 	}
+	assertNoAudit(t, st)
 }
 
 // A pass holds the runner's lock for its whole duration; the link would block the
@@ -340,6 +346,7 @@ func TestHandleLinkApply_RefusedWhileAPassRuns(t *testing.T) {
 	if calls := fr.linkCalls(); len(calls) != 0 {
 		t.Errorf("link reached the engine mid-pass: %+v", calls)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleLinkApplyBulk_AppliesEveryValidSelection(t *testing.T) {
@@ -359,6 +366,18 @@ func TestHandleLinkApplyBulk_AppliesEveryValidSelection(t *testing.T) {
 	}
 	if !strings.Contains(body, "Linked 2.") {
 		t.Errorf("body missing bulk summary: %s", body)
+	}
+	entries, err := st.ListAuditEntries(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("audit entries = %d, want 2: %+v", len(entries), entries)
+	}
+	for _, e := range entries {
+		if e.Action != "link.apply_bulk" || e.Actor != "admin" {
+			t.Errorf("audit entry = %+v, want action=link.apply_bulk actor=admin", e)
+		}
 	}
 }
 
@@ -384,6 +403,7 @@ func TestHandleLinkApplyBulk_ContinuesPastAStaleID(t *testing.T) {
 			t.Errorf("body missing %q: %s", want, body)
 		}
 	}
+	assertOneAudit(t, st, "link.apply_bulk", "wix-jane", "admin")
 }
 
 // A name match selected without apply mode is skipped with a reason, same as
@@ -408,6 +428,7 @@ func TestHandleLinkApplyBulk_SkipsNameMatchWithoutApplyMode(t *testing.T) {
 			t.Errorf("body missing %q: %s", want, body)
 		}
 	}
+	assertOneAudit(t, st, "link.apply_bulk", "wix-jane", "admin")
 }
 
 // An error from the engine itself (not a stale id, not a mode gate) is
@@ -428,6 +449,7 @@ func TestHandleLinkApplyBulk_ReportsEngineErrorsPerCandidate(t *testing.T) {
 			t.Errorf("body missing %q: %s", want, body)
 		}
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleLinkApplyBulk_ForbiddenWithoutReconciler(t *testing.T) {
@@ -438,6 +460,7 @@ func TestHandleLinkApplyBulk_ForbiddenWithoutReconciler(t *testing.T) {
 	if status, _ := postForm(t, ts.URL, "/links/apply-bulk", url.Values{"candidate_id": {id}}); status != http.StatusForbidden {
 		t.Errorf("status = %d, want 403", status)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleLinkApplyBulk_RefusedWhileAPassRuns(t *testing.T) {
@@ -454,6 +477,7 @@ func TestHandleLinkApplyBulk_RefusedWhileAPassRuns(t *testing.T) {
 	if calls := fr.linkCalls(); len(calls) != 0 {
 		t.Errorf("link reached the engine while a pass was running: %+v", calls)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
@@ -465,6 +489,7 @@ func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
 	if status, _ := postForm(t, ts.URL, "/links/apply-bulk", url.Values{}); status != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", status)
 	}
+	assertNoAudit(t, st)
 }
 
 // seedFamilyMatch writes an existing Wix-managed sponsor member plus a UniFi
@@ -542,6 +567,7 @@ func TestHandleLinkApply_ConfirmsFamilyCandidate(t *testing.T) {
 	if calls[0].SponsorID != sponsorID || calls[0].UnifiUserID != "u-bao" {
 		t.Errorf("call = %+v, want sponsor %s and unifi u-bao", calls[0], sponsorID)
 	}
+	assertOneAudit(t, st, "link.apply", sponsorID, "admin")
 }
 
 func TestHandleLinkApply_StaleFamilyCandidateRejected(t *testing.T) {
@@ -554,4 +580,5 @@ func TestHandleLinkApply_StaleFamilyCandidateRejected(t *testing.T) {
 	if status != http.StatusConflict {
 		t.Errorf("status = %d, want 409", status)
 	}
+	assertNoAudit(t, st)
 }

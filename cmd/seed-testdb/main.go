@@ -499,7 +499,27 @@ func seed(dbPath, fixturePath string) error {
 		}
 	}
 
-	fmt.Printf("seeded %s: %d members, %d unmatched entries, %d reconcile runs, %d pending actions\n",
-		dbPath, len(statuses), len(unmatched), len(runs), len(pending))
+	// A handful of dashboard-mutation audit entries (issue #71), covering most
+	// of the action codes recordAudit emits, so the /audit page renders
+	// meaningfully for screenshots.
+	auditEntries := []domain.AuditEntry{
+		{At: now.Add(-26 * time.Hour), Actor: "admin", Action: "member.create", TargetID: manual.ID,
+			Detail: "created manual member Priya Shah <" + manual.PersonalEmail + ">"},
+		{At: now.Add(-5 * time.Hour), Actor: "admin", Action: "link.apply", TargetID: "wix-erin",
+			Detail: "linked Wix member Erin Johanssen (email tier)"},
+		{At: now.Add(-3 * time.Hour), Actor: "admin", Action: "member.resend_welcome", TargetID: "seed-jae",
+			Detail: "resent welcome email to Jae Park <jpark@" + orgDomain + ">"},
+		{At: now.Add(-90 * time.Minute), Actor: "admin", Action: "member.deprovision", TargetID: "seed-felix",
+			Detail: "deprovisioned manual member Felix Ito <fito@" + orgDomain + ">"},
+		{At: now.Add(-20 * time.Minute), Actor: "admin", Action: "plan.reconcile", Detail: "triggered a full reconcile pass"},
+	}
+	for _, e := range auditEntries {
+		if err := st.RecordAuditEntry(ctx, e); err != nil {
+			return fmt.Errorf("record audit entry: %w", err)
+		}
+	}
+
+	fmt.Printf("seeded %s: %d members, %d unmatched entries, %d reconcile runs, %d pending actions, %d audit entries\n",
+		dbPath, len(statuses), len(unmatched), len(runs), len(pending), len(auditEntries))
 	return nil
 }

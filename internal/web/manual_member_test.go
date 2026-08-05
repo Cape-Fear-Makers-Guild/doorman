@@ -28,6 +28,39 @@ func seedManualMember(t *testing.T, st *store.Memory, status string) *domain.Mem
 	return m
 }
 
+// assertOneAudit fails the test unless exactly one audit_log entry with the
+// given action/target/actor was recorded.
+func assertOneAudit(t *testing.T, st *store.Memory, action, targetID, actor string) {
+	t.Helper()
+	entries, err := st.ListAuditEntries(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("audit entries = %d, want 1: %+v", len(entries), entries)
+	}
+	e := entries[0]
+	if e.Action != action || e.TargetID != targetID || e.Actor != actor {
+		t.Errorf("audit entry = %+v, want action=%q target=%q actor=%q", e, action, targetID, actor)
+	}
+	if e.Detail == "" {
+		t.Errorf("audit entry has no detail: %+v", e)
+	}
+}
+
+// assertNoAudit fails the test if any audit_log entry was recorded — used
+// after a rejected/failed mutation attempt.
+func assertNoAudit(t *testing.T, st *store.Memory) {
+	t.Helper()
+	entries, err := st.ListAuditEntries(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("audit entries = %+v, want none", entries)
+	}
+}
+
 func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
 	t.Helper()
 	m := &domain.Member{
@@ -45,7 +78,7 @@ func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
 
 func TestHandleCreateManualMember_Success(t *testing.T) {
 	fr := &fakeReconciler{}
-	ts, _ := newTestServerWith(t, fr)
+	ts, st := newTestServerWith(t, fr)
 
 	req, _ := http.NewRequest("POST", ts.URL+"/members/new", strings.NewReader(url.Values{
 		"first": {"Jane"}, "last": {"Doe"}, "personal_email": {"jane@personal.com"},
@@ -73,11 +106,12 @@ func TestHandleCreateManualMember_Success(t *testing.T) {
 	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || !got.WithGoogle || !got.WithUnifi {
 		t.Errorf("CreateManualMember called with %+v", got)
 	}
+	assertOneAudit(t, st, "member.create", "new-member-id", "admin")
 }
 
 func TestHandleCreateManualMember_ValidationError(t *testing.T) {
 	fr := &fakeReconciler{}
-	ts, _ := newTestServerWith(t, fr)
+	ts, st := newTestServerWith(t, fr)
 
 	status, body := postForm(t, ts.URL, "/members/new", url.Values{"first": {""}, "last": {"Doe"}})
 	if status != http.StatusBadRequest {
@@ -89,16 +123,18 @@ func TestHandleCreateManualMember_ValidationError(t *testing.T) {
 	if !strings.Contains(body, "first and last name are required") {
 		t.Errorf("body missing validation message: %s", body)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleCreateManualMember_BusyReconciler(t *testing.T) {
 	fr := &fakeReconciler{createErr: reconcile.ErrLinkBusy}
-	ts, _ := newTestServerWith(t, fr)
+	ts, st := newTestServerWith(t, fr)
 
 	status, _ := postForm(t, ts.URL, "/members/new", url.Values{"first": {"Jane"}, "last": {"Doe"}})
 	if status != http.StatusConflict {
 		t.Errorf("status = %d, want 409", status)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleCreateManualMember_NilReconciler(t *testing.T) {
@@ -132,6 +168,7 @@ func TestHandleUpdateManualMember_Success(t *testing.T) {
 	if len(calls) != 1 || calls[0].ID != m.ID || calls[0].Opt.First != "Janet" {
 		t.Errorf("updateCalls = %+v", calls)
 	}
+	assertOneAudit(t, st, "member.edit", m.ID, "admin")
 }
 
 func TestHandleEditMemberForm_RejectsNonManual(t *testing.T) {
@@ -180,6 +217,7 @@ func TestHandleDeprovisionManualMember_LeavesRowInPlace(t *testing.T) {
 	if _, err := st.GetByID(context.Background(), m.ID); err != nil {
 		t.Errorf("row should still exist after deprovision: %v", err)
 	}
+	assertOneAudit(t, st, "member.deprovision", m.ID, "admin")
 }
 
 func TestHandleReactivateManualMember(t *testing.T) {
@@ -194,6 +232,7 @@ func TestHandleReactivateManualMember(t *testing.T) {
 	if calls := fr.reactivates; len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("reactivates = %v, want [%s]", calls, m.ID)
 	}
+	assertOneAudit(t, st, "member.reactivate", m.ID, "admin")
 }
 
 func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
@@ -219,6 +258,7 @@ func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
 	}
 	// DeleteManualMember is a fake here (doesn't touch st), but the handler must
 	// still have found+authorized the manual row before calling it.
+	assertOneAudit(t, st, "member.delete", m.ID, "admin")
 }
 
 func TestHandleResendWelcomeManualMember(t *testing.T) {
@@ -233,6 +273,7 @@ func TestHandleResendWelcomeManualMember(t *testing.T) {
 	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("resends = %v, want [%s]", calls, m.ID)
 	}
+	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
 }
 
 func TestHandleResendWelcomeMember_WorksForWixMember(t *testing.T) {
@@ -248,6 +289,7 @@ func TestHandleResendWelcomeMember_WorksForWixMember(t *testing.T) {
 	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("resends = %v, want [%s]", calls, m.ID)
 	}
+	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
 }
 
 func TestHandleResendWelcomeMember_UnknownID(t *testing.T) {
@@ -282,6 +324,7 @@ func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
 	if status != http.StatusConflict {
 		t.Errorf("status = %d, want 409", status)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleResendWelcomeManualMember_BusyReconciler(t *testing.T) {
@@ -293,6 +336,7 @@ func TestHandleResendWelcomeManualMember_BusyReconciler(t *testing.T) {
 	if status != http.StatusConflict {
 		t.Errorf("status = %d, want 409", status)
 	}
+	assertNoAudit(t, st)
 }
 
 func TestHandleManualMemberActions_NilReconciler(t *testing.T) {
@@ -385,4 +429,3 @@ func TestMemberPage_WixMemberShowsOnlyResendWelcome(t *testing.T) {
 		}
 	}
 }
-

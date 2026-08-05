@@ -75,6 +75,13 @@ type Store interface {
 	// ListPlanActions returns the planned actions recorded for a specific pass.
 	ListPlanActions(ctx context.Context, runID int64) ([]domain.PlannedAction, error)
 
+	// RecordAuditEntry appends one audit-log row for a web-dashboard mutation.
+	// entry.At defaults to time.Now().UTC() if zero.
+	RecordAuditEntry(ctx context.Context, entry domain.AuditEntry) error
+	// ListAuditEntries returns the most recent audit-log rows, newest first,
+	// capped at limit.
+	ListAuditEntries(ctx context.Context, limit int) ([]domain.AuditEntry, error)
+
 	// Close releases any underlying resources.
 	Close() error
 }

@@ -14,13 +14,15 @@ import (
 
 // Memory is an in-memory Store for tests. It is safe for concurrent use.
 type Memory struct {
-	mu        sync.Mutex
-	rows      map[string]*domain.Member // keyed by ID
-	statuses  map[string]domain.MemberStatus
-	unmatched []domain.UnmatchedEntry
-	runs      []domain.ReconcileRun            // newest last; ID assigned on save
-	actions   map[int64][]domain.PlannedAction // keyed by run ID
-	nextRunID int64
+	mu          sync.Mutex
+	rows        map[string]*domain.Member // keyed by ID
+	statuses    map[string]domain.MemberStatus
+	unmatched   []domain.UnmatchedEntry
+	runs        []domain.ReconcileRun            // newest last; ID assigned on save
+	actions     map[int64][]domain.PlannedAction // keyed by run ID
+	nextRunID   int64
+	entries     []domain.AuditEntry // newest last; ID assigned on save
+	nextEntryID int64
 }
 
 // NewMemory returns an empty in-memory store.
@@ -212,6 +214,28 @@ func (s *Memory) ListPlanActions(_ context.Context, runID int64) ([]domain.Plann
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.PlannedAction(nil), s.actions[runID]...), nil
+}
+
+func (s *Memory) RecordAuditEntry(_ context.Context, entry domain.AuditEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextEntryID++
+	entry.ID = s.nextEntryID
+	if entry.At.IsZero() {
+		entry.At = time.Now()
+	}
+	s.entries = append(s.entries, entry)
+	return nil
+}
+
+func (s *Memory) ListAuditEntries(_ context.Context, limit int) ([]domain.AuditEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]domain.AuditEntry, 0, limit)
+	for i := len(s.entries) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, s.entries[i])
+	}
+	return out, nil
 }
 
 func (s *Memory) Close() error { return nil }

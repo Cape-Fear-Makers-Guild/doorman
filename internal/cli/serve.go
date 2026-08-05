@@ -69,7 +69,7 @@ func (a *app) serveCmd() *cobra.Command {
 			if d != nil {
 				reconciler = d.runner
 			}
-			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword}, reconciler)
+			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword}, reconciler, a.log)
 			if err != nil {
 				return err
 			}

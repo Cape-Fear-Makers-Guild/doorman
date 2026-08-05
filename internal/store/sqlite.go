@@ -448,6 +448,46 @@ func (s *SQLite) ListPlanActions(ctx context.Context, runID int64) ([]domain.Pla
 	return out, rows.Err()
 }
 
+func (s *SQLite) RecordAuditEntry(ctx context.Context, entry domain.AuditEntry) error {
+	at := entry.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO audit_log (at, actor, action, target_id, detail)
+		VALUES (?,?,?,?,?)
+	`, at.UTC().Format(time.RFC3339), entry.Actor, entry.Action, entry.TargetID, entry.Detail)
+	if err != nil {
+		return fmt.Errorf("insert audit_log: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLite) ListAuditEntries(ctx context.Context, limit int) ([]domain.AuditEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, at, actor, action, target_id, detail
+		FROM audit_log ORDER BY id DESC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []domain.AuditEntry
+	for rows.Next() {
+		var (
+			e  domain.AuditEntry
+			at string
+		)
+		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.Action, &e.TargetID, &e.Detail); err != nil {
+			return nil, err
+		}
+		e.At, _ = time.Parse(time.RFC3339, at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
 // --- scanning helpers ---
 
 type scanner interface{ Scan(dest ...any) error }

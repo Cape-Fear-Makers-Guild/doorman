@@ -391,3 +391,41 @@ func TestSQLite_UnmatchedEntriesRoundTrip(t *testing.T) {
 		t.Errorf("ListUnmatched after empty snapshot = %+v, %v; want empty", got, err)
 	}
 }
+
+func TestSQLite_RecordAndListAuditEntries(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	if err := s.RecordAuditEntry(ctx, domain.AuditEntry{
+		Actor: "admin", Action: "member.create", TargetID: "m-1", Detail: "created manual member Jane Doe",
+	}); err != nil {
+		t.Fatalf("RecordAuditEntry: %v", err)
+	}
+	if err := s.RecordAuditEntry(ctx, domain.AuditEntry{
+		Actor: "admin", Action: "member.delete", TargetID: "m-2", Detail: "deleted manual member John Roe",
+	}); err != nil {
+		t.Fatalf("RecordAuditEntry: %v", err)
+	}
+
+	got, err := s.ListAuditEntries(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("entries = %d, want 2", len(got))
+	}
+	// Newest first.
+	if got[0].Action != "member.delete" || got[0].TargetID != "m-2" {
+		t.Errorf("got[0] = %+v, want the member.delete entry", got[0])
+	}
+	if got[1].Action != "member.create" || got[1].TargetID != "m-1" || got[1].Actor != "admin" {
+		t.Errorf("got[1] = %+v, want the member.create entry", got[1])
+	}
+	if got[0].ID == 0 || got[0].At.IsZero() {
+		t.Errorf("ID/At not populated: %+v", got[0])
+	}
+
+	if got, err := s.ListAuditEntries(ctx, 1); err != nil || len(got) != 1 {
+		t.Errorf("ListAuditEntries limit=1 = %+v, %v; want 1 entry", got, err)
+	}
+}
