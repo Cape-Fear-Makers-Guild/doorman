@@ -14,17 +14,29 @@ import (
 	admin "google.golang.org/api/admin/directory/v1"
 )
 
+// nameFix is a Wix-managed member row whose stored name disagrees with its
+// current Wix contact name — ReconcileOnce plans (and, when applying, persists)
+// an ActionUpdateName for these; snapshot itself never writes to a member row.
+type nameFix struct {
+	row                 *domain.Member
+	firstName, lastName string
+}
+
 // snapshot rebuilds the cached cross-system status the web dashboard reads:
 // per-member live status (member_status) and entries with no correlating member
 // row at all (unmatched_entries). It makes no mutating calls to Wix, Google, or
-// UniFi — so a failure here is logged and counted but never aborts the reconcile
-// pass. It returns the resolved Wix members keyed by id (used to enrich
-// provision-action labels back in ReconcileOnce), which may be nil if resolution
-// or a later step failed, plus the entitled, active rows whose UniFi door user
-// has drifted inactive (used by ReconcileOnce to plan reactivating them).
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, sum *Summary) (map[string]audit.WixMember, []*domain.Member) {
+// UniFi, and writes nothing to a member row itself — so a failure here is
+// logged and counted but never aborts the reconcile pass. It returns the
+// resolved Wix members keyed by id (used to enrich provision-action labels
+// back in ReconcileOnce), which may be nil if resolution or a later step
+// failed, the entitled, active rows whose UniFi door user has drifted inactive
+// (used by ReconcileOnce to plan reactivating them), and Wix-managed rows
+// whose stored name disagrees with their current Wix contact name (used by
+// ReconcileOnce to plan/apply an ActionUpdateName).
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
+	var nameFixes []nameFix
 
 	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
 		return IsEntitled(o, now)
@@ -32,7 +44,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	if err != nil {
 		e.log.Error("snapshot: resolve wix members failed", "err", err)
 		sum.Errors++
-		return nil, nil
+		return nil, nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -65,7 +77,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	if err != nil {
 		e.log.Error("snapshot: list google users failed", "err", err)
 		sum.Errors++
-		return byWixID, nil
+		return byWixID, nil, nil
 	}
 	// googleIdentity carries what an orphan entry needs to be linkable: the
 	// immutable Directory id and the split name.
@@ -102,7 +114,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	if err != nil {
 		e.log.Error("snapshot: list members failed", "err", err)
 		sum.Errors++
-		return byWixID, nil
+		return byWixID, nil, nil
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -153,6 +165,15 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			}
 			if wm, ok := byWixID[row.WixMemberID]; ok {
 				st.WixPlanName = wm.PlanName
+				// Wix is the source of truth for name; a row only ever gets its
+				// name at link/provision time (see LinkAccounts, provisionNew), so
+				// a later edit in Wix — or a link made before the contact had a
+				// name at all — needs this to ever catch up.
+				if wm.FirstName != "" || wm.LastName != "" {
+					if wm.FirstName != row.FirstName || wm.LastName != row.LastName {
+						nameFixes = append(nameFixes, nameFix{row: row, firstName: wm.FirstName, lastName: wm.LastName})
+					}
+				}
 			}
 			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
 				problems = append(problems, "unentitled_still_active")
@@ -258,5 +279,5 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		e.log.Error("snapshot: save failed", "err", err)
 		sum.Errors++
 	}
-	return byWixID, driftFixes
+	return byWixID, driftFixes, nameFixes
 }

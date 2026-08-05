@@ -259,6 +259,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionReactivate, "Reactivate member"},
 	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
+	{domain.ActionUpdateName, "Update name from Wix"},
 	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
 	{domain.ActionResendWelcome, "Resend welcome email"},
 }
@@ -360,6 +361,16 @@ func wixBadge(v memberView) (class, text string) {
 		}
 	}
 	return "ok", "active"
+}
+
+// displayEmail is the members table's Email column: the Google email if one's
+// provisioned, otherwise the Wix personal email — so link-only members (no
+// Google account) don't render blank.
+func displayEmail(m *domain.Member) string {
+	if m.GoogleEmail != "" {
+		return m.GoogleEmail
+	}
+	return m.PersonalEmail
 }
 
 func googleBadge(v memberView) (class, text string) {

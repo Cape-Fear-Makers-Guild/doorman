@@ -5,7 +5,7 @@ package web
 
 import "strconv"
 
-templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup) {
+templ ProblemsPage(memberGroups []problemGroup, noNameEntries []memberProblemEntry, unmatchedGroups []unmatchedGroup) {
 	@layout("doorman — problems", "problems") {
 		<h1>Problems</h1>
 
@@ -27,6 +27,30 @@ templ ProblemsPage(memberGroups []problemGroup, unmatchedGroups []unmatchedGroup
 			</table>
 		}
 		if len(memberGroups) == 0 {
+			<p class="empty">none</p>
+		}
+
+		<h2>No name on file ({ strconv.Itoa(len(noNameEntries)) })</h2>
+		<p class="muted">
+			Members with no first or last name in Wix — usually a link-only member
+			(see the Links page) whose Wix contact was never given a name. Not
+			something a reconcile pass can fix; the name has to be added on Wix.
+		</p>
+		if len(noNameEntries) > 0 {
+			<table class="sortable">
+				<thead>
+					<tr><th>Name</th><th>Email</th></tr>
+				</thead>
+				<tbody>
+					for _, e := range noNameEntries {
+						<tr>
+							<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>(no name)</a></td>
+							<td>{ e.Email }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		} else {
 			<p class="empty">none</p>
 		}
 

@@ -284,6 +284,32 @@ func seed(dbPath, fixturePath string) error {
 		SnapshotAt:   now,
 	})
 
+	// A link-only member (created via /links, not full Wix contact/order sync)
+	// whose Wix contact has no first/last name on file — demonstrates the
+	// problems page's "no name on file" section.
+	noName := &domain.Member{
+		WixMemberID:   "wix-noname",
+		UnifiUserID:   "uid-noname",
+		PersonalEmail: "unnamed.member@gmail.com",
+		ManagedBy:     domain.ManagedByWix,
+		Status:        domain.StatusMemberActive,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, noName); err != nil {
+		return fmt.Errorf("upsert no-name member: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID:       noName.ID,
+		WixOrderStatus: "ACTIVE",
+		WixPlanName:    "Maker Membership",
+		WixEntitled:    true,
+		UnifiExists:    true,
+		UnifiStatus:    "ACTIVE",
+		UnifiHasPolicy: true,
+		Problems:       []string{"missing_google_account"},
+		SnapshotAt:     now,
+	})
+
 	unmatched := []domain.UnmatchedEntry{
 		// A Google + UniFi orphan sharing Frank Mbeki's last name — the /links
 		// family-match tier proposes linking them as his dependent.
@@ -385,6 +411,7 @@ func seed(dbPath, fixturePath string) error {
 		{Type: domain.ActionProvision, WixMemberID: "wix-tara", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Reason: "entitled Wix member with no account yet"},
 		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
 		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
+		{Type: domain.ActionUpdateName, MemberID: noName.ID, Label: "Nadia Torres", Email: noName.PersonalEmail, Reason: `name changed in Wix: "(no name)" → "Nadia Torres"`},
 		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
 		{Type: domain.ActionResendWelcome, MemberID: "seed-hana", Label: "Hana Berg", Email: "hberg@" + orgDomain, Reason: "welcome email not yet delivered"},
 	}

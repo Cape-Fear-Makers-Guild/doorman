@@ -206,6 +206,64 @@ func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 	}
 }
 
+// TestSnapshot_SyncsNameFromWix covers the case a link-only member's Wix
+// contact had no name when it was linked (or was later corrected): a
+// read-only pass should plan an ActionUpdateName without touching the store,
+// and an applied pass should persist the new name onto the row.
+func TestSnapshot_SyncsNameFromWix(t *testing.T) {
+	ctx := context.Background()
+	newEngine := func() (*Engine, *store.Memory) {
+		st := store.NewMemory()
+		st.Upsert(ctx, &domain.Member{
+			WixMemberID: "wix-1", UnifiUserID: "uid-1", PersonalEmail: "unnamed@personal.com",
+			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+		})
+		dir := newFakeDir()
+		door := &fakeDoor{unifiUsers: []unifi.User{
+			{ID: "uid-1", Status: unifi.StatusActive, Email: "unnamed@personal.com", AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
+		}}
+		w := &fakeWix{
+			orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+			members: map[string]wix.Member{
+				"wix-1": {ID: "wix-1", FirstName: "Nadia", LastName: "Torres", LoginEmail: "unnamed@personal.com"},
+			},
+		}
+		return newTestEngine(w, dir, &fakeMail{}, door, st), st
+	}
+
+	t.Run("read-only pass plans the rename but leaves the row alone", func(t *testing.T) {
+		eng, st := newEngine()
+		sum, err := eng.ReconcileOnce(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row, err := st.GetByWixID(ctx, "wix-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.FirstName != "" || row.LastName != "" {
+			t.Errorf("read-only pass mutated the row: FirstName=%q LastName=%q", row.FirstName, row.LastName)
+		}
+		if sum.Errors != 0 {
+			t.Errorf("sum.Errors = %d, want 0", sum.Errors)
+		}
+	})
+
+	t.Run("applied pass persists the new name", func(t *testing.T) {
+		eng, st := newEngine()
+		if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		row, err := st.GetByWixID(ctx, "wix-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.FirstName != "Nadia" || row.LastName != "Torres" {
+			t.Errorf("row name = %q %q, want Nadia Torres", row.FirstName, row.LastName)
+		}
+	})
+}
+
 func containsStr(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

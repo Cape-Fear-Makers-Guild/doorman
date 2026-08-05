@@ -123,7 +123,7 @@ func (s *Server) handleMemberRows(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		filtered := views[:0:0]
 		for _, v := range views {
-			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Status.WixPlanName)
+			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Member.PersonalEmail + " " + v.Status.WixPlanName)
 			if strings.Contains(haystack, q) {
 				filtered = append(filtered, v)
 			}
@@ -556,6 +556,22 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		memberGroups = append(memberGroups, problemGroup{Label: problemLabelText[code], Entries: byCode[code]})
 	}
 
+	// Members with no first/last name on file — typically a Wix contact that
+	// was never given a name (e.g. link-only members adopted via /links; see
+	// reconcile.LinkAccounts), not something a reconcile pass can fix, so it's
+	// surfaced as its own section rather than a snapshot problem code.
+	var noNameEntries []memberProblemEntry
+	for _, m := range members {
+		if strings.TrimSpace(m.FirstName+m.LastName) != "" {
+			continue
+		}
+		email := m.GoogleEmail
+		if email == "" {
+			email = m.PersonalEmail
+		}
+		noNameEntries = append(noNameEntries, memberProblemEntry{ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: email})
+	}
+
 	unmatchedByCode := make(map[string][]domain.UnmatchedEntry)
 	for _, u := range unmatched {
 		if sponsored[u.ExternalID] {
@@ -568,5 +584,5 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		unmatchedGroups = append(unmatchedGroups, unmatchedGroup{Label: g.label, Entries: unmatchedByCode[g.code]})
 	}
 
-	s.render(w, r, ProblemsPage(memberGroups, unmatchedGroups))
+	s.render(w, r, ProblemsPage(memberGroups, noNameEntries, unmatchedGroups))
 }

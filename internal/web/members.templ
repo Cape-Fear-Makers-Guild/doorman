@@ -52,7 +52,7 @@ templ MemberRows(members []memberView, empty string) {
 					@badge("muted", "family")
 				}
 			</td>
-			<td>{ v.Member.GoogleEmail }</td>
+			<td>{ displayEmail(v.Member) }</td>
 			<td>{ v.Status.WixPlanName }</td>
 			<td>@badge(wixBadge(v))</td>
 			<td>@badge(googleBadge(v))</td>

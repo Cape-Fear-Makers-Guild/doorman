@@ -273,7 +273,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		e.log.Error("list unifi users failed", "err", err)
 		sum.Errors++
 	}
-	byWixID, driftFixes := e.snapshot(ctx, orders, unifiUsers, &sum)
+	byWixID, driftFixes, nameFixes := e.snapshot(ctx, orders, unifiUsers, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
@@ -291,6 +291,28 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 				sum.Errors++
 			} else {
 				sum.Reactivated++
+			}
+		}
+	}
+
+	// 6. sync name from Wix: a row's name is only ever set at link/provision
+	// time, so a later edit to the Wix contact — or a link made while the
+	// contact still had no name — otherwise never catches up (see nameFix).
+	for _, fix := range nameFixes {
+		oldName := strings.TrimSpace(fix.row.FirstName + " " + fix.row.LastName)
+		if oldName == "" {
+			oldName = "(no name)"
+		}
+		newName := strings.TrimSpace(fix.firstName + " " + fix.lastName)
+		action := planAction(domain.ActionUpdateName, fix.row, fmt.Sprintf("name changed in Wix: %q → %q", oldName, newName))
+		action.Label = newName
+		plan = append(plan, action)
+		if apply {
+			fix.row.FirstName = fix.firstName
+			fix.row.LastName = fix.lastName
+			if err := e.store.Upsert(ctx, fix.row); err != nil {
+				e.log.Error("update name from wix failed", "member_id", fix.row.ID, "err", err)
+				sum.Errors++
 			}
 		}
 	}
@@ -321,11 +343,15 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 
 // planAction builds a PlannedAction for an existing member row.
 func planAction(typ string, row *domain.Member, reason string) domain.PlannedAction {
+	email := row.GoogleEmail
+	if email == "" {
+		email = row.PersonalEmail
+	}
 	return domain.PlannedAction{
 		Type:     typ,
 		MemberID: row.ID,
 		Label:    strings.TrimSpace(row.FirstName + " " + row.LastName),
-		Email:    row.GoogleEmail,
+		Email:    email,
 		Reason:   reason,
 	}
 }

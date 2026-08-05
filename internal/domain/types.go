@@ -167,6 +167,7 @@ const (
 	ActionDeprovision   = "deprovision"
 	ActionResendWelcome = "resend_welcome"
 	ActionFixUnifiDrift = "fix_unifi_drift"
+	ActionUpdateName    = "update_name"
 )
 
 // PlannedAction is one intended mutation computed during a reconcile pass. On a
