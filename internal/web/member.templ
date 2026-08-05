@@ -13,6 +13,7 @@ templ MemberPage(v memberView) {
 	@layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
 		<h1>{ v.Member.FirstName } { v.Member.LastName }</h1>
 		<p class="muted">{ v.Member.ManagedBy } · { v.Member.Status } · created { v.Member.CreatedAt.Local().Format("2006-01-02") }</p>
+		@manualMemberActions(v)
 		<table>
 			<tr><th>Google email</th><td>{ v.Member.GoogleEmail }</td></tr>
 			<tr><th>Personal email</th><td>{ v.Member.PersonalEmail }</td></tr>
@@ -74,5 +75,44 @@ templ MemberPage(v memberView) {
 				}
 			</ul>
 		}
+	}
+}
+
+// manualMemberActions renders the Edit/Deprovision/Reactivate/Delete actions
+// for a manual member, only when this process can write (v.CanWrite) — the
+// dashboard-only (no credentials) build never shows them. Deprovision and
+// Reactivate are mutually exclusive by current status; Delete is always
+// offered, since it's independent of whether Google/UniFi access exists.
+//
+// These are plain HTML forms (full-page POST + redirect), not htmx: unlike
+// the Links page's in-place swaps, each action here ends by navigating to a
+// different page (the member detail page, or back to the list after a
+// delete), which is exactly what a normal form submission already does. The
+// confirm dialog is wired via a shared onsubmit handler (confirmManualAction,
+// below) rather than htmx's hx-confirm, since these aren't htmx requests.
+templ manualMemberActions(v memberView) {
+	if v.Member.ManagedBy == domain.ManagedByManual && v.CanWrite {
+		<div class="actions-bar">
+			<a href={ templ.URL("/members/" + v.Member.ID + "/edit") }>
+				<button type="button">Edit</button>
+			</a>
+			if v.Member.Status == domain.StatusMemberActive {
+				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/deprovision") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deprovisionConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
+					<button type="submit">Deprovision</button>
+				</form>
+			} else {
+				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/reactivate") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), reactivateConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
+					<button type="submit" class="primary">Reactivate</button>
+				</form>
+			}
+			<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/delete") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deleteConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
+				<button type="submit" class="danger">Delete</button>
+			</form>
+		</div>
+		<script>
+			function confirmManualAction(event, message) {
+				if (!confirm(message)) event.preventDefault();
+			}
+		</script>
 	}
 }

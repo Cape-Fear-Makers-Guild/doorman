@@ -83,6 +83,13 @@ func (s *Memory) Upsert(_ context.Context, m *domain.Member) error {
 	return nil
 }
 
+func (s *Memory) Delete(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.rows, id)
+	return nil
+}
+
 func (s *Memory) ListManagedActive(_ context.Context, managedBy string) ([]*domain.Member, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

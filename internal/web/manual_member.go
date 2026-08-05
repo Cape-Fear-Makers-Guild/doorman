@@ -1,0 +1,195 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
+)
+
+// readOnlyMessage is returned for POST mutations when this process doesn't
+// own the state database (nil reconciler) — same wording handleLinkApply uses.
+const readOnlyMessage = "this dashboard is read-only: it doesn't own the state database"
+
+// lookupManualMember fetches a member by ID and confirms it's manual-managed,
+// so edit/deprovision/reactivate/delete can't be pointed at a Wix or family
+// row. It writes the appropriate 404/403 response itself and returns ok=false
+// when the caller should stop.
+func (s *Server) lookupManualMember(w http.ResponseWriter, r *http.Request, id string) (m *domain.Member, ok bool) {
+	m, err := s.store.GetByID(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	if m.ManagedBy != domain.ManagedByManual {
+		http.Error(w, "this member isn't manually managed", http.StatusForbidden)
+		return nil, false
+	}
+	return m, true
+}
+
+// handleNewMemberForm serves the "add manual member" form. It 404s in
+// dashboard-only (read-only) mode, same as any other page this process can't
+// act on.
+func (s *Server) handleNewMemberForm(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, r, MemberFormPage(memberFormView{WithGoogle: true, WithUnifi: true}))
+}
+
+// handleCreateManualMember provisions a new manual member from the form
+// posted by handleNewMemberForm, wrapping reconcile.Engine.ProvisionManual
+// via the runner (see Reconciler.CreateManualMember).
+func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fv := memberFormView{
+		First:         strings.TrimSpace(r.FormValue("first")),
+		Last:          strings.TrimSpace(r.FormValue("last")),
+		PersonalEmail: strings.TrimSpace(r.FormValue("personal_email")),
+		WithGoogle:    r.FormValue("with_google") != "",
+		WithUnifi:     r.FormValue("with_unifi") != "",
+	}
+	if fv.First == "" || fv.Last == "" {
+		fv.Error = "first and last name are required"
+		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		return
+	}
+	member, err := s.reconciler.CreateManualMember(r.Context(), reconcile.ManualOptions{
+		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
+		WithGoogle: fv.WithGoogle, WithUnifi: fv.WithUnifi,
+	})
+	if err != nil {
+		if errors.Is(err, reconcile.ErrLinkBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		fv.Error = err.Error()
+		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		return
+	}
+	http.Redirect(w, r, "/members/"+member.ID, http.StatusSeeOther)
+}
+
+// handleEditMemberForm serves the edit form for an existing manual member,
+// pre-filled with its current name/personal email.
+func (s *Server) handleEditMemberForm(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	m, ok := s.lookupManualMember(w, r, id)
+	if !ok {
+		return
+	}
+	s.render(w, r, MemberFormPage(memberFormView{
+		Editing: true, ID: id, First: m.FirstName, Last: m.LastName, PersonalEmail: m.PersonalEmail,
+	}))
+}
+
+// handleUpdateManualMember applies an edit posted by handleEditMemberForm.
+func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	id := r.PathValue("id")
+	if _, ok := s.lookupManualMember(w, r, id); !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fv := memberFormView{
+		Editing:       true,
+		ID:            id,
+		First:         strings.TrimSpace(r.FormValue("first")),
+		Last:          strings.TrimSpace(r.FormValue("last")),
+		PersonalEmail: strings.TrimSpace(r.FormValue("personal_email")),
+	}
+	if fv.First == "" || fv.Last == "" {
+		fv.Error = "first and last name are required"
+		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		return
+	}
+	_, err := s.reconciler.UpdateManualMember(r.Context(), id, reconcile.ManualUpdateOptions{
+		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
+	})
+	if err != nil {
+		if errors.Is(err, reconcile.ErrLinkBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		fv.Error = err.Error()
+		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		return
+	}
+	http.Redirect(w, r, "/members/"+id, http.StatusSeeOther)
+}
+
+// handleDeprovisionManualMember suspends the member's Google/UniFi access,
+// leaving the row (now suspended) in place.
+func (s *Server) handleDeprovisionManualMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	s.manualMemberAction(w, r, s.reconciler.DeprovisionManualMember, "/members/"+r.PathValue("id"))
+}
+
+// handleReactivateManualMember restores a deprovisioned member's Google/UniFi
+// access.
+func (s *Server) handleReactivateManualMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	s.manualMemberAction(w, r, s.reconciler.ReactivateManualMember, "/members/"+r.PathValue("id"))
+}
+
+// handleDeleteManualMember permanently removes the member's row without
+// touching Google/UniFi. Redirects to the member list, since there's no
+// longer a detail page to show.
+func (s *Server) handleDeleteManualMember(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	s.manualMemberAction(w, r, s.reconciler.DeleteManualMember, "/members")
+}
+
+// manualMemberAction is the shared body for the three no-payload manual
+// member actions (deprovision/reactivate/delete), called only once the
+// caller has confirmed s.reconciler is non-nil: validate the target is
+// manual-managed, run the action, then redirect.
+func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, action func(ctx context.Context, id string) error, redirectTo string) {
+	id := r.PathValue("id")
+	if _, ok := s.lookupManualMember(w, r, id); !ok {
+		return
+	}
+	if err := action(r.Context(), id); err != nil {
+		if errors.Is(err, reconcile.ErrLinkBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, redirectTo, http.StatusSeeOther)
+}

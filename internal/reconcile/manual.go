@@ -74,6 +74,91 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 	return row, nil
 }
 
+// ManualUpdateOptions carries the editable fields for an existing manual member.
+// It never touches GoogleEmail/GoogleUserID/UnifiUserID — renaming the
+// underlying Google account is out of scope for an edit.
+type ManualUpdateOptions struct {
+	First         string
+	Last          string
+	PersonalEmail string
+}
+
+// UpdateManual edits a manual member's name/personal email in place. It
+// rejects rows not managed by manual (e.g. a Wix or family row), since those
+// are edited via their own systems of record.
+func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {
+	if opt.First == "" || opt.Last == "" {
+		return nil, fmt.Errorf("first and last name are required")
+	}
+	row, err := e.lookupManual(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	row.FirstName = opt.First
+	row.LastName = opt.Last
+	row.PersonalEmail = opt.PersonalEmail
+	if err := e.store.Upsert(ctx, row); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// DeprovisionManual suspends a manual member's Google account and removes
+// UniFi door access, but leaves the member row in the store (status becomes
+// suspended). It's the ID-keyed, manual-only counterpart to SuspendByEmail —
+// the web dashboard works with member IDs, not emails.
+func (e *Engine) DeprovisionManual(ctx context.Context, id string) error {
+	row, err := e.lookupManual(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !e.deprovision(ctx, row) {
+		return fmt.Errorf("deprovision %s failed (see logs)", row.GoogleEmail)
+	}
+	return nil
+}
+
+// ReactivateManual restores a deprovisioned manual member's Google account
+// and UniFi door access, without touching the store row otherwise.
+func (e *Engine) ReactivateManual(ctx context.Context, id string) error {
+	row, err := e.lookupManual(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !e.reactivate(ctx, row) {
+		return fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
+	}
+	return nil
+}
+
+// DeleteManual permanently removes a manual member's row from the store. It
+// does NOT touch Google or UniFi — a still-active member's accounts are left
+// behind by design; deprovision first if those should be removed too.
+func (e *Engine) DeleteManual(ctx context.Context, id string) error {
+	row, err := e.lookupManual(ctx, id)
+	if err != nil {
+		return err
+	}
+	return e.store.Delete(ctx, row.ID)
+}
+
+// lookupManual fetches a member by internal ID and rejects it if not
+// managed_by=manual, so edit/deprovision/reactivate/delete can't be used
+// against a Wix or family row.
+func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.store.GetByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("no member with id %s", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.ManagedBy != domain.ManagedByManual {
+		return nil, fmt.Errorf("member %s is not manually managed", id)
+	}
+	return row, nil
+}
+
 // SuspendByEmail suspends a member (manual or Wix) by Google email, by hand.
 func (e *Engine) SuspendByEmail(ctx context.Context, email string) error {
 	row, err := e.lookupByEmail(ctx, email)

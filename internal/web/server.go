@@ -18,6 +18,7 @@ import (
 	"github.com/a-h/templ"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 )
 
@@ -57,6 +58,20 @@ type Reconciler interface {
 	// LinkFamily adopts pre-existing accounts into a family-managed dependent
 	// row tied to a sponsor's entitlement (see /links' family tier).
 	LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error
+	// CreateManualMember provisions a new manual member (see /members/new).
+	CreateManualMember(ctx context.Context, opt reconcile.ManualOptions) (*domain.Member, error)
+	// UpdateManualMember edits a manual member's name/personal email (see
+	// /members/{id}/edit).
+	UpdateManualMember(ctx context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error)
+	// DeprovisionManualMember suspends a manual member's Google/UniFi access,
+	// leaving their row in place (see /members/{id}/deprovision).
+	DeprovisionManualMember(ctx context.Context, id string) error
+	// ReactivateManualMember restores a deprovisioned manual member's
+	// Google/UniFi access (see /members/{id}/reactivate).
+	ReactivateManualMember(ctx context.Context, id string) error
+	// DeleteManualMember permanently removes a manual member's row, without
+	// touching Google/UniFi (see /members/{id}/delete).
+	DeleteManualMember(ctx context.Context, id string) error
 }
 
 // Server serves the dashboard.
@@ -79,7 +94,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /overview/panel", s.handleOverviewPanel)
 	mux.HandleFunc("GET /members", s.handleMembers)
 	mux.HandleFunc("GET /members/rows", s.handleMemberRows)
+	mux.HandleFunc("GET /members/new", s.handleNewMemberForm)
+	mux.HandleFunc("POST /members/new", s.handleCreateManualMember)
 	mux.HandleFunc("GET /members/{id}", s.handleMemberDetail)
+	mux.HandleFunc("GET /members/{id}/edit", s.handleEditMemberForm)
+	mux.HandleFunc("POST /members/{id}/edit", s.handleUpdateManualMember)
+	mux.HandleFunc("POST /members/{id}/deprovision", s.handleDeprovisionManualMember)
+	mux.HandleFunc("POST /members/{id}/reactivate", s.handleReactivateManualMember)
+	mux.HandleFunc("POST /members/{id}/delete", s.handleDeleteManualMember)
 	mux.HandleFunc("GET /problems", s.handleProblems)
 	mux.HandleFunc("GET /links", s.handleLinks)
 	mux.HandleFunc("POST /links/apply", s.handleLinkApply)
@@ -124,6 +146,13 @@ func (s *Server) basicAuth(next http.Handler) http.Handler {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
+	s.renderStatus(w, r, http.StatusOK, c)
+}
+
+// renderStatus is render with an explicit status code, for pages that re-render
+// with a non-200 (e.g. the manual member form redisplaying a validation error
+// as 400 rather than a silent 200).
+func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
 	// Render into a buffer first: a mid-render failure would otherwise emit
 	// partial HTML plus an implicit 200, and the following http.Error would then
 	// try (and fail) to set a second status. Buffering keeps the response clean —
@@ -134,5 +163,6 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Componen
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	_, _ = buf.WriteTo(w)
 }

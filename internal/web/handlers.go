@@ -31,7 +31,7 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	views := make([]memberView, 0, len(members))
 	for _, m := range members {
 		st, ok := statuses[m.ID]
-		v := memberView{Member: m, Status: st, HasStatus: ok}
+		v := memberView{Member: m, Status: st, HasStatus: ok, CanWrite: s.reconciler != nil}
 		if m.ManagedBy == domain.ManagedByFamily {
 			v.SponsorName = nameByID[m.SponsorID]
 		}
@@ -107,7 +107,7 @@ func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, MembersPage(views))
+	s.render(w, r, MembersPage(views, s.reconciler != nil))
 }
 
 // handleMemberRows serves the live-search fragment: the members page's search

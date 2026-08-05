@@ -24,6 +24,10 @@ type memberView struct {
 	// same condition the reconcile snapshot flags as the "sponsor_missing"
 	// problem (see internal/reconcile/snapshot.go).
 	SponsorName string
+	// CanWrite mirrors linksView.HasRunner: true when this process owns the
+	// state database and can mutate a manual member (create/edit/deprovision/
+	// reactivate/delete), so the detail page can show or hide those actions.
+	CanWrite bool
 }
 
 // problemLabelText maps a machine problem code (see internal/audit and
@@ -47,6 +51,17 @@ var problemLabelText = map[string]string{
 	"orphan_account_suspended": "Orphan suspended Google account",
 	"wix_canceled_unlinked":    "Canceled Wix member, not linked",
 	"sponsor_missing":          "Family sponsor missing or no longer Wix-managed",
+}
+
+// memberFormView is the "add/edit manual member" form's state: the current
+// field values (repopulated on a validation error so the operator doesn't
+// retype everything) plus which mode it's in.
+type memberFormView struct {
+	Editing                    bool // false = create (/members/new), true = edit (/members/{id}/edit)
+	ID                         string
+	First, Last, PersonalEmail string
+	WithGoogle, WithUnifi      bool // create-only toggles; ignored when Editing
+	Error                      string
 }
 
 // planView is everything the /plan page (and its polling panel fragment) needs:
@@ -212,6 +227,26 @@ func linkConfirm(c link.Candidate) string {
 			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
 	}
 	return fmt.Sprintf("Link these accounts to %s? This only updates doorman's own records.", c.Wix.Label)
+}
+
+// deprovisionConfirm, reactivateConfirm, and deleteConfirm are the hx-confirm
+// texts for the three manual-member action buttons on the member detail
+// page. Each states exactly what will and won't happen, per the split
+// between deprovisioning (suspend access, keep the row) and deleting
+// (remove the row, don't touch access) — see reconcile.DeprovisionManual/
+// ReactivateManual/DeleteManual.
+func deprovisionConfirm(name string) string {
+	return fmt.Sprintf("Suspend %s's Google account and remove UniFi door access? "+
+		"They will stay in the member list as suspended — this does not delete their record.", name)
+}
+
+func reactivateConfirm(name string) string {
+	return fmt.Sprintf("Restore %s's Google account and UniFi door access?", name)
+}
+
+func deleteConfirm(name string) string {
+	return fmt.Sprintf("Permanently delete %s from doorman's database? This does NOT suspend or remove "+
+		"their Google account or UniFi door access — deprovision them first if you want those removed too.", name)
 }
 
 // planActionOrder fixes the display order and heading for each action type.

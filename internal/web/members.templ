@@ -9,9 +9,14 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-templ MembersPage(members []memberView) {
+templ MembersPage(members []memberView, canWrite bool) {
 	@layout("doorman — members", "members") {
 		<h1>Members ({ strconv.Itoa(len(members)) })</h1>
+		if canWrite {
+			<div class="actions-bar">
+				<a href="/members/new"><button type="button" class="primary">Add manual member</button></a>
+			</div>
+		}
 		<input
 			type="search"
 			name="q"

@@ -1,0 +1,290 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
+	"github.com/cfmakers/doorman/internal/store"
+)
+
+func seedManualMember(t *testing.T, st *store.Memory, status string) *domain.Member {
+	t.Helper()
+	m := &domain.Member{
+		GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "gid-1", UnifiUserID: "uid-1",
+		FirstName: "Jane", LastName: "Doe", PersonalEmail: "jane@personal.com",
+		ManagedBy: domain.ManagedByManual, Status: status,
+	}
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
+	t.Helper()
+	m := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "wix@cfmakers.com",
+		FirstName: "Wanda", LastName: "Wix",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// --- create ---
+
+func TestHandleCreateManualMember_Success(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+
+	req, _ := http.NewRequest("POST", ts.URL+"/members/new", strings.NewReader(url.Values{
+		"first": {"Jane"}, "last": {"Doe"}, "personal_email": {"jane@personal.com"},
+		"with_google": {"on"}, "with_unifi": {"on"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("admin", "secret")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", resp.StatusCode)
+	}
+	if loc := resp.Header.Get("Location"); loc != "/members/new-member-id" {
+		t.Errorf("Location = %q, want /members/new-member-id", loc)
+	}
+	calls := fr.createCalls()
+	if len(calls) != 1 {
+		t.Fatalf("createCalls = %d, want 1", len(calls))
+	}
+	got := calls[0]
+	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || !got.WithGoogle || !got.WithUnifi {
+		t.Errorf("CreateManualMember called with %+v", got)
+	}
+}
+
+func TestHandleCreateManualMember_ValidationError(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+
+	status, body := postForm(t, ts.URL, "/members/new", url.Values{"first": {""}, "last": {"Doe"}})
+	if status != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", status)
+	}
+	if len(fr.createCalls()) != 0 {
+		t.Error("CreateManualMember should not have been called")
+	}
+	if !strings.Contains(body, "first and last name are required") {
+		t.Errorf("body missing validation message: %s", body)
+	}
+}
+
+func TestHandleCreateManualMember_BusyReconciler(t *testing.T) {
+	fr := &fakeReconciler{createErr: reconcile.ErrLinkBusy}
+	ts, _ := newTestServerWith(t, fr)
+
+	status, _ := postForm(t, ts.URL, "/members/new", url.Values{"first": {"Jane"}, "last": {"Doe"}})
+	if status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+}
+
+func TestHandleCreateManualMember_NilReconciler(t *testing.T) {
+	ts, _ := newTestServer(t)
+
+	status, _ := postForm(t, ts.URL, "/members/new", url.Values{"first": {"Jane"}, "last": {"Doe"}})
+	if status != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", status)
+	}
+
+	getStatus, _ := getBody(t, ts.URL, "/members/new")
+	if getStatus != http.StatusNotFound {
+		t.Errorf("GET /members/new without reconciler: status = %d, want 404", getStatus)
+	}
+}
+
+// --- edit ---
+
+func TestHandleUpdateManualMember_Success(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/edit", url.Values{
+		"first": {"Janet"}, "last": {"Doerson"}, "personal_email": {"janet@personal.com"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	calls := fr.updateCalls()
+	if len(calls) != 1 || calls[0].ID != m.ID || calls[0].Opt.First != "Janet" {
+		t.Errorf("updateCalls = %+v", calls)
+	}
+}
+
+func TestHandleEditMemberForm_RejectsNonManual(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedWixMember(t, st)
+
+	status, _ := getBody(t, ts.URL, "/members/"+m.ID+"/edit")
+	if status != http.StatusForbidden {
+		t.Errorf("GET edit form for Wix member: status = %d, want 403", status)
+	}
+
+	postStatus, _ := postForm(t, ts.URL, "/members/"+m.ID+"/edit", url.Values{"first": {"X"}, "last": {"Y"}})
+	if postStatus != http.StatusForbidden {
+		t.Errorf("POST edit for Wix member: status = %d, want 403", postStatus)
+	}
+}
+
+func TestHandleEditMemberForm_UnknownID(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+
+	status, _ := getBody(t, ts.URL, "/members/does-not-exist/edit")
+	if status != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", status)
+	}
+}
+
+// --- deprovision / reactivate / delete ---
+
+func TestHandleDeprovisionManualMember_LeavesRowInPlace(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/deprovision", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if calls := fr.deprovisions; len(calls) != 1 || calls[0] != m.ID {
+		t.Errorf("deprovisions = %v, want [%s]", calls, m.ID)
+	}
+	// Deprovision doesn't touch the store row itself in this fake — that's the
+	// engine's job (see reconcile.DeprovisionManual, tested separately). Here we
+	// only verify the handler routed to the right id and didn't delete anything.
+	if _, err := st.GetByID(context.Background(), m.ID); err != nil {
+		t.Errorf("row should still exist after deprovision: %v", err)
+	}
+}
+
+func TestHandleReactivateManualMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberSuspended)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/reactivate", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if calls := fr.reactivates; len(calls) != 1 || calls[0] != m.ID {
+		t.Errorf("reactivates = %v, want [%s]", calls, m.ID)
+	}
+}
+
+func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	req, _ := http.NewRequest("POST", ts.URL+"/members/"+m.ID+"/delete", nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if !strings.Contains(resp.Request.URL.Path, "/members") || resp.Request.URL.Path == "/members/"+m.ID {
+		t.Errorf("expected redirect to /members, landed on %s", resp.Request.URL.Path)
+	}
+	if calls := fr.deletes; len(calls) != 1 || calls[0] != m.ID {
+		t.Errorf("deletes = %v, want [%s]", calls, m.ID)
+	}
+	// DeleteManualMember is a fake here (doesn't touch st), but the handler must
+	// still have found+authorized the manual row before calling it.
+}
+
+func TestHandleManualMemberActions_RejectNonManual(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	m := seedWixMember(t, st)
+
+	for _, action := range []string{"deprovision", "reactivate", "delete"} {
+		status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/"+action, nil)
+		if status != http.StatusForbidden {
+			t.Errorf("%s on Wix member: status = %d, want 403", action, status)
+		}
+	}
+}
+
+func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
+	fr := &fakeReconciler{deprovErr: reconcile.ErrLinkBusy}
+	ts, st := newTestServerWith(t, fr)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/deprovision", nil)
+	if status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+}
+
+func TestHandleManualMemberActions_NilReconciler(t *testing.T) {
+	ts, st := newTestServer(t)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+
+	for _, action := range []string{"deprovision", "reactivate", "delete"} {
+		status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/"+action, nil)
+		if status != http.StatusForbidden {
+			t.Errorf("%s without reconciler: status = %d, want 403", action, status)
+		}
+	}
+}
+
+// --- member detail page renders the right actions ---
+
+func TestMemberPage_ShowsActionsOnlyWhenWritable(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	active := seedManualMember(t, st, domain.StatusMemberActive)
+
+	status, body := getBody(t, ts.URL, "/members/"+active.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{">Edit<", ">Deprovision<", ">Delete<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("active manual member page missing %q", want)
+		}
+	}
+	if strings.Contains(body, ">Reactivate<") {
+		t.Error("active member should not show Reactivate")
+	}
+
+	// dashboard-only mode: no reconciler, so no action buttons at all.
+	roTS, roSt := newTestServer(t)
+	m2 := seedManualMember(t, roSt, domain.StatusMemberActive)
+	_, roBody := getBody(t, roTS.URL, "/members/"+m2.ID)
+	for _, unwanted := range []string{">Edit<", ">Deprovision<", ">Delete<"} {
+		if strings.Contains(roBody, unwanted) {
+			t.Errorf("dashboard-only member page must not show %q", unwanted)
+		}
+	}
+}
+

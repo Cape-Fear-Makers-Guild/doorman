@@ -202,7 +202,10 @@ func captureFullPage(buf *[]byte) chromedp.Action {
 }
 
 var (
-	memberLinkRE = regexp.MustCompile(`href="/members/([^"?#]+)"`)
+	// Anchored on class="rowlink" so this only matches a member row's own link
+	// (MemberRows), not the "Add manual member" link to /members/new that now
+	// sits above the table (MembersPage).
+	memberLinkRE = regexp.MustCompile(`class="rowlink" href="/members/([^"?#]+)"`)
 	// Only numeric run ids — avoids matching the /plan/panel fragment route.
 	planRunLinkRE = regexp.MustCompile(`href="/plan/(\d+)"`)
 )

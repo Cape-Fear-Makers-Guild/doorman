@@ -166,6 +166,11 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 	return nil
 }
 
+func (s *SQLite) Delete(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM members WHERE id = ?`, id)
+	return err
+}
+
 func (s *SQLite) ListManagedActive(ctx context.Context, managedBy string) ([]*domain.Member, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+memberColumns+` FROM members WHERE managed_by = ? AND status = ?`,

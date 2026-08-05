@@ -29,6 +29,9 @@ type Store interface {
 	// Upsert inserts or updates a member, keyed by ID. It assigns ID/CreatedAt for
 	// new rows and refreshes UpdatedAt on every call.
 	Upsert(ctx context.Context, m *domain.Member) error
+	// Delete removes a member row by ID. Deleting a nonexistent ID is not an
+	// error, matching Upsert's "keyed by ID" style.
+	Delete(ctx context.Context, id string) error
 	// ListManagedActive returns active rows managed by the given system. The
 	// reconcile diff calls this with ManagedByWix; manual and family rows are
 	// structurally excluded so they can never be auto-deprovisioned by the

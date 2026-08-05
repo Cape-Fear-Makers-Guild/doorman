@@ -1,0 +1,77 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// MemberFormPage is the shared create/edit form for a manual member. Create
+// (fv.Editing == false) additionally offers the Google/UniFi provisioning
+// toggles ProvisionManual takes; edit only touches name/personal email, since
+// renaming the underlying Google account is out of scope (see
+// reconcile.UpdateManual).
+templ MemberFormPage(fv memberFormView) {
+	@layout("doorman — "+memberFormHeading(fv), "members") {
+		<h1>{ memberFormHeading(fv) }</h1>
+		if fv.Error != "" {
+			<p class="form-error">{ fv.Error }</p>
+		}
+		<form method="post" action={ templ.URL(memberFormAction(fv)) } class="member-form">
+			<div class="form-row">
+				<label for="first">First name</label>
+				<input type="text" id="first" name="first" value={ fv.First } required/>
+			</div>
+			<div class="form-row">
+				<label for="last">Last name</label>
+				<input type="text" id="last" name="last" value={ fv.Last } required/>
+			</div>
+			<div class="form-row">
+				<label for="personal_email">Personal email</label>
+				<input type="email" id="personal_email" name="personal_email" value={ fv.PersonalEmail }/>
+			</div>
+			if !fv.Editing {
+				<div class="form-row form-checkbox">
+					<label>
+						<input type="checkbox" name="with_google" checked?={ fv.WithGoogle }/>
+						Create a Google Workspace account
+					</label>
+				</div>
+				<div class="form-row form-checkbox">
+					<label>
+						<input type="checkbox" name="with_unifi" checked?={ fv.WithUnifi }/>
+						Provision UniFi door access
+					</label>
+				</div>
+			}
+			<div class="actions-bar">
+				<button type="submit" class="primary">
+					if fv.Editing {
+						Save
+					} else {
+						Add member
+					}
+				</button>
+				<a href={ templ.URL(memberFormCancelHref(fv)) }>Cancel</a>
+			</div>
+		</form>
+	}
+}
+
+func memberFormHeading(fv memberFormView) string {
+	if fv.Editing {
+		return "Edit member"
+	}
+	return "Add manual member"
+}
+
+func memberFormAction(fv memberFormView) string {
+	if fv.Editing {
+		return "/members/" + fv.ID + "/edit"
+	}
+	return "/members/new"
+}
+
+func memberFormCancelHref(fv memberFormView) string {
+	if fv.Editing {
+		return "/members/" + fv.ID
+	}
+	return "/members"
+}

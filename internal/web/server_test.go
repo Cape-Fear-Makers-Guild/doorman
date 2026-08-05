@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 )
 
@@ -28,6 +29,90 @@ type fakeReconciler struct {
 	familyErr   error
 	running     atomic.Bool
 	apply       atomic.Bool
+
+	// manual member calls/errors — one slice/err pair per Reconciler method,
+	// mirroring the links/linkErr pattern above.
+	creates      []reconcile.ManualOptions
+	createErr    error
+	createResult *domain.Member // returned by CreateManualMember on success; a fresh Member with an ID if nil
+	updates      []manualUpdateCall
+	updateErr    error
+	deprovisions []string
+	deprovErr    error
+	reactivates  []string
+	reactivErr   error
+	deletes      []string
+	deleteErr    error
+}
+
+type manualUpdateCall struct {
+	ID  string
+	Opt reconcile.ManualUpdateOptions
+}
+
+func (f *fakeReconciler) CreateManualMember(_ context.Context, opt reconcile.ManualOptions) (*domain.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return nil, f.createErr
+	}
+	f.creates = append(f.creates, opt)
+	if f.createResult != nil {
+		return f.createResult, nil
+	}
+	return &domain.Member{ID: "new-member-id", FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
+}
+
+func (f *fakeReconciler) UpdateManualMember(_ context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
+	f.updates = append(f.updates, manualUpdateCall{ID: id, Opt: opt})
+	return &domain.Member{ID: id, FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
+}
+
+func (f *fakeReconciler) DeprovisionManualMember(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deprovErr != nil {
+		return f.deprovErr
+	}
+	f.deprovisions = append(f.deprovisions, id)
+	return nil
+}
+
+func (f *fakeReconciler) ReactivateManualMember(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reactivErr != nil {
+		return f.reactivErr
+	}
+	f.reactivates = append(f.reactivates, id)
+	return nil
+}
+
+func (f *fakeReconciler) DeleteManualMember(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	f.deletes = append(f.deletes, id)
+	return nil
+}
+
+func (f *fakeReconciler) createCalls() []reconcile.ManualOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]reconcile.ManualOptions(nil), f.creates...)
+}
+
+func (f *fakeReconciler) updateCalls() []manualUpdateCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]manualUpdateCall(nil), f.updates...)
 }
 
 func (f *fakeReconciler) ApplyEnabled() bool { return f.apply.Load() }

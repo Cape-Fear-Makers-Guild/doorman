@@ -65,6 +65,29 @@ func TestSQLite_UpsertAndGet(t *testing.T) {
 	}
 }
 
+func TestSQLite_Delete(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	m := &domain.Member{GoogleEmail: "manual@cfmakers.com", FirstName: "Jane", LastName: "Doe",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Delete(ctx, m.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.GetByID(ctx, m.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetByID after delete = %v, want ErrNotFound", err)
+	}
+
+	// Deleting a nonexistent id is not an error.
+	if err := s.Delete(ctx, "does-not-exist"); err != nil {
+		t.Errorf("Delete of unknown id = %v, want nil", err)
+	}
+}
+
 func TestSQLite_NotFound(t *testing.T) {
 	s := newTestStore(t)
 	_, err := s.GetByWixID(context.Background(), "nope")

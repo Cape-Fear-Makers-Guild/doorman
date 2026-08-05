@@ -128,3 +128,55 @@ func (r *Runner) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	defer r.mu.Unlock()
 	return r.engine.LinkFamily(ctx, req)
 }
+
+// CreateManualMember provisions a new manual member (see /members/new),
+// serialized against reconcile passes the same way Link is.
+func (r *Runner) CreateManualMember(ctx context.Context, opt ManualOptions) (*domain.Member, error) {
+	if !r.mu.TryLock() {
+		return nil, ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.ProvisionManual(ctx, opt)
+}
+
+// UpdateManualMember edits a manual member's name/personal email (see
+// /members/{id}/edit), serialized against reconcile passes the same way Link is.
+func (r *Runner) UpdateManualMember(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {
+	if !r.mu.TryLock() {
+		return nil, ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.UpdateManual(ctx, id, opt)
+}
+
+// DeprovisionManualMember suspends a manual member's Google/UniFi access
+// without deleting their row, serialized against reconcile passes the same
+// way Link is.
+func (r *Runner) DeprovisionManualMember(ctx context.Context, id string) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.DeprovisionManual(ctx, id)
+}
+
+// ReactivateManualMember restores a deprovisioned manual member's
+// Google/UniFi access, serialized against reconcile passes the same way Link is.
+func (r *Runner) ReactivateManualMember(ctx context.Context, id string) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.ReactivateManual(ctx, id)
+}
+
+// DeleteManualMember permanently removes a manual member's row (without
+// touching Google/UniFi), serialized against reconcile passes the same way
+// Link is.
+func (r *Runner) DeleteManualMember(ctx context.Context, id string) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.DeleteManual(ctx, id)
+}
