@@ -12,10 +12,11 @@ services:
     environment:
       # --- non-secret config (safe to commit) ---
       WIX_SITE_ID: ${WIX_SITE_ID:?set WIX_SITE_ID}
-      WORKSPACE_DOMAIN: cfmakers.com
-      GOOGLE_IMPERSONATE: automation@cfmakers.com
+      WORKSPACE_DOMAIN: ${WORKSPACE_DOMAIN:?set WORKSPACE_DOMAIN}
+      GOOGLE_IMPERSONATE: ${GOOGLE_IMPERSONATE:?set GOOGLE_IMPERSONATE}
       GOOGLE_SA_JSON_PATH: /secrets/sa.json
-      UNIFI_BASE_URL: https://10.0.0.10:12445
+      UNIFI_BASE_URL: ${UNIFI_BASE_URL:?set UNIFI_BASE_URL}
+      UNIFI_TLS_INSECURE: "true" # self-signed console cert; prefer pinning a CA later
       STATE_DB_PATH: /data/doorman.db
       POLL_INTERVAL: 10m
       LOG_LEVEL: info
