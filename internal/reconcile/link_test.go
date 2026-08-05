@@ -150,14 +150,57 @@ func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 	}
 }
 
+func TestLinkAccounts_ReactivateNeedsApply(t *testing.T) {
+	ctx := context.Background()
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	req := emailMatchRequest()
+	req.UnifiReactivate = true
+	err := eng.LinkAccounts(ctx, req, false)
+	if !errors.Is(err, ErrLinkNeedsApply) {
+		t.Fatalf("err = %v, want ErrLinkNeedsApply", err)
+	}
+	if len(door.reactivated) != 0 {
+		t.Errorf("read-only mode still called UniFi: %v", door.reactivated)
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("a refused link must not write a member row")
+	}
+}
+
+func TestLinkAccounts_ReactivateAppliedThenLinked(t *testing.T) {
+	ctx := context.Background()
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	req := emailMatchRequest()
+	req.UnifiReactivate = true
+	if err := eng.LinkAccounts(ctx, req, true); err != nil {
+		t.Fatalf("LinkAccounts: %v", err)
+	}
+
+	if len(door.reactivated) != 1 || door.reactivated[0] != "u-1" {
+		t.Errorf("unifi reactivations = %v, want one u-1", door.reactivated)
+	}
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatalf("member row not written: %v", err)
+	}
+	if row.UnifiUserID != "u-1" {
+		t.Errorf("unifi id = %q, want u-1", row.UnifiUserID)
+	}
+}
+
 func TestLinkAccounts_RejectsIncompleteRequests(t *testing.T) {
 	ctx := context.Background()
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
 
 	cases := map[string]domain.LinkRequest{
-		"no wix anchor":    {GoogleUserID: "g-1"},
-		"nothing to link":  {WixMemberID: "wix-1"},
-		"fix without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
+		"no wix anchor":           {GoogleUserID: "g-1"},
+		"nothing to link":         {WixMemberID: "wix-1"},
+		"fix without user":        {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
+		"reactivate without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiReactivate: true},
 	}
 	for name, req := range cases {
 		if err := eng.LinkAccounts(ctx, req, true); err == nil {

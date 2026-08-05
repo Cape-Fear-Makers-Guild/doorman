@@ -93,6 +93,102 @@ func TestHandleLinks_RendersBothTiers(t *testing.T) {
 	}
 }
 
+func TestHandleLinks_FlagsCanceledWixCandidateForDeactivation(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+
+	now := time.Now()
+	entries := []domain.UnmatchedEntry{
+		{Source: "wix", Problem: "wix_canceled_unlinked", ExternalID: "wix-lapsed",
+			Label: "Lapsed Member", FirstName: "Lapsed", LastName: "Member",
+			Email: "lapsed@example.com", Detail: "Maker", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-lapsed",
+			Label: "Lapsed Member", FirstName: "Lapsed", LastName: "Member",
+			Email: "lapsed@example.com", SnapshotAt: now},
+	}
+	if err := st.SaveSnapshot(context.Background(), nil, entries); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/links")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{"Lapsed Member", "will deactivate", "canceled"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q; body:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "already canceled") {
+		t.Error("door user is still active — should show 'will deactivate', not 'already canceled'")
+	}
+}
+
+// A canceled Wix buyer matched to a door user that's already deactivated is a
+// no-op link: each side shows its own status badge, but the confirm area gets
+// no "will deactivate"/"will reactivate" badge since nothing is pending.
+func TestHandleLinks_CanceledAndAlreadySuspendedIsANoopLink(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+
+	now := time.Now()
+	entries := []domain.UnmatchedEntry{
+		{Source: "wix", Problem: "wix_canceled_unlinked", ExternalID: "wix-gone",
+			Label: "Gone Member", FirstName: "Gone", LastName: "Member",
+			Email: "gone@example.com", Detail: "Maker", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_inactive_door", ExternalID: "u-gone",
+			Label: "Gone Member", FirstName: "Gone", LastName: "Member",
+			Email: "gone@example.com", SnapshotAt: now},
+	}
+	if err := st.SaveSnapshot(context.Background(), nil, entries); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/links")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{"Gone Member", "badge-warn\">canceled", "badge-warn\">deactivated"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q; body:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "will deactivate") || strings.Contains(body, "will reactivate") {
+		t.Error("a canceled buyer already matched to a deactivated door user has nothing pending")
+	}
+}
+
+func TestHandleLinks_FlagsDeactivatedUnifiCandidateForReactivation(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+
+	now := time.Now()
+	entries := []domain.UnmatchedEntry{
+		{Source: "wix", Problem: "entitled_not_provisioned", ExternalID: "wix-resub",
+			Label: "Resub Member", FirstName: "Resub", LastName: "Member",
+			Email: "resub@example.com", Detail: "Maker", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_inactive_door", ExternalID: "u-resub",
+			Label: "Resub Member", FirstName: "Resub", LastName: "Member",
+			Email: "resub@example.com", SnapshotAt: now},
+	}
+	if err := st.SaveSnapshot(context.Background(), nil, entries); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/links")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{"Resub Member", "will reactivate", "restores"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q; body:\n%s", want, body)
+		}
+	}
+}
+
 func TestHandleLinks_HidesAlreadyLinkedEntries(t *testing.T) {
 	ctx := context.Background()
 	fr := &fakeReconciler{}

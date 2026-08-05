@@ -175,7 +175,7 @@ templ linkCards(candidates []link.Candidate, lv linksView, emptyText string) {
 	} else {
 		for _, c := range candidates {
 			<div class="link-card">
-				if lv.HasRunner && (c.EmailFix == nil || lv.ApplyEnabled) {
+				if lv.HasRunner && (!c.NeedsApply() || lv.ApplyEnabled) {
 					<input type="checkbox" name="candidate_id" value={ c.ID } class="link-select" aria-label={ "select " + c.Wix.Label }/>
 				}
 				<div class="link-sides">
@@ -183,7 +183,12 @@ templ linkCards(candidates []link.Candidate, lv linksView, emptyText string) {
 						<div class="link-side">
 							<div class="link-system">{ side.System }</div>
 							if side.Found {
-								<div class="link-name">{ side.Label }</div>
+								<div class="link-name">
+									{ side.Label }
+									if side.BadgeText != "" {
+										@badge(side.BadgeClass, side.BadgeText)
+									}
+								</div>
 								<div class="muted">{ side.Email }</div>
 								if side.Detail != "" {
 									<div class="muted">{ side.Detail }</div>
@@ -200,7 +205,13 @@ templ linkCards(candidates []link.Candidate, lv linksView, emptyText string) {
 					} else {
 						@badge("warn", "name match")
 					}
-					if lv.HasRunner && (c.EmailFix == nil || lv.ApplyEnabled) {
+					if c.Wix.Problem == "wix_canceled_unlinked" && !(c.Unifi != nil && c.Unifi.Problem == "orphan_inactive_door") {
+						@badge("bad", "will deactivate")
+					}
+					if c.Reactivate {
+						@badge("ok", "will reactivate")
+					}
+					if lv.HasRunner && (!c.NeedsApply() || lv.ApplyEnabled) {
 						<button
 							class="primary"
 							hx-post="/links/apply"

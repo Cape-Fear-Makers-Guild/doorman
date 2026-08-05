@@ -445,7 +445,10 @@ type unmatchedGroup struct {
 var unmatchedGroupOrder = []struct{ code, label string }{
 	{"entitled_not_provisioned", "Entitled Wix member, not yet provisioned"},
 	{"orphan_active_door", "Active UniFi door user with no matching member"},
+	{"orphan_inactive_door", "Deactivated UniFi door user with no matching member"},
 	{"orphan_account", "Google account with no matching member"},
+	{"orphan_account_suspended", "Suspended Google account with no matching member"},
+	{"wix_canceled_unlinked", "Canceled Wix subscriber, UniFi/Google account not linked"},
 }
 
 func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {

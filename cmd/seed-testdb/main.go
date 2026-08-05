@@ -269,6 +269,38 @@ func seed(dbPath, fixturePath string) error {
 			Detail: "Founding Member", ExternalID: "wix-grace", FirstName: "Grace", LastName: "Okafor", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Grace Okafor", Email: "gokafor@" + orgDomain,
 			ExternalID: "cccccccc-0000-0000-0000-00000000000f", FirstName: "Grace", LastName: "Okafor", SnapshotAt: now},
+
+		// A canceled Wix subscriber whose UniFi door access is still live and was
+		// never linked to a member row — linking this pair is how an operator
+		// hands the next reconcile pass the deactivation, instead of building a
+		// bespoke "revoke this PIN" flow.
+		{Source: "wix", Problem: "wix_canceled_unlinked", Label: "Priya Kapoor", Email: "priya.kapoor@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-priya", FirstName: "Priya", LastName: "Kapoor", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_active_door", Label: "Priya Kapoor", Email: "priya.kapoor@example.com",
+			ExternalID: "cccccccc-0000-0000-0000-000000000010", FirstName: "Priya", LastName: "Kapoor", SnapshotAt: now},
+
+		// A resubscribed Wix member whose old door user was left deactivated (never
+		// provisioned under doorman) — linking this pair restores their door access
+		// as part of the link, instead of leaving it broken indefinitely.
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Marcus Webb", Email: "marcus.webb@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-marcus", FirstName: "Marcus", LastName: "Webb", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_inactive_door", Label: "Marcus Webb", Email: "marcus.webb@example.com",
+			ExternalID: "cccccccc-0000-0000-0000-000000000011", FirstName: "Marcus", LastName: "Webb", SnapshotAt: now},
+
+		// A canceled Wix subscriber whose door user is already deactivated (unlike
+		// Priya above) — linking is pure record-keeping here, nothing pending.
+		{Source: "wix", Problem: "wix_canceled_unlinked", Label: "Derek Holt", Email: "derek.holt@example.com",
+			Detail: "Maker Membership", ExternalID: "wix-derek", FirstName: "Derek", LastName: "Holt", SnapshotAt: now},
+		{Source: "unifi", Problem: "orphan_inactive_door", Label: "Derek Holt", Email: "derek.holt@example.com",
+			ExternalID: "cccccccc-0000-0000-0000-000000000012", FirstName: "Derek", LastName: "Holt", SnapshotAt: now},
+
+		// An entitled member whose pre-existing Google account is suspended — the
+		// per-side badge flags it even though linking itself is a plain, local-only
+		// operation (nothing here needs apply mode).
+		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Nadia Torres", Email: "nadia.torres@example.com",
+			Detail: "Founding Member", ExternalID: "wix-nadia", FirstName: "Nadia", LastName: "Torres", SnapshotAt: now},
+		{Source: "google", Problem: "orphan_account_suspended", Label: "Nadia Torres", Email: "nadia.torres@example.com",
+			ExternalID: "gid-nadia", FirstName: "Nadia", LastName: "Torres", SnapshotAt: now},
 	}
 	if err := st.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)

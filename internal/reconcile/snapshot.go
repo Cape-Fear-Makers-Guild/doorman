@@ -180,9 +180,18 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 	// Orphans: Wix/Google/UniFi entries with no correlating member row at all.
 	var unmatched []domain.UnmatchedEntry
 	for _, m := range wixMembers {
-		if m.Entitled && !matchedWixID[m.ID] {
+		if matchedWixID[m.ID] {
+			continue
+		}
+		if m.Entitled {
 			unmatched = append(unmatched, domain.UnmatchedEntry{
 				Source: "wix", Problem: "entitled_not_provisioned", Label: m.Name,
+				Email: m.Email, Detail: m.PlanName, ExternalID: m.ID,
+				FirstName: m.FirstName, LastName: m.LastName, SnapshotAt: now,
+			})
+		} else if bo, ok := byBuyer[m.ID]; ok && bo.status == domain.StatusCanceled {
+			unmatched = append(unmatched, domain.UnmatchedEntry{
+				Source: "wix", Problem: "wix_canceled_unlinked", Label: m.Name,
 				Email: m.Email, Detail: m.PlanName, ExternalID: m.ID,
 				FirstName: m.FirstName, LastName: m.LastName, SnapshotAt: now,
 			})
@@ -195,20 +204,29 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, sum *Summa
 			continue
 		}
 		gi := googleIdent[email]
+		problem := "orphan_account"
+		if u.Suspended {
+			problem = "orphan_account_suspended"
+		}
 		unmatched = append(unmatched, domain.UnmatchedEntry{
-			Source: "google", Problem: "orphan_account", Label: gi.full,
+			Source: "google", Problem: problem, Label: gi.full,
 			Email: u.PrimaryEmail, ExternalID: gi.id,
 			FirstName: gi.first, LastName: gi.last, SnapshotAt: now,
 		})
 	}
 	for _, u := range unifiUsers {
-		if u.IsActive() && !matchedUnifiID[u.ID] {
-			unmatched = append(unmatched, domain.UnmatchedEntry{
-				Source: "unifi", Problem: "orphan_active_door", Label: audit.DisplayName(u),
-				Email: u.Email, ExternalID: u.ID,
-				FirstName: u.FirstName, LastName: u.LastName, SnapshotAt: now,
-			})
+		if matchedUnifiID[u.ID] {
+			continue
 		}
+		problem := "orphan_inactive_door"
+		if u.IsActive() {
+			problem = "orphan_active_door"
+		}
+		unmatched = append(unmatched, domain.UnmatchedEntry{
+			Source: "unifi", Problem: problem, Label: audit.DisplayName(u),
+			Email: u.Email, ExternalID: u.ID,
+			FirstName: u.FirstName, LastName: u.LastName, SnapshotAt: now,
+		})
 	}
 
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {

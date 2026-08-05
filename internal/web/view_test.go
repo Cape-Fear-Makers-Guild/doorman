@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/link"
 	"github.com/cfmakers/doorman/internal/unifi"
 )
 
@@ -51,6 +52,73 @@ func TestProblemLabels(t *testing.T) {
 
 	if got := problemLabels(nil); len(got) != 0 {
 		t.Errorf("problemLabels(nil) = %v, want empty", got)
+	}
+}
+
+func TestLinkConfirm_WarnsAboutDeactivationForCanceledWixMember(t *testing.T) {
+	c := link.Candidate{
+		Wix: domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
+	}
+	got := linkConfirm(c)
+	if !strings.Contains(got, "canceled") || !strings.Contains(got, "suspend") || !strings.Contains(got, "remove UniFi door access") {
+		t.Errorf("linkConfirm = %q, want a deactivation warning", got)
+	}
+
+	// Every other tier keeps the existing "only updates doorman's own records" copy.
+	ordinary := link.Candidate{Wix: domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"}}
+	if got := linkConfirm(ordinary); !strings.Contains(got, "only updates doorman's own records") {
+		t.Errorf("linkConfirm = %q, want the ordinary link copy", got)
+	}
+}
+
+func TestLinkConfirm_WarnsAboutReactivation(t *testing.T) {
+	reactivating := link.Candidate{
+		Wix: domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"}, Reactivate: true,
+	}
+	if got := linkConfirm(reactivating); !strings.Contains(got, "restores") || !strings.Contains(got, "door access") {
+		t.Errorf("linkConfirm = %q, want a reactivation notice", got)
+	}
+
+	// A reactivating name match should mention both the email correction and
+	// the reactivation, not just one.
+	both := link.Candidate{
+		Wix:        domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"},
+		EmailFix:   &link.EmailFix{Current: "old@example.com", Wanted: "new@example.com"},
+		Reactivate: true,
+	}
+	got := linkConfirm(both)
+	if !strings.Contains(got, "old@example.com") || !strings.Contains(got, "new@example.com") || !strings.Contains(got, "restores") {
+		t.Errorf("linkConfirm = %q, want both the email fix and the reactivation mentioned", got)
+	}
+}
+
+func TestLinkSides_FlagsEachSidesOwnStatus(t *testing.T) {
+	c := link.Candidate{
+		Wix:    domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
+		Google: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_account_suspended"},
+		Unifi:  &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_inactive_door"},
+	}
+	sides := linkSides(c)
+	want := map[string]string{"Wix": "canceled", "Google": "suspended", "UniFi": "deactivated"}
+	for _, s := range sides {
+		if want[s.System] != s.BadgeText {
+			t.Errorf("%s badge = %q, want %q", s.System, s.BadgeText, want[s.System])
+		}
+		if s.BadgeText != "" && s.BadgeClass == "" {
+			t.Errorf("%s has badge text %q but no badge class", s.System, s.BadgeText)
+		}
+	}
+
+	// The ordinary (non-flagged) state gets no badge at all.
+	ordinary := link.Candidate{
+		Wix:    domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"},
+		Google: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_account"},
+		Unifi:  &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_active_door"},
+	}
+	for _, s := range linkSides(ordinary) {
+		if s.BadgeText != "" {
+			t.Errorf("%s: want no badge for the ordinary state, got %q", s.System, s.BadgeText)
+		}
 	}
 }
 

@@ -38,6 +38,9 @@ var problemLabelText = map[string]string{
 	"entitled_not_provisioned": "Entitled, not yet provisioned",
 	"orphan_account":           "Orphan Google account",
 	"orphan_active_door":       "Orphan active door user",
+	"orphan_inactive_door":     "Orphan deactivated door user",
+	"orphan_account_suspended": "Orphan suspended Google account",
+	"wix_canceled_unlinked":    "Canceled Wix member, not linked",
 }
 
 // planView is everything the /plan page (and its polling panel fragment) needs:
@@ -88,13 +91,35 @@ type linkSide struct {
 	Email  string
 	Detail string
 	Found  bool // false renders a "nothing to link" placeholder
+	// BadgeText, when non-empty, flags the account's own current status —
+	// canceled/suspended/deactivated — as opposed to the link-confirm area's
+	// badges, which describe what confirming the link is about to do.
+	BadgeClass, BadgeText string
+}
+
+// sideStatusBadge reports the (class, text) pill for an unmatched entry's own
+// account status, or ("", "") if it's in the ordinary state for its source.
+func sideStatusBadge(e domain.UnmatchedEntry) (class, text string) {
+	switch e.Problem {
+	case "wix_canceled_unlinked":
+		return "warn", "canceled"
+	case "orphan_account_suspended":
+		return "warn", "suspended"
+	case "orphan_inactive_door":
+		return "warn", "deactivated"
+	}
+	return "", ""
 }
 
 // linkSides flattens a candidate into the fixed Wix/Google/UniFi column order.
 func linkSides(c link.Candidate) []linkSide {
-	sides := []linkSide{{System: "Wix", Label: c.Wix.Label, Email: c.Wix.Email, Detail: c.Wix.Detail, Found: true}}
+	wix := linkSide{System: "Wix", Label: c.Wix.Label, Email: c.Wix.Email, Detail: c.Wix.Detail, Found: true}
+	wix.BadgeClass, wix.BadgeText = sideStatusBadge(c.Wix)
+	sides := []linkSide{wix}
 	if c.Google != nil {
-		sides = append(sides, linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true})
+		g := linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true}
+		g.BadgeClass, g.BadgeText = sideStatusBadge(*c.Google)
+		sides = append(sides, g)
 	} else {
 		sides = append(sides, linkSide{System: "Google"})
 	}
@@ -103,6 +128,7 @@ func linkSides(c link.Candidate) []linkSide {
 		if c.EmailFix != nil {
 			u.Detail = "email → " + c.EmailFix.Wanted
 		}
+		u.BadgeClass, u.BadgeText = sideStatusBadge(*c.Unifi)
 		sides = append(sides, u)
 	} else {
 		sides = append(sides, linkSide{System: "UniFi"})
@@ -119,7 +145,7 @@ func linkSelectableCount(candidates []link.Candidate, lv linksView) int {
 	}
 	n := 0
 	for _, c := range candidates {
-		if c.EmailFix == nil || lv.ApplyEnabled {
+		if !c.NeedsApply() || lv.ApplyEnabled {
 			n++
 		}
 	}
@@ -129,9 +155,20 @@ func linkSelectableCount(candidates []link.Candidate, lv linksView) int {
 // linkConfirm is the hx-confirm text for a proposal: the name-match tier spells
 // out the UniFi email rewrite, since that one edits a live door user.
 func linkConfirm(c link.Candidate) string {
+	if c.Wix.Problem == "wix_canceled_unlinked" {
+		return fmt.Sprintf("This Wix subscription is canceled. Linking will cause the next reconcile pass to "+
+			"suspend %s's Google account and remove UniFi door access. Continue?", c.Wix.Label)
+	}
+	if c.EmailFix != nil && c.Reactivate {
+		return fmt.Sprintf("This changes the UniFi user's email from %s to %s and restores their door access, then links these accounts to %s. Continue?",
+			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
+	}
 	if c.EmailFix != nil {
 		return fmt.Sprintf("This changes the UniFi user's email from %s to %s, then links these accounts to %s. Continue?",
 			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
+	}
+	if c.Reactivate {
+		return fmt.Sprintf("This restores %s's UniFi door access, then links these accounts. Continue?", c.Wix.Label)
 	}
 	return fmt.Sprintf("Link these accounts to %s? This only updates doorman's own records.", c.Wix.Label)
 }

@@ -229,6 +229,77 @@ func TestCandidateID_StableAndContentAddressed(t *testing.T) {
 	}
 }
 
+// Propose only branches on Source, never Problem — a canceled-and-unlinked
+// Wix entry must match exactly like an entitled-and-unprovisioned one, so a
+// deactivation link works through the same UI path as a provisioning link.
+func TestPropose_CanceledWixEntryMatchesLikeEntitledOne(t *testing.T) {
+	canceled := wix("w1", "Jane", "Doe", "jane.doe@example.com", "Monthly")
+	canceled.Problem = "wix_canceled_unlinked"
+
+	got := Propose([]domain.UnmatchedEntry{
+		canceled,
+		door("u1", "Jane", "Doe", "jane.doe@example.com"),
+	})
+	if len(got) != 1 {
+		t.Fatalf("want 1 candidate, got %d", len(got))
+	}
+	c := got[0]
+	if c.Tier != TierEmail {
+		t.Errorf("tier = %q, want %q", c.Tier, TierEmail)
+	}
+	if c.Wix.Problem != "wix_canceled_unlinked" {
+		t.Errorf("candidate lost the wix Problem code: got %q", c.Wix.Problem)
+	}
+	if c.Unifi == nil || c.Unifi.ExternalID != "u1" {
+		t.Errorf("want the door user linked, got %+v", c.Unifi)
+	}
+}
+
+// An entitled Wix member adopting a deactivated door user should get their
+// access restored as part of linking.
+func TestPropose_EntitledMatchToDeactivatedDoorUserSetsReactivate(t *testing.T) {
+	inactive := door("u1", "Jane", "Doe", "jane.doe@example.com")
+	inactive.Problem = "orphan_inactive_door"
+
+	got := Propose([]domain.UnmatchedEntry{
+		wix("w1", "Jane", "Doe", "jane.doe@example.com", "Monthly"),
+		inactive,
+	})
+	if len(got) != 1 {
+		t.Fatalf("want 1 candidate, got %d", len(got))
+	}
+	c := got[0]
+	if !c.Reactivate {
+		t.Error("want Reactivate set for an entitled member matched to a deactivated door user")
+	}
+	if !c.NeedsApply() {
+		t.Error("a reactivating link needs apply mode")
+	}
+	if req := c.Request(); !req.UnifiReactivate {
+		t.Error("Request().UnifiReactivate should carry the reactivation through")
+	}
+}
+
+// A canceled buyer matched to a deactivated door user has nothing to
+// reactivate — the point of that link is to let deprovision clean it up.
+func TestPropose_CanceledMatchToDeactivatedDoorUserDoesNotReactivate(t *testing.T) {
+	canceled := wix("w1", "Jane", "Doe", "jane.doe@example.com", "Monthly")
+	canceled.Problem = "wix_canceled_unlinked"
+	inactive := door("u1", "Jane", "Doe", "jane.doe@example.com")
+	inactive.Problem = "orphan_inactive_door"
+
+	got := Propose([]domain.UnmatchedEntry{canceled, inactive})
+	if len(got) != 1 {
+		t.Fatalf("want 1 candidate, got %d", len(got))
+	}
+	if got[0].Reactivate {
+		t.Error("a canceled buyer's link should not reactivate the door user")
+	}
+	if got[0].NeedsApply() {
+		t.Error("this link should be local-only, not requiring apply mode")
+	}
+}
+
 func TestNameKey_FoldsCaseAndWhitespace(t *testing.T) {
 	a := nameKey(domain.UnmatchedEntry{FirstName: "Jane", LastName: "Doe"})
 	b := nameKey(domain.UnmatchedEntry{Label: "  jane   DOE "})

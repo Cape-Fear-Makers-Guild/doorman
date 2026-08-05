@@ -117,6 +117,11 @@ type LinkRequest struct {
 	// corrected to before linking (the lower-confidence name-match tier). It is a
 	// mutating UniFi call, so it requires apply mode.
 	UnifiEmailFix string
+	// UnifiReactivate, when true, restores the UniFi user's door access as part
+	// of linking: the entitled Wix member is adopting a door user that was left
+	// deactivated. Like UnifiEmailFix, it is a mutating UniFi call and requires
+	// apply mode.
+	UnifiReactivate bool
 }
 
 // ReconcileRun is one row of persisted reconcile-pass history, driving the

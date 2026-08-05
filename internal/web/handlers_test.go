@@ -49,6 +49,7 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 		[]domain.UnmatchedEntry{
 			{Source: "unifi", Problem: "orphan_active_door", Label: "Stray Fob", SnapshotAt: time.Now()},
 			{Source: "google", Problem: "orphan_account", Label: "ghost@cfmakers.com", SnapshotAt: time.Now()},
+			{Source: "wix", Problem: "wix_canceled_unlinked", Label: "Cal Cancelled", SnapshotAt: time.Now()},
 		},
 	); err != nil {
 		t.Fatal(err)
@@ -59,7 +60,10 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	// Member problem code rendered via its friendly label.
-	for _, want := range []string{"No access method", "Ann Adams", "Stray Fob", "ghost@cfmakers.com"} {
+	for _, want := range []string{
+		"No access method", "Ann Adams", "Stray Fob", "ghost@cfmakers.com",
+		"Canceled Wix subscriber, UniFi/Google account not linked", "Cal Cancelled",
+	} {
 		if !contains(body, want) {
 			t.Errorf("/problems body missing %q; body:\n%s", want, body)
 		}
