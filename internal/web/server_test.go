@@ -408,6 +408,47 @@ func TestPlanPageTriggersReconciler(t *testing.T) {
 	assertOneAudit(t, st, "plan.reconcile", "", "admin")
 }
 
+// A forged or replayed cross-site POST must be rejected before it reaches the
+// handler, while the dashboard's own same-origin requests still succeed.
+func TestCSRFRejectsCrossOriginPOST(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, _ := newTestServerWith(t, fr)
+
+	post := func(headers map[string]string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("POST", ts.URL+"/plan/check", nil)
+		req.SetBasicAuth("admin", "secret")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+
+	// A forged cross-site request: Sec-Fetch-Site says so directly.
+	if resp := post(map[string]string{"Sec-Fetch-Site": "cross-site"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site Sec-Fetch-Site: status = %d, want 403", resp.StatusCode)
+	}
+
+	// A forged request from another origin, old-browser fallback path (Origin
+	// present, doesn't match Host, no Sec-Fetch-Site).
+	if resp := post(map[string]string{"Origin": "https://evil.example"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("mismatched Origin: status = %d, want 403", resp.StatusCode)
+	}
+
+	// A genuine same-origin browser request must still succeed.
+	if resp := post(map[string]string{"Sec-Fetch-Site": "same-origin"}); resp.StatusCode != http.StatusOK {
+		t.Errorf("same-origin Sec-Fetch-Site: status = %d, want 200", resp.StatusCode)
+	}
+	if resp := post(map[string]string{"Origin": ts.URL}); resp.StatusCode != http.StatusOK {
+		t.Errorf("matching Origin: status = %d, want 200", resp.StatusCode)
+	}
+}
+
 // A trigger that starts nothing (a pass was already in flight) shouldn't be
 // audited — nothing new actually happened.
 func TestPlanPageReconcileTrigger_NoopNotAudited(t *testing.T) {

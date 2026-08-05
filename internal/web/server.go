@@ -128,7 +128,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /audit", s.handleAudit)
 	mux.HandleFunc("GET /styleguide", s.handleStyleGuide)
 	mux.Handle("GET /static/", staticHandler())
-	return s.basicAuth(mux)
+
+	csrf := http.NewCrossOriginProtection()
+	csrf.SetDenyHandler(http.HandlerFunc(s.handleCSRFRejected))
+	return s.basicAuth(csrf.Handler(mux))
 }
 
 // staticHandler serves the embedded static assets (currently just vendored
@@ -158,6 +161,15 @@ func (s *Server) basicAuth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// handleCSRFRejected logs a rejected cross-origin mutation (a forged request,
+// or a reverse proxy not forwarding the original Host header — see the
+// deployment note in README.md) before responding like the library's default
+// deny handler would.
+func (s *Server) handleCSRFRejected(w http.ResponseWriter, r *http.Request) {
+	s.log.Warn("csrf: rejected cross-origin request", "method", r.Method, "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+	http.Error(w, "cross-origin request rejected", http.StatusForbidden)
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, c templ.Component) {
