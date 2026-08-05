@@ -206,6 +206,44 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		}
 	}
 
+	// 2b. cascade family dependents: entitled(dependent) := entitled(sponsor).
+	// A sponsor must be ManagedByWix (enforced at link time — LinkFamily); a
+	// dependent whose sponsor row is gone or no longer Wix-managed falls back to
+	// not-entitled rather than being left orphaned-active (issue #57).
+	familyRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByFamily)
+	if err != nil {
+		e.log.Error("list family dependents failed", "err", err)
+		sum.Errors++
+	}
+	for _, row := range familyRows {
+		sponsorEntitled := false
+		if row.SponsorID != "" {
+			if sponsor, err := e.store.GetByID(ctx, row.SponsorID); err == nil && sponsor.ManagedBy == domain.ManagedByWix {
+				_, sponsorEntitled = entitled[sponsor.WixMemberID]
+			}
+		}
+		switch {
+		case sponsorEntitled && row.Status == domain.StatusMemberSuspended:
+			plan = append(plan, planAction(domain.ActionReactivate, row, "sponsor entitled again; reactivate"))
+			if apply {
+				if e.reactivate(ctx, row) {
+					sum.Reactivated++
+				} else {
+					sum.Errors++
+				}
+			}
+		case !sponsorEntitled && row.Status == domain.StatusMemberActive:
+			plan = append(plan, planAction(domain.ActionDeprovision, row, "sponsor no longer entitled; suspend"))
+			if apply {
+				if e.deprovision(ctx, row) {
+					sum.Suspended++
+				} else {
+					sum.Errors++
+				}
+			}
+		}
+	}
+
 	// 3. pending welcome emails (delivery failed or was deferred).
 	pending, err := e.store.ListWelcomePending(ctx)
 	if err != nil {

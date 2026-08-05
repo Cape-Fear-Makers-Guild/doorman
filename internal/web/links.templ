@@ -116,6 +116,18 @@ templ LinkList(lv linksView) {
 		<div id="name-matches-list">
 			@linkCards(lv.NameMatches, lv, "No name matches to propose.")
 		</div>
+
+		<h2>Family matches ({ strconv.Itoa(len(lv.FamilyMatches)) })</h2>
+		<p class="muted">
+			A Google/UniFi account sharing a last name with exactly one existing Wix-managed
+			member. Confirming one doesn't create a fresh Wix-matched row — it ties the
+			account's access to that member's plan as a dependent, active while the sponsor is
+			entitled and suspended the moment they aren't.
+		</p>
+		@familyBulkBar("family-matches", lv, lv.FamilyMatches)
+		<div id="family-matches-list">
+			@familyCards(lv.FamilyMatches, lv, "No family matches to propose.")
+		</div>
 	</div>
 }
 
@@ -166,6 +178,78 @@ templ linkBulkBar(group string, lv linksView, candidates []link.Candidate) {
 				hx-confirm="Link the selected accounts? Continue?"
 			>Link selected</button>
 		</div>
+	}
+}
+
+// familyBulkBar mirrors linkBulkBar for the family tier, which is never
+// apply-gated (no UniFi email correction), so linkSelectionScript's generic
+// per-group wiring works unchanged over its checkboxes/button too.
+templ familyBulkBar(group string, lv linksView, candidates []link.FamilyCandidate) {
+	if familySelectableCount(candidates, lv) > 0 {
+		<div class="link-bulk-bar" data-group={ group }>
+			<label class="link-select-all-label">
+				<input type="checkbox" class="link-select-all"/>
+				Select all
+			</label>
+			<span class="link-select-count muted">0 selected</span>
+			<button
+				type="button"
+				class="primary"
+				disabled
+				hx-post="/links/apply-bulk"
+				hx-include={ "#" + group + "-list input[name='candidate_id']:checked" }
+				hx-target="#link-list"
+				hx-swap="outerHTML"
+				hx-confirm="Link the selected accounts as dependents? Continue?"
+			>Link selected</button>
+		</div>
+	}
+}
+
+templ familyCards(candidates []link.FamilyCandidate, lv linksView, emptyText string) {
+	if len(candidates) == 0 {
+		<p class="empty">{ emptyText }</p>
+	} else {
+		for _, c := range candidates {
+			<div class="link-card">
+				if lv.HasRunner {
+					<input type="checkbox" name="candidate_id" value={ c.ID } class="link-select" aria-label={ "select " + c.SponsorName + "'s dependent" }/>
+				}
+				<div class="link-sides">
+					for _, side := range familySides(c) {
+						<div class="link-side">
+							<div class="link-system">{ side.System }</div>
+							if side.Found {
+								<div class="link-name">
+									{ side.Label }
+									if side.BadgeText != "" {
+										@badge(side.BadgeClass, side.BadgeText)
+									}
+								</div>
+								if side.Email != "" {
+									<div class="muted">{ side.Email }</div>
+								}
+							} else {
+								<div class="empty">nothing to link</div>
+							}
+						</div>
+					}
+				</div>
+				<div class="link-confirm">
+					@badge("warn", "family match")
+					if lv.HasRunner {
+						<button
+							class="primary"
+							hx-post="/links/apply"
+							hx-vals={ `{"candidate_id":"` + c.ID + `"}` }
+							hx-target="#link-list"
+							hx-swap="outerHTML"
+							hx-confirm={ familyConfirm(c) }
+						>Link</button>
+					}
+				</div>
+			</div>
+		}
 	}
 }
 

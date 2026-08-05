@@ -20,12 +20,14 @@ import (
 // fakeReconciler records Trigger/Link calls and reports settable Running and
 // apply states.
 type fakeReconciler struct {
-	mu       sync.Mutex
-	triggers []bool
-	links    []domain.LinkRequest
-	linkErr  error
-	running  atomic.Bool
-	apply    atomic.Bool
+	mu          sync.Mutex
+	triggers    []bool
+	links       []domain.LinkRequest
+	linkErr     error
+	familyLinks []domain.FamilyLinkRequest
+	familyErr   error
+	running     atomic.Bool
+	apply       atomic.Bool
 }
 
 func (f *fakeReconciler) ApplyEnabled() bool { return f.apply.Load() }
@@ -46,6 +48,22 @@ func (f *fakeReconciler) linkCalls() []domain.LinkRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]domain.LinkRequest(nil), f.links...)
+}
+
+func (f *fakeReconciler) LinkFamily(_ context.Context, req domain.FamilyLinkRequest) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.familyErr != nil {
+		return f.familyErr
+	}
+	f.familyLinks = append(f.familyLinks, req)
+	return nil
+}
+
+func (f *fakeReconciler) familyLinkCalls() []domain.FamilyLinkRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]domain.FamilyLinkRequest(nil), f.familyLinks...)
 }
 
 func (f *fakeReconciler) Trigger(apply bool) bool {

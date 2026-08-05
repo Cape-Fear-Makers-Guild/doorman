@@ -8,10 +8,12 @@ package domain
 
 import "time"
 
-// ManagedBy distinguishes Wix-driven members from manually-created ones.
+// ManagedBy distinguishes Wix-driven members from manually-created ones and
+// family dependents whose access rides on a sponsor's entitlement.
 const (
 	ManagedByWix    = "wix"
 	ManagedByManual = "manual"
+	ManagedByFamily = "family"
 )
 
 // Member status values.
@@ -24,7 +26,7 @@ const (
 // It is the in-memory shape of a row in the state store.
 type Member struct {
 	ID            string // internal UUID primary key
-	WixMemberID   string // empty for manual members
+	WixMemberID   string // empty for manual and family members
 	GoogleEmail   string // generated flast@<domain>
 	GoogleUserID  string // Directory immutable id
 	UnifiUserID   string // UniFi identity id
@@ -32,11 +34,17 @@ type Member struct {
 	LastName      string
 	PersonalEmail string // recoveryEmail + welcome-email target
 	PlanName      string
-	ManagedBy     string // ManagedByWix | ManagedByManual
-	Status        string // StatusMemberActive | StatusMemberSuspended
-	WelcomeSent   bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily
+	// SponsorID is the Member.ID of the entitled Wix member this dependent's
+	// access rides on. Set only when ManagedBy is ManagedByFamily; the sponsor
+	// must itself be ManagedByWix (a dependent can't sponsor another dependent).
+	// entitled(family member) := entitled(sponsor); see reconcile.Engine's
+	// family cascade in ReconcileOnce.
+	SponsorID   string
+	Status      string // StatusMemberActive | StatusMemberSuspended
+	WelcomeSent bool
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // OrderStatus mirrors the Wix pricing-plans order lifecycle.
@@ -117,6 +125,21 @@ type LinkRequest struct {
 	// corrected to before linking (the lower-confidence name-match tier). It is a
 	// mutating UniFi call, so it requires apply mode.
 	UnifiEmailFix string
+}
+
+// FamilyLinkRequest adopts pre-existing Google and/or UniFi accounts into a
+// family-managed dependent member row, tying its access to a sponsor's
+// entitlement instead of an order of its own. Unlike LinkRequest it has no
+// WixMemberID: the row it creates or updates is keyed on SponsorID (a Member.ID)
+// rather than a Wix member id.
+type FamilyLinkRequest struct {
+	SponsorID     string
+	FirstName     string
+	LastName      string
+	PersonalEmail string
+	GoogleEmail   string // both Google fields empty = don't link a Google account
+	GoogleUserID  string
+	UnifiUserID   string // empty = don't link a UniFi door user
 }
 
 // ReconcileRun is one row of persisted reconcile-pass history, driving the

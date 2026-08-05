@@ -23,13 +23,23 @@ type Store interface {
 	GetByWixID(ctx context.Context, wixID string) (*domain.Member, error)
 	// GetByEmail returns the member with the given Google email, or ErrNotFound.
 	GetByEmail(ctx context.Context, email string) (*domain.Member, error)
+	// GetByID returns the member with the given internal id, or ErrNotFound. Used
+	// to resolve a family dependent's SponsorID to the sponsor's own row.
+	GetByID(ctx context.Context, id string) (*domain.Member, error)
 	// Upsert inserts or updates a member, keyed by ID. It assigns ID/CreatedAt for
 	// new rows and refreshes UpdatedAt on every call.
 	Upsert(ctx context.Context, m *domain.Member) error
 	// ListManagedActive returns active rows managed by the given system. The
-	// reconcile diff calls this with ManagedByWix; manual rows are structurally
-	// excluded so they can never be auto-deprovisioned.
+	// reconcile diff calls this with ManagedByWix; manual and family rows are
+	// structurally excluded so they can never be auto-deprovisioned by the
+	// Wix-order diff (family rows are deprovisioned by the separate sponsor
+	// cascade instead — see reconcile.Engine.ReconcileOnce).
 	ListManagedActive(ctx context.Context, managedBy string) ([]*domain.Member, error)
+	// ListByManagedBy returns every row (any status) managed by the given system.
+	// Unlike ListManagedActive this isn't status-filtered — the family-dependent
+	// cascade needs suspended rows too, to reactivate them when their sponsor
+	// regains entitlement.
+	ListByManagedBy(ctx context.Context, managedBy string) ([]*domain.Member, error)
 	// SetStatus updates only the status (and UpdatedAt) for a row.
 	SetStatus(ctx context.Context, id, status string) error
 	// MarkWelcomeSent flags the welcome email as delivered.

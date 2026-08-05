@@ -70,6 +70,47 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 	}
 }
 
+// A UniFi/Google orphan sharing a last name with exactly one existing
+// Wix-managed member already has a family-match proposal on the Links page,
+// so it's excluded from the Problems page's bare orphan groups rather than
+// listed twice with no extra information.
+func TestHandleProblems_ExcludesEntriesWithACandidateSponsor(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	sponsor := &domain.Member{
+		WixMemberID: "wix-sponsor", GoogleEmail: "alice.nguyen@cfmakers.com",
+		FirstName: "Alice", LastName: "Nguyen", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, sponsor); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveSnapshot(ctx, nil, []domain.UnmatchedEntry{
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-bao",
+			Label: "Bao Nguyen", FirstName: "Bao", LastName: "Nguyen",
+			Email: "bao.nguyen@personal.com", SnapshotAt: time.Now()},
+		{Source: "google", Problem: "orphan_account", ExternalID: "g-nomatch",
+			Label: "No Match", FirstName: "No", LastName: "Match", SnapshotAt: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := getBody(t, ts.URL, "/problems")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if contains(body, "Bao Nguyen") {
+		t.Error("Bao Nguyen has a candidate sponsor (Alice Nguyen) and should not appear in the bare orphan group")
+	}
+	if !contains(body, "No Match") {
+		t.Error("an orphan with no candidate sponsor should still appear")
+	}
+	if !contains(body, "with no matching member or sponsor") {
+		t.Error("orphan group heading should mention 'member or sponsor'")
+	}
+}
+
 func TestHandleOverview_CountsProblems(t *testing.T) {
 	ctx := context.Background()
 	ts, st := newTestServer(t)

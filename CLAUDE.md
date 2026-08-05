@@ -6,6 +6,17 @@ Doorman keeps CF Makers membership in sync across Wix (billing source of truth),
 Google Workspace, and UniFi Access. It's a single dependency-light Go binary; see
 [README.md](README.md) for architecture, the CLI, and configuration.
 
+## CLI scope: don't add more mutation subcommands
+
+`doorman members …` (`internal/cli/members.go`) already has a small set of
+mutations (`add-manual`, `suspend`, `reactivate`, `resend-welcome`) kept as a
+pre-existing exception (see
+[#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21)) — not a
+pattern to extend. The CLI's job is running the daemon (`run`/`reconcile-once`)
+and `serve`. When a task needs a new way to mutate a member/account, add it to
+the web dashboard (the Links page's confirm flow, or a future write action
+there — see `internal/web`) instead of a new `doorman members` subcommand.
+
 ## Sharing screenshots of UI changes
 
 **Screenshots of any UI change are highly encouraged — share them directly in the

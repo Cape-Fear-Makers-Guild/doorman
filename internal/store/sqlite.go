@@ -107,7 +107,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 func (s *SQLite) Close() error { return s.db.Close() }
 
 const memberColumns = `id, wix_member_id, google_email, google_user_id, unifi_user_id,
-	first_name, last_name, personal_email, plan_name, managed_by, status, welcome_sent,
+	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, status, welcome_sent,
 	created_at, updated_at`
 
 func (s *SQLite) GetByWixID(ctx context.Context, wixID string) (*domain.Member, error) {
@@ -119,6 +119,12 @@ func (s *SQLite) GetByWixID(ctx context.Context, wixID string) (*domain.Member, 
 func (s *SQLite) GetByEmail(ctx context.Context, email string) (*domain.Member, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+memberColumns+` FROM members WHERE google_email = ?`, email)
+	return scanMember(row)
+}
+
+func (s *SQLite) GetByID(ctx context.Context, id string) (*domain.Member, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+memberColumns+` FROM members WHERE id = ?`, id)
 	return scanMember(row)
 }
 
@@ -134,7 +140,7 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO members (`+memberColumns+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			wix_member_id  = excluded.wix_member_id,
 			google_email   = excluded.google_email,
@@ -145,12 +151,13 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 			personal_email = excluded.personal_email,
 			plan_name      = excluded.plan_name,
 			managed_by     = excluded.managed_by,
+			sponsor_id     = excluded.sponsor_id,
 			status         = excluded.status,
 			welcome_sent   = excluded.welcome_sent,
 			updated_at     = excluded.updated_at
 	`,
 		m.ID, nullable(m.WixMemberID), m.GoogleEmail, m.GoogleUserID, m.UnifiUserID,
-		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.Status,
+		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, m.Status,
 		boolToInt(m.WelcomeSent), m.CreatedAt.Format(time.RFC3339), m.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
@@ -163,6 +170,15 @@ func (s *SQLite) ListManagedActive(ctx context.Context, managedBy string) ([]*do
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+memberColumns+` FROM members WHERE managed_by = ? AND status = ?`,
 		managedBy, domain.StatusMemberActive)
+	if err != nil {
+		return nil, err
+	}
+	return scanMembers(rows)
+}
+
+func (s *SQLite) ListByManagedBy(ctx context.Context, managedBy string) ([]*domain.Member, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+memberColumns+` FROM members WHERE managed_by = ?`, managedBy)
 	if err != nil {
 		return nil, err
 	}
@@ -440,7 +456,7 @@ func scanMember(row scanner) (*domain.Member, error) {
 		createdAt, updatedAt                   string
 	)
 	err := row.Scan(&m.ID, &wixID, &m.GoogleEmail, &googleUserID, &unifiID,
-		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.Status,
+		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &m.Status,
 		&welcomeSent, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

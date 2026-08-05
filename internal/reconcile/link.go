@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/store"
@@ -107,4 +108,117 @@ func (e *Engine) LinkAccounts(ctx context.Context, req domain.LinkRequest, apply
 		"google_email", row.GoogleEmail, "unifi_user_id", row.UnifiUserID,
 		"unifi_email_fix", req.UnifiEmailFix != "", "status", status)
 	return nil
+}
+
+// LinkFamily adopts pre-existing Google and/or UniFi accounts into a
+// family-managed dependent member row, whose access rides on the sponsor's
+// entitlement rather than an order of its own (see ReconcileOnce's family
+// cascade). The sponsor must already be a ManagedByWix member — chaining a
+// dependent off another dependent isn't allowed (issue #57). Unlike
+// LinkAccounts this never corrects a UniFi email: the family-match tier has no
+// Wix-side email to correct toward, so it only ever adopts accounts as-is and
+// makes no mutating third-party calls.
+func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error {
+	if req.SponsorID == "" {
+		return errors.New("link family: sponsor id required")
+	}
+	if req.GoogleUserID == "" && req.GoogleEmail == "" && req.UnifiUserID == "" {
+		return errors.New("link family: nothing to link (no Google or UniFi account given)")
+	}
+
+	sponsor, err := e.store.GetByID(ctx, req.SponsorID)
+	if err != nil {
+		return fmt.Errorf("link family: look up sponsor: %w", err)
+	}
+	if sponsor.ManagedBy != domain.ManagedByWix {
+		return fmt.Errorf("link family: sponsor %s is not a Wix-managed member", sponsor.ID)
+	}
+
+	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
+		return e.wix.ListEntitlementOrders(ctx)
+	})
+	if err != nil {
+		return fmt.Errorf("link family: list wix orders: %w", err)
+	}
+	status := domain.StatusMemberSuspended
+	if _, ok := EntitledBuyers(orders, e.opt.Now())[sponsor.WixMemberID]; ok {
+		status = domain.StatusMemberActive
+	}
+
+	row, err := e.findFamilyRow(ctx, req)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		row = &domain.Member{
+			SponsorID: req.SponsorID,
+			FirstName: req.FirstName,
+			LastName:  req.LastName,
+			ManagedBy: domain.ManagedByFamily,
+			// The account(s) already exist and the dependent already has their
+			// password: nothing to welcome them to (same reasoning as LinkAccounts).
+			WelcomeSent: true,
+		}
+	}
+	row.Status = status
+	if req.PersonalEmail != "" {
+		row.PersonalEmail = req.PersonalEmail
+	}
+	if req.GoogleEmail != "" {
+		row.GoogleEmail = req.GoogleEmail
+	}
+	if req.GoogleUserID != "" {
+		row.GoogleUserID = req.GoogleUserID
+	}
+	if req.UnifiUserID != "" {
+		row.UnifiUserID = req.UnifiUserID
+	}
+	if err := e.store.Upsert(ctx, row); err != nil {
+		return fmt.Errorf("link family: persist member: %w", err)
+	}
+
+	e.log.Info("linked pre-existing accounts to family dependent",
+		"sponsor_id", req.SponsorID, "member_id", row.ID,
+		"google_email", row.GoogleEmail, "unifi_user_id", row.UnifiUserID, "status", status)
+	return nil
+}
+
+// findFamilyRow looks for an existing dependent row this request should update
+// rather than duplicate: first by an identity (Google/UniFi user id) already
+// recorded against this sponsor, then — since the two sides of one dependent
+// can be proposed and confirmed separately when they didn't pair up at
+// proposal time — by the same sponsor and name with the requested side still
+// unset. Returns (nil, nil) when nothing matches, meaning a fresh row is
+// warranted.
+func (e *Engine) findFamilyRow(ctx context.Context, req domain.FamilyLinkRequest) (*domain.Member, error) {
+	rows, err := e.store.ListByManagedBy(ctx, domain.ManagedByFamily)
+	if err != nil {
+		return nil, fmt.Errorf("link family: list existing dependents: %w", err)
+	}
+	for _, row := range rows {
+		if row.SponsorID != req.SponsorID {
+			continue
+		}
+		if req.GoogleUserID != "" && row.GoogleUserID == req.GoogleUserID {
+			return row, nil
+		}
+		if req.UnifiUserID != "" && row.UnifiUserID == req.UnifiUserID {
+			return row, nil
+		}
+	}
+	for _, row := range rows {
+		if row.SponsorID != req.SponsorID {
+			continue
+		}
+		if !strings.EqualFold(row.FirstName, req.FirstName) || !strings.EqualFold(row.LastName, req.LastName) {
+			continue
+		}
+		if req.GoogleUserID != "" && row.GoogleUserID == "" {
+			return row, nil
+		}
+		if req.UnifiUserID != "" && row.UnifiUserID == "" {
+			return row, nil
+		}
+	}
+	return nil, nil
 }

@@ -19,6 +19,11 @@ type memberView struct {
 	Member    *domain.Member
 	Status    domain.MemberStatus
 	HasStatus bool
+	// SponsorName is the resolved display name of Member.SponsorID, set only for
+	// ManagedByFamily rows. Empty means the sponsor row is gone or invalid — the
+	// same condition the reconcile snapshot flags as the "sponsor_missing"
+	// problem (see internal/reconcile/snapshot.go).
+	SponsorName string
 }
 
 // problemLabelText maps a machine problem code (see internal/audit and
@@ -41,6 +46,7 @@ var problemLabelText = map[string]string{
 	"orphan_inactive_door":     "Orphan deactivated door user",
 	"orphan_account_suspended": "Orphan suspended Google account",
 	"wix_canceled_unlinked":    "Canceled Wix member, not linked",
+	"sponsor_missing":          "Family sponsor missing or no longer Wix-managed",
 }
 
 // planView is everything the /plan page (and its polling panel fragment) needs:
@@ -57,15 +63,18 @@ type planView struct {
 // linksView is everything the /links page needs: the proposals split by
 // confidence tier, plus what this process is allowed to do about them.
 type linksView struct {
-	EmailMatches []link.Candidate // exact email match — linking is local-only
-	NameMatches  []link.Candidate // name match, emails differ — may correct a UniFi email
-	HasRunner    bool             // this process owns the state database → links can be applied
-	ApplyEnabled bool             // …and may mutate UniFi, which the name-match tier needs
-	Bulk         *linkBulkResult  // set only right after a bulk apply, to report the outcome
+	EmailMatches  []link.Candidate       // exact email match — linking is local-only
+	NameMatches   []link.Candidate       // name match, emails differ — may correct a UniFi email
+	FamilyMatches []link.FamilyCandidate // shared last name with an existing sponsor — always local-only
+	HasRunner     bool                   // this process owns the state database → links can be applied
+	ApplyEnabled  bool                   // …and may mutate UniFi, which the name-match tier needs
+	Bulk          *linkBulkResult        // set only right after a bulk apply, to report the outcome
 }
 
 // Total is the number of proposals on offer, for the page's summary line.
-func (lv linksView) Total() int { return len(lv.EmailMatches) + len(lv.NameMatches) }
+func (lv linksView) Total() int {
+	return len(lv.EmailMatches) + len(lv.NameMatches) + len(lv.FamilyMatches)
+}
 
 // linkBulkResult reports the outcome of a POST /links/apply-bulk request, so the
 // re-rendered list can tell the operator which of their selections landed
@@ -134,6 +143,45 @@ func linkSides(c link.Candidate) []linkSide {
 		sides = append(sides, linkSide{System: "UniFi"})
 	}
 	return sides
+}
+
+// familySides flattens a family candidate into the fixed Sponsor/Google/UniFi
+// column order, mirroring linkSides — the sponsor takes the anchor column Wix
+// occupies for the other two tiers, since a family candidate isn't anchored on
+// a Wix orphan at all.
+func familySides(c link.FamilyCandidate) []linkSide {
+	sides := []linkSide{{System: "Sponsor", Label: c.SponsorName, Found: true}}
+	if c.Google != nil {
+		g := linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true}
+		g.BadgeClass, g.BadgeText = sideStatusBadge(*c.Google)
+		sides = append(sides, g)
+	} else {
+		sides = append(sides, linkSide{System: "Google"})
+	}
+	if c.Unifi != nil {
+		u := linkSide{System: "UniFi", Label: c.Unifi.Label, Email: c.Unifi.Email, Found: true}
+		u.BadgeClass, u.BadgeText = sideStatusBadge(*c.Unifi)
+		sides = append(sides, u)
+	} else {
+		sides = append(sides, linkSide{System: "UniFi"})
+	}
+	return sides
+}
+
+// familySelectableCount mirrors linkSelectableCount for the family tier, which
+// never needs apply mode (no UniFi email correction) — every proposal counts
+// as long as this process can write to the store at all.
+func familySelectableCount(candidates []link.FamilyCandidate, lv linksView) int {
+	if !lv.HasRunner {
+		return 0
+	}
+	return len(candidates)
+}
+
+// familyConfirm is the hx-confirm text for a family-match proposal.
+func familyConfirm(c link.FamilyCandidate) string {
+	return fmt.Sprintf("Link these accounts as %s's dependent? Their Google/UniFi access will follow %s's "+
+		"membership from now on. This only updates doorman's own records.", c.SponsorName, c.SponsorName)
 }
 
 // linkSelectableCount is how many of the given proposals can currently be
@@ -247,6 +295,15 @@ func ago(t time.Time) string {
 func wixBadge(v memberView) (class, text string) {
 	if v.Member.ManagedBy == domain.ManagedByManual {
 		return "muted", "N/A (manual)"
+	}
+	if v.Member.ManagedBy == domain.ManagedByFamily {
+		if !v.HasStatus {
+			return "muted", "unknown"
+		}
+		if !v.Status.WixEntitled {
+			return "bad", "unentitled (family)"
+		}
+		return "ok", "active (family)"
 	}
 	if !v.HasStatus {
 		return "muted", "unknown"

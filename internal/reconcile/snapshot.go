@@ -110,12 +110,36 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	matchedWixID := make(map[string]bool, len(members))
 	matchedGoogleEmail := make(map[string]bool, len(members))
 	matchedUnifiID := make(map[string]bool, len(members))
+	byID := make(map[string]*domain.Member, len(members))
+	for _, row := range members {
+		byID[row.ID] = row
+	}
 
 	for _, row := range members {
 		st := domain.MemberStatus{MemberID: row.ID, SnapshotAt: now}
 		var problems []string
 
-		if row.WixMemberID != "" {
+		if row.ManagedBy == domain.ManagedByFamily {
+			// entitled(family member) := entitled(sponsor); a missing or
+			// non-Wix-managed sponsor is surfaced as a problem and treated as
+			// not-entitled rather than left orphaned-active (issue #57).
+			sponsor, ok := byID[row.SponsorID]
+			if !ok || sponsor.ManagedBy != domain.ManagedByWix {
+				problems = append(problems, "sponsor_missing")
+			} else {
+				if bo, ok := byBuyer[sponsor.WixMemberID]; ok {
+					st.WixOrderStatus = string(bo.status)
+					st.WixEndDate = bo.endDate
+					st.WixEntitled = bo.entitled
+				}
+				if wm, ok := byWixID[sponsor.WixMemberID]; ok {
+					st.WixPlanName = wm.PlanName
+				}
+			}
+			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
+				problems = append(problems, "unentitled_still_active")
+			}
+		} else if row.WixMemberID != "" {
 			if bo, ok := byBuyer[row.WixMemberID]; ok {
 				matchedWixID[row.WixMemberID] = true
 				st.WixOrderStatus = string(bo.status)

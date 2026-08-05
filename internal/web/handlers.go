@@ -24,10 +24,18 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	if err != nil {
 		return nil, err
 	}
+	nameByID := make(map[string]string, len(members))
+	for _, m := range members {
+		nameByID[m.ID] = strings.TrimSpace(m.FirstName + " " + m.LastName)
+	}
 	views := make([]memberView, 0, len(members))
 	for _, m := range members {
 		st, ok := statuses[m.ID]
-		views = append(views, memberView{Member: m, Status: st, HasStatus: ok})
+		v := memberView{Member: m, Status: st, HasStatus: ok}
+		if m.ManagedBy == domain.ManagedByFamily {
+			v.SponsorName = nameByID[m.SponsorID]
+		}
+		views = append(views, v)
 	}
 	sort.Slice(views, func(i, j int) bool {
 		a, b := views[i].Member, views[j].Member
@@ -230,27 +238,34 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, a
 	s.handlePlanPanel(w, r)
 }
 
-// linkCandidates recomputes the current link proposals from the cached snapshot.
+// linkCandidates recomputes the current link proposals from the cached
+// snapshot: the email/name tiers (anchored on unmatched Wix entries) and the
+// family tier (anchored on existing Wix-managed members as candidate
+// sponsors).
 //
 // Entries whose account is already recorded on some member row are dropped first:
 // the snapshot is only refreshed by a reconcile pass, so without this a link the
 // operator just confirmed would keep being proposed until the next pass ran.
-func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, error) {
+func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.FamilyCandidate, error) {
 	ctx := r.Context()
 	unmatched, err := s.store.ListUnmatched(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	members, err := s.store.ListAll(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	linked := make(map[string]bool, len(members)*3)
+	var sponsors []*domain.Member
 	for _, m := range members {
 		for _, id := range []string{m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
 			if id != "" {
 				linked[id] = true
 			}
+		}
+		if m.ManagedBy == domain.ManagedByWix {
+			sponsors = append(sponsors, m)
 		}
 	}
 	fresh := unmatched[:0:0]
@@ -259,11 +274,11 @@ func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, error) {
 			fresh = append(fresh, u)
 		}
 	}
-	return link.Propose(fresh), nil
+	return link.Propose(fresh), link.ProposeFamily(fresh, sponsors), nil
 }
 
 func (s *Server) linksData(r *http.Request) (linksView, error) {
-	candidates, err := s.linkCandidates(r)
+	candidates, familyCandidates, err := s.linkCandidates(r)
 	if err != nil {
 		return linksView{}, err
 	}
@@ -278,6 +293,7 @@ func (s *Server) linksData(r *http.Request) (linksView, error) {
 			lv.NameMatches = append(lv.NameMatches, c)
 		}
 	}
+	lv.FamilyMatches = familyCandidates
 	return lv, nil
 }
 
@@ -305,7 +321,7 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "candidate_id required", http.StatusBadRequest)
 		return
 	}
-	candidates, err := s.linkCandidates(r)
+	candidates, familyCandidates, err := s.linkCandidates(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -317,7 +333,16 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	var foundFamily *link.FamilyCandidate
 	if found == nil {
+		for i := range familyCandidates {
+			if familyCandidates[i].ID == id {
+				foundFamily = &familyCandidates[i]
+				break
+			}
+		}
+	}
+	if found == nil && foundFamily == nil {
 		http.Error(w, "that proposal is no longer current — reload the page", http.StatusConflict)
 		return
 	}
@@ -327,13 +352,20 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
 		return
 	}
-	if found.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
-		http.Error(w, "this link edits the UniFi user's email, which needs apply mode", http.StatusForbidden)
-		return
-	}
-	if err := s.reconciler.Link(r.Context(), found.Request()); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
+	if found != nil {
+		if found.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
+			http.Error(w, "this link edits the UniFi user's email, which needs apply mode", http.StatusForbidden)
+			return
+		}
+		if err := s.reconciler.Link(r.Context(), found.Request()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if err := s.reconciler.LinkFamily(r.Context(), foundFamily.Request()); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	// Re-render the list, now without the proposal just applied.
 	lv, err := s.linksData(r)
@@ -378,7 +410,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	candidates, err := s.linkCandidates(r)
+	candidates, familyCandidates, err := s.linkCandidates(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -387,26 +419,37 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 	for i := range candidates {
 		byID[candidates[i].ID] = &candidates[i]
 	}
+	byFamilyID := make(map[string]*link.FamilyCandidate, len(familyCandidates))
+	for i := range familyCandidates {
+		byFamilyID[familyCandidates[i].ID] = &familyCandidates[i]
+	}
 
 	result := &linkBulkResult{Attempted: len(ids)}
 	staleCount := 0
 	for _, id := range ids {
-		c, ok := byID[id]
-		if !ok {
-			staleCount++
+		if c, ok := byID[id]; ok {
+			if c.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
+				result.Failed = append(result.Failed, linkFailure{
+					Label: c.Wix.Label, Reason: "edits the UniFi user's email, which needs apply mode",
+				})
+				continue
+			}
+			if err := s.reconciler.Link(r.Context(), c.Request()); err != nil {
+				result.Failed = append(result.Failed, linkFailure{Label: c.Wix.Label, Reason: err.Error()})
+				continue
+			}
+			result.Applied++
 			continue
 		}
-		if c.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
-			result.Failed = append(result.Failed, linkFailure{
-				Label: c.Wix.Label, Reason: "edits the UniFi user's email, which needs apply mode",
-			})
+		if fc, ok := byFamilyID[id]; ok {
+			if err := s.reconciler.LinkFamily(r.Context(), fc.Request()); err != nil {
+				result.Failed = append(result.Failed, linkFailure{Label: fc.SponsorName, Reason: err.Error()})
+				continue
+			}
+			result.Applied++
 			continue
 		}
-		if err := s.reconciler.Link(r.Context(), c.Request()); err != nil {
-			result.Failed = append(result.Failed, linkFailure{Label: c.Wix.Label, Reason: err.Error()})
-			continue
-		}
-		result.Applied++
+		staleCount++
 	}
 	if staleCount > 0 {
 		reason := "no longer current — reload the page"
@@ -441,13 +484,17 @@ type unmatchedGroup struct {
 }
 
 // unmatchedGroupLabels fixes the display order and heading text for each
-// unmatched-entry problem code (see internal/reconcile/snapshot.go).
+// unmatched-entry problem code (see internal/reconcile/snapshot.go). The
+// Google/UniFi orphan codes say "member or sponsor" because an entry that
+// matches exactly one existing sponsor's last name is excluded from these
+// groups below — it already has a family-match proposal on the Links page,
+// so listing it again here as a bare, actionless orphan would be redundant.
 var unmatchedGroupOrder = []struct{ code, label string }{
 	{"entitled_not_provisioned", "Entitled Wix member, not yet provisioned"},
-	{"orphan_active_door", "Active UniFi door user with no matching member"},
-	{"orphan_inactive_door", "Deactivated UniFi door user with no matching member"},
-	{"orphan_account", "Google account with no matching member"},
-	{"orphan_account_suspended", "Suspended Google account with no matching member"},
+	{"orphan_active_door", "Active UniFi door user with no matching member or sponsor"},
+	{"orphan_inactive_door", "Deactivated UniFi door user with no matching member or sponsor"},
+	{"orphan_account", "Google account with no matching member or sponsor"},
+	{"orphan_account_suspended", "Suspended Google account with no matching member or sponsor"},
 	{"wix_canceled_unlinked", "Canceled Wix subscriber, UniFi/Google account not linked"},
 }
 
@@ -467,6 +514,24 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// Entries already proposed as somebody's family dependent (see /links'
+	// family tier) are dropped from the orphan groups below — same store read,
+	// just also fed through link.ProposeFamily so this page and the Links page
+	// never disagree about who already has a candidate sponsor.
+	_, familyCandidates, err := s.linkCandidates(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	sponsored := make(map[string]bool, len(familyCandidates)*2)
+	for _, c := range familyCandidates {
+		if c.Google != nil {
+			sponsored[c.Google.ExternalID] = true
+		}
+		if c.Unifi != nil {
+			sponsored[c.Unifi.ExternalID] = true
+		}
 	}
 
 	byCode := make(map[string][]memberProblemEntry)
@@ -493,6 +558,9 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 
 	unmatchedByCode := make(map[string][]domain.UnmatchedEntry)
 	for _, u := range unmatched {
+		if sponsored[u.ExternalID] {
+			continue
+		}
 		unmatchedByCode[u.Problem] = append(unmatchedByCode[u.Problem], u)
 	}
 	unmatchedGroups := make([]unmatchedGroup, 0, len(unmatchedGroupOrder))

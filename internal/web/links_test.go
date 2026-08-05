@@ -466,3 +466,92 @@ func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
 		t.Errorf("status = %d, want 400", status)
 	}
 }
+
+// seedFamilyMatch writes an existing Wix-managed sponsor member plus a UniFi
+// orphan sharing their last name, so the /links family tier has one proposal.
+func seedFamilyMatch(t *testing.T, st *store.Memory) (sponsorID string) {
+	t.Helper()
+	sponsor := &domain.Member{
+		WixMemberID: "wix-sponsor", GoogleEmail: "alice.nguyen@cfmakers.com",
+		FirstName: "Alice", LastName: "Nguyen", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(context.Background(), sponsor); err != nil {
+		t.Fatal(err)
+	}
+	entries := []domain.UnmatchedEntry{
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-bao",
+			Label: "Bao Nguyen", FirstName: "Bao", LastName: "Nguyen",
+			Email: "bao.nguyen@personal.com", SnapshotAt: time.Now()},
+	}
+	if err := st.SaveSnapshot(context.Background(), nil, entries); err != nil {
+		t.Fatal(err)
+	}
+	return sponsor.ID
+}
+
+func familyCandidateIDFor(t *testing.T, st *store.Memory) string {
+	t.Helper()
+	entries, err := st.ListUnmatched(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := st.ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := link.ProposeFamily(entries, members)
+	if len(got) == 0 {
+		t.Fatal("no family candidates proposed")
+	}
+	return got[0].ID
+}
+
+func TestHandleLinks_RendersFamilyTier(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedFamilyMatch(t, st)
+
+	status, body := getBody(t, ts.URL, "/links")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{"Family matches (1)", "Bao Nguyen", "Alice Nguyen"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q", want)
+		}
+	}
+}
+
+func TestHandleLinkApply_ConfirmsFamilyCandidate(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	sponsorID := seedFamilyMatch(t, st)
+	id := familyCandidateIDFor(t, st)
+
+	status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {id}})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	calls := fr.familyLinkCalls()
+	if len(calls) != 1 {
+		t.Fatalf("got %d LinkFamily calls, want 1", len(calls))
+	}
+	if calls[0].SponsorID != sponsorID || calls[0].UnifiUserID != "u-bao" {
+		t.Errorf("call = %+v, want sponsor %s and unifi u-bao", calls[0], sponsorID)
+	}
+}
+
+func TestHandleLinkApply_StaleFamilyCandidateRejected(t *testing.T) {
+	fr := &fakeReconciler{}
+	fr.apply.Store(true)
+	ts, st := newTestServerWith(t, fr)
+	seedFamilyMatch(t, st)
+
+	status, _ := postForm(t, ts.URL, "/links/apply", url.Values{"candidate_id": {"deadbeef"}})
+	if status != http.StatusConflict {
+		t.Errorf("status = %d, want 409", status)
+	}
+}

@@ -54,6 +54,9 @@ type Reconciler interface {
 	LinkApplyEnabled() bool
 	// Link adopts pre-existing accounts into a member row (see /links).
 	Link(ctx context.Context, req domain.LinkRequest) error
+	// LinkFamily adopts pre-existing accounts into a family-managed dependent
+	// row tied to a sponsor's entitlement (see /links' family tier).
+	LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error
 }
 
 // Server serves the dashboard.

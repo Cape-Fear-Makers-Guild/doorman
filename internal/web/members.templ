@@ -43,6 +43,9 @@ templ MemberRows(members []memberView, empty string) {
 				if v.Member.ManagedBy == domain.ManagedByManual {
 					@badge("muted", "manual")
 				}
+				if v.Member.ManagedBy == domain.ManagedByFamily {
+					@badge("muted", "family")
+				}
 			</td>
 			<td>{ v.Member.GoogleEmail }</td>
 			<td>{ v.Status.WixPlanName }</td>

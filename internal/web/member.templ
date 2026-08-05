@@ -3,7 +3,11 @@
 
 package web
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
 
 templ MemberPage(v memberView) {
 	@layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
@@ -13,6 +17,18 @@ templ MemberPage(v memberView) {
 			<tr><th>Google email</th><td>{ v.Member.GoogleEmail }</td></tr>
 			<tr><th>Personal email</th><td>{ v.Member.PersonalEmail }</td></tr>
 			<tr><th>Plan</th><td>{ v.Status.WixPlanName }</td></tr>
+			if v.Member.ManagedBy == domain.ManagedByFamily {
+				<tr>
+					<th>Sponsor</th>
+					<td>
+						if v.SponsorName != "" {
+							<a href={ templ.URL("/members/" + v.Member.SponsorID) }>{ v.SponsorName }</a>
+						} else {
+							@badge("bad", "missing")
+						}
+					</td>
+				</tr>
+			}
 			<tr>
 				<th>Wix</th>
 				<td>

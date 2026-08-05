@@ -59,6 +59,15 @@ func (s *Memory) GetByEmail(_ context.Context, email string) (*domain.Member, er
 	return nil, ErrNotFound
 }
 
+func (s *Memory) GetByID(_ context.Context, id string) (*domain.Member, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m, ok := s.rows[id]; ok {
+		return s.clone(m), nil
+	}
+	return nil, ErrNotFound
+}
+
 func (s *Memory) Upsert(_ context.Context, m *domain.Member) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -80,6 +89,18 @@ func (s *Memory) ListManagedActive(_ context.Context, managedBy string) ([]*doma
 	var out []*domain.Member
 	for _, m := range s.rows {
 		if m.ManagedBy == managedBy && m.Status == domain.StatusMemberActive {
+			out = append(out, s.clone(m))
+		}
+	}
+	return out, nil
+}
+
+func (s *Memory) ListByManagedBy(_ context.Context, managedBy string) ([]*domain.Member, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*domain.Member
+	for _, m := range s.rows {
+		if m.ManagedBy == managedBy {
 			out = append(out, s.clone(m))
 		}
 	}

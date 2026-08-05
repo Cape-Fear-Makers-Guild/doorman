@@ -117,3 +117,14 @@ func (r *Runner) Link(ctx context.Context, req domain.LinkRequest) error {
 	defer r.mu.Unlock()
 	return r.engine.LinkAccounts(ctx, req, r.linksApply)
 }
+
+// LinkFamily applies a confirmed family-dependent link (see /links' family
+// tier), serialized against reconcile passes the same way Link is. It never
+// mutates UniFi/Google, so it isn't gated by linksApply.
+func (r *Runner) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error {
+	if !r.mu.TryLock() {
+		return ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.LinkFamily(ctx, req)
+}

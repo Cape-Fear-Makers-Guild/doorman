@@ -44,6 +44,10 @@ and **never persisted**.
 **Manual members** (created via the CLI) are flagged `managed_by=manual` and are
 structurally excluded from the deprovision diff — they are never auto-suspended.
 
+**Family-plan dependents** (`managed_by=family`) ride on another member's
+entitlement instead of having a Wix order of their own — see
+[Family-plan dependents](#family-plan-dependents) below.
+
 ## CLI
 
 ```
@@ -66,6 +70,14 @@ it — the default — `run`, `reconcile-once`, and `serve`'s periodic loop are
 the plan of pending actions without mutating anything. The `doorman members …`
 subcommands are explicit, human-invoked mutations and always apply, regardless of
 `--apply`.
+
+> **CLI scope:** `doorman members …` is a small, pre-existing set of emergency/
+> bootstrapping mutations kept for now (see
+> [#21](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/21)), not a
+> pattern to keep extending. The CLI's job going forward is running the daemon
+> and `serve`; new member/account mutations belong on the web dashboard (the
+> Links page's confirm flow, or a future write action there), not as additional
+> `doorman members` subcommands.
 
 ## Web dashboard
 
@@ -117,7 +129,7 @@ and a reconcile pass would happily create duplicates alongside them.
 
 The **Links** page proposes putting those back together. It pairs each unmatched,
 entitled Wix member with the Google and/or UniFi orphan that looks like the same
-person and asks you to confirm, in two tiers:
+person and asks you to confirm, in three tiers:
 
 - **Email matches** — the addresses already agree, so confirming only records the
   existing accounts against a member row. Nothing is called out to Google or UniFi.
@@ -125,14 +137,20 @@ person and asks you to confirm, in two tiers:
   check these first: confirming one corrects the UniFi user's email to the member's
   personal address (the one Wix has, and the one door users are supposed to carry)
   and then links. That edits a live door user, so it needs apply mode.
+- **Family matches** — a Google/UniFi orphan sharing a last name with exactly one
+  existing Wix-managed member ("sponsor"). Unlike the other two tiers, confirming
+  one does *not* create a fresh Wix-matched row: it creates a `managed_by=family`
+  dependent tied to the sponsor (see [Family-plan dependents](#family-plan-dependents)
+  below). It never edits a live UniFi user, so it needs no apply mode.
 
-Proposals are always anchored on a Wix member — linking a Google account to a door
-user with no entitlement behind it would create a member row that is structurally
-exempt from auto-deprovisioning, so it's deliberately not offered. Anything
-ambiguous (two people sharing a name, say) is dropped rather than guessed. Linked
-rows are marked as already welcomed, since the member has a working password
-already. Applying a link needs the process that owns the state database; a
-credential-less viewer can see the proposals but not confirm them.
+The email/name tiers are always anchored on a Wix member — linking a Google
+account to a door user with no entitlement behind it would create a member row
+that is structurally exempt from auto-deprovisioning, so it's deliberately not
+offered. Anything ambiguous (two people sharing a name, or a last name matching
+more than one sponsor) is dropped rather than guessed. Linked rows are marked as
+already welcomed, since the member has a working password already. Applying a
+link needs the process that owns the state database; a credential-less viewer can
+see the proposals but not confirm them.
 
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
 HTTP Basic Auth) — a deliberately simple v1; see
@@ -147,6 +165,33 @@ plain HTTP.
 ```sh
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
 ```
+
+### Family-plan dependents
+
+Wix ties every order to a single purchaser, but some plans (a family membership,
+say) cover more than one person. Doorman represents that with a **sponsor**: a
+`managed_by=family` member has `sponsor_id` set to another member's id instead of
+its own Wix order, and
+
+```
+entitled(dependent) := entitled(sponsor)
+```
+
+Every reconcile pass re-derives each dependent's entitlement from its sponsor's
+current Wix entitlement and reactivates/suspends it using the exact same
+Google/UniFi machinery as a direct member — deprovisioning logic doesn't fork in
+two places. A sponsor must itself be `managed_by=wix`; if a dependent's sponsor
+row is missing or no longer Wix-managed (deleted, unlinked, converted), the
+dependent falls back to **not entitled** — suspended, flagged `sponsor_missing` on
+its own Problems, rather than left orphaned-active with no sponsor.
+
+A family dependent is created by confirming a **family match** on the Links page
+(existing accounts that predate doorman or were made by hand) — see
+[Links page](#links-page) above. There is deliberately no CLI path for this (see
+[CLI scope](#cli) above); provisioning a *brand-new* dependent — someone who
+doesn't yet exist in Google/UniFi at all — is also out of scope: only
+pre-existing accounts can be adopted as a dependent, the same constraint the
+email/name tiers place on ordinary members.
 
 ### Trying the dashboard without credentials
 
