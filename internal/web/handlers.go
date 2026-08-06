@@ -4,6 +4,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -12,6 +13,27 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
 )
+
+// errMemberNotFound is returned by lookupMemberView for an unknown id,
+// distinct from a genuine store error, so a caller can tell a 404 from a 500.
+var errMemberNotFound = errors.New("member not found")
+
+// lookupMemberView finds one memberView by id among memberViews(r)'s full
+// list. There's no single-member status lookup today, only
+// store.ListMemberStatus's full map, so this is the same pattern
+// handleMemberDetail already uses inline.
+func (s *Server) lookupMemberView(r *http.Request, id string) (memberView, error) {
+	views, err := s.memberViews(r)
+	if err != nil {
+		return memberView{}, err
+	}
+	for _, v := range views {
+		if v.Member.ID == id {
+			return v, nil
+		}
+	}
+	return memberView{}, errMemberNotFound
+}
 
 // memberViews loads every member joined with its cached status, sorted by name.
 func (s *Server) memberViews(r *http.Request) ([]memberView, error) {

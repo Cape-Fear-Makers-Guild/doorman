@@ -78,6 +78,39 @@ type memberFormView struct {
 	Error                      string
 }
 
+// dependentFormView is the "add family member" form's state, scoped to one
+// sponsor: the sponsor's identity, the current field values (repopulated on
+// a validation error), and whether the cached snapshot positively shows the
+// sponsor isn't currently entitled.
+type dependentFormView struct {
+	SponsorID   string
+	SponsorName string
+	// SponsorKnownUnentitled is true only when the sponsor has a snapshot AND
+	// it says WixEntitled==false — not merely "no snapshot yet" (e.g. a
+	// sponsor just linked, before the first reconcile pass) — driving the
+	// "starts suspended" warning. It's advisory only: ProvisionDependent
+	// re-checks live Wix data at submit time regardless, so a stale/missing
+	// cache here never causes a wrong provisioning decision, only a
+	// possibly-missing warning.
+	SponsorKnownUnentitled     bool
+	First, Last, PersonalEmail string
+	WithGoogle, WithUnifi      bool
+	Error                      string
+}
+
+// dependentFormConfirm is the onsubmit confirm text for the "add family
+// member" form — spelling out the "starts suspended" consequence when the
+// sponsor is known not to be currently entitled, matching linkConfirm's
+// wix_canceled_unlinked case.
+func dependentFormConfirm(fv dependentFormView) string {
+	name := fv.First + " " + fv.Last
+	if fv.SponsorKnownUnentitled {
+		return fmt.Sprintf("Add %s as %s's dependent? %s is not currently entitled, so %s's Google/UniFi "+
+			"access will start suspended. Continue?", name, fv.SponsorName, fv.SponsorName, name)
+	}
+	return fmt.Sprintf("Add %s as %s's dependent? This provisions their Google/UniFi access now.", name, fv.SponsorName)
+}
+
 // planView is everything the /plan page (and its polling panel fragment) needs:
 // the most recent pass and its pending actions, a short history of recent passes,
 // and the runner state that decides whether the trigger buttons show.

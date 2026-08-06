@@ -184,3 +184,29 @@ func TestRunnerLinkFailsFastDuringAPass(t *testing.T) {
 		t.Errorf("member row not written: %v", err)
 	}
 }
+
+func TestRunnerCreateFamilyDependentFailsFastDuringAPass(t *testing.T) {
+	st := store.NewMemory()
+	sp := sponsorRow(t, context.Background(), st, "wix-1", domain.StatusMemberActive)
+	r := NewRunner(newRunnerTestEngine(st), discardLogger(), context.Background(), true, true)
+
+	r.mu.Lock() // stand in for a pass holding the lock
+	_, err := r.CreateFamilyDependent(context.Background(), DependentOptions{
+		SponsorID: sp.ID, First: "Kid", Last: "Doe",
+	})
+	r.mu.Unlock()
+	if !errors.Is(err, ErrLinkBusy) {
+		t.Fatalf("err = %v, want ErrLinkBusy", err)
+	}
+
+	// Once the pass is done the same request goes through.
+	dep, err := r.CreateFamilyDependent(context.Background(), DependentOptions{
+		SponsorID: sp.ID, First: "Kid", Last: "Doe",
+	})
+	if err != nil {
+		t.Fatalf("CreateFamilyDependent after the pass: %v", err)
+	}
+	if _, err := st.GetByID(context.Background(), dep.ID); err != nil {
+		t.Errorf("dependent row not written: %v", err)
+	}
+}

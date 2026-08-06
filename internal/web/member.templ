@@ -99,7 +99,9 @@ templ MemberPage(v memberView) {
 // manual-only: Wix status is driven by the entitlement diff, and Wix rows
 // have no local name/email to edit. Deprovision and Reactivate are mutually
 // exclusive by current status; Delete is always offered, since it's
-// independent of whether Google/UniFi access exists.
+// independent of whether Google/UniFi access exists. Wix-managed members
+// additionally get Add family member, provisioning a brand-new dependent
+// sponsored by this member (see reconcile.Engine.ProvisionDependent).
 //
 // These are plain HTML forms (full-page POST + redirect), not htmx: unlike
 // the Links page's in-place swaps, each action here ends by navigating to a
@@ -108,8 +110,13 @@ templ MemberPage(v memberView) {
 // confirm dialog is wired via a shared onsubmit handler (confirmManualAction,
 // below) rather than htmx's hx-confirm, since these aren't htmx requests.
 templ memberActions(v memberView) {
-	if v.CanWrite && (v.Status.GoogleExists || v.Member.ManagedBy == domain.ManagedByManual) {
+	if v.CanWrite && (v.Status.GoogleExists || v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByWix) {
 		<div class="actions-bar">
+			if v.Member.ManagedBy == domain.ManagedByWix {
+				<a href={ templ.URL("/members/" + v.Member.ID + "/new-dependent") }>
+					<button type="button" class="primary">Add family member</button>
+				</a>
+			}
 			if v.Member.ManagedBy == domain.ManagedByManual {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/edit") }>
 					<button type="button">Edit</button>

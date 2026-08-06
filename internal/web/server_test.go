@@ -33,19 +33,22 @@ type fakeReconciler struct {
 
 	// manual member calls/errors — one slice/err pair per Reconciler method,
 	// mirroring the links/linkErr pattern above.
-	creates      []reconcile.ManualOptions
-	createErr    error
-	createResult *domain.Member // returned by CreateManualMember on success; a fresh Member with an ID if nil
-	updates      []manualUpdateCall
-	updateErr    error
-	deprovisions []string
-	deprovErr    error
-	reactivates  []string
-	reactivErr   error
-	deletes      []string
-	deleteErr    error
-	resends      []string
-	resendErr    error
+	creates         []reconcile.ManualOptions
+	createErr       error
+	createResult    *domain.Member // returned by CreateManualMember on success; a fresh Member with an ID if nil
+	dependents      []reconcile.DependentOptions
+	dependentErr    error
+	dependentResult *domain.Member // returned by CreateFamilyDependent on success; a fresh Member with an ID if nil
+	updates         []manualUpdateCall
+	updateErr       error
+	deprovisions    []string
+	deprovErr       error
+	reactivates     []string
+	reactivErr      error
+	deletes         []string
+	deleteErr       error
+	resends         []string
+	resendErr       error
 }
 
 type manualUpdateCall struct {
@@ -64,6 +67,25 @@ func (f *fakeReconciler) CreateManualMember(_ context.Context, opt reconcile.Man
 		return f.createResult, nil
 	}
 	return &domain.Member{ID: "new-member-id", FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
+}
+
+func (f *fakeReconciler) CreateFamilyDependent(_ context.Context, opt reconcile.DependentOptions) (*domain.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dependentErr != nil {
+		return nil, f.dependentErr
+	}
+	f.dependents = append(f.dependents, opt)
+	if f.dependentResult != nil {
+		return f.dependentResult, nil
+	}
+	return &domain.Member{ID: "new-dependent-id", FirstName: opt.First, LastName: opt.Last, SponsorID: opt.SponsorID, PersonalEmail: opt.PersonalEmail}, nil
+}
+
+func (f *fakeReconciler) dependentCalls() []reconcile.DependentOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]reconcile.DependentOptions(nil), f.dependents...)
 }
 
 func (f *fakeReconciler) UpdateManualMember(_ context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error) {

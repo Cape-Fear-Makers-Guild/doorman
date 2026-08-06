@@ -120,8 +120,11 @@ bypassing the entitlement diff), and **Delete** (remove the row without
 touching Google/UniFi) are manual-member-only (`managed_by=manual`, created via
 **Add manual member**): a Wix-managed member has no equivalent hand-operated
 suspend/reactivate — Wix drives their status through the entitlement diff
-instead, and there's no local name/email to edit. Each action is behind a
-confirmation prompt describing exactly what it will do.
+instead, and there's no local name/email to edit. Wix-managed members
+additionally get **Add family member**, which provisions a brand-new
+family-plan dependent tied to that member as sponsor (see
+[Family-plan dependents](#family-plan-dependents) below). Each action is
+behind a confirmation prompt describing exactly what it will do.
 
 ### Links page
 
@@ -184,12 +187,13 @@ row is missing or no longer Wix-managed (deleted, unlinked, converted), the
 dependent falls back to **not entitled** — suspended, flagged `sponsor_missing` on
 its own Problems, rather than left orphaned-active with no sponsor.
 
-A family dependent is created by confirming a **family match** on the Links page
-(existing accounts that predate doorman or were made by hand) — see
-[Links page](#links-page) above. Provisioning a *brand-new* dependent — someone
-who doesn't yet exist in Google/UniFi at all — is out of scope: only
-pre-existing accounts can be adopted as a dependent, the same constraint the
-email/name tiers place on ordinary members.
+A family dependent can be created two ways: by confirming a **family match** on
+the Links page (adopting existing accounts that predate doorman or were made by
+hand — see [Links page](#links-page) above), or by using **Add family member**
+on an entitled Wix sponsor's own member detail page to provision a brand-new
+dependent — someone who doesn't yet exist in Google/UniFi at all — directly. If
+the sponsor isn't currently entitled when a new dependent is added, the
+dependent is still created but starts suspended rather than briefly active.
 
 ### Trying the dashboard without credentials
 

@@ -139,6 +139,17 @@ func (r *Runner) CreateManualMember(ctx context.Context, opt ManualOptions) (*do
 	return r.engine.ProvisionManual(ctx, opt)
 }
 
+// CreateFamilyDependent provisions a new family-plan dependent under a Wix
+// sponsor (see /members/{id}/new-dependent), serialized against reconcile
+// passes the same way Link/CreateManualMember are.
+func (r *Runner) CreateFamilyDependent(ctx context.Context, opt DependentOptions) (*domain.Member, error) {
+	if !r.mu.TryLock() {
+		return nil, ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.ProvisionDependent(ctx, opt)
+}
+
 // UpdateManualMember edits a manual member's name/personal email (see
 // /members/{id}/edit), serialized against reconcile passes the same way Link is.
 func (r *Runner) UpdateManualMember(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {

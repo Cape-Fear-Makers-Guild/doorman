@@ -1,0 +1,63 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+templ DependentFormPage(fv dependentFormView) {
+	@layout("doorman — Add family member", "members") {
+		<h1>Add family member</h1>
+		<p class="muted">
+			Sponsored by <a href={ templ.URL("/members/" + fv.SponsorID) }>{ fv.SponsorName }</a>
+		</p>
+		if fv.SponsorKnownUnentitled {
+			<p class="form-warning">
+				{ fv.SponsorName } is not currently entitled (as of the last snapshot). This dependent
+				will still be created, but their Google/UniFi access will start suspended, following
+				{ fv.SponsorName }'s own entitlement.
+			</p>
+		}
+		if fv.Error != "" {
+			<p class="form-error">{ fv.Error }</p>
+		}
+		<form
+			method="post"
+			action={ templ.URL("/members/" + fv.SponsorID + "/new-dependent") }
+			class="member-form"
+			onsubmit={ templ.JSFuncCall("confirmDependentForm", templ.JSExpression("event"), dependentFormConfirm(fv)) }
+		>
+			<div class="form-row">
+				<label for="first">First name</label>
+				<input type="text" id="first" name="first" value={ fv.First } required/>
+			</div>
+			<div class="form-row">
+				<label for="last">Last name</label>
+				<input type="text" id="last" name="last" value={ fv.Last } required/>
+			</div>
+			<div class="form-row">
+				<label for="personal_email">Personal email</label>
+				<input type="email" id="personal_email" name="personal_email" value={ fv.PersonalEmail }/>
+			</div>
+			<div class="form-row form-checkbox">
+				<label>
+					<input type="checkbox" name="with_google" checked?={ fv.WithGoogle }/>
+					Create a Google Workspace account
+				</label>
+			</div>
+			<div class="form-row form-checkbox">
+				<label>
+					<input type="checkbox" name="with_unifi" checked?={ fv.WithUnifi }/>
+					Provision UniFi door access
+				</label>
+			</div>
+			<div class="actions-bar">
+				<button type="submit" class="primary">Add family member</button>
+				<a href={ templ.URL("/members/" + fv.SponsorID) }>Cancel</a>
+			</div>
+		</form>
+		<script>
+			function confirmDependentForm(event, message) {
+				if (!confirm(message)) event.preventDefault();
+			}
+		</script>
+	}
+}
