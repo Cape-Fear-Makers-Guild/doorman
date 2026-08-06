@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+cd "$(dirname "$0")"
+RECONCILE_MODE=sync docker compose up --build --force-recreate

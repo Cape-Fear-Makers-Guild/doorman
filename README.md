@@ -150,6 +150,15 @@ dashboard password can already mutate members via the write actions described
 below, so gating this one button specifically wouldn't add much. It's called
 out here (and on the page itself) so it isn't a surprise.
 
+### Diagnostics page
+
+The **Diagnostics** page runs read-only connectivity probes against Wix,
+Google Directory, and UniFi Access on demand — useful for confirming
+credentials and network access are working without waiting for a full
+reconcile pass. In viewer mode (no reconcile credentials) the page still
+renders but has no "Run checks" button, since there's nothing local to probe
+with.
+
 ### Member detail page
 
 A member's detail page carries the write actions that used to be the

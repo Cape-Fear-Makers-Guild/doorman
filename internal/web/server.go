@@ -85,6 +85,9 @@ type Reconciler interface {
 	// ResendWelcome resets a member's Google password and re-sends the welcome
 	// email on demand (any managed_by — see /members/{id}/resend-welcome).
 	ResendWelcome(ctx context.Context, id string) error
+	// Diagnose runs the read-only connectivity probes for the Diagnostics page
+	// (see /diagnostics).
+	Diagnose(ctx context.Context) []domain.Check
 }
 
 // Server serves the dashboard.
@@ -133,6 +136,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
 	mux.HandleFunc("POST /plan/check", s.handlePlanCheck)
 	mux.HandleFunc("POST /plan/reconcile", s.handlePlanReconcile)
+	mux.HandleFunc("GET /diagnostics", s.handleDiagnostics)
+	mux.HandleFunc("POST /diagnostics/run", s.handleDiagnosticsRun)
 	mux.HandleFunc("GET /audit", s.handleAudit)
 	mux.HandleFunc("GET /styleguide", s.handleStyleGuide)
 	mux.Handle("GET /static/", staticHandler())

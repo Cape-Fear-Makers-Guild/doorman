@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     image: doorman:latest
-    command: ["serve"] # dashboard + reconcile in one process; use ["run"] for headless-only
+    command: ["serve"]
     restart: unless-stopped
     read_only: true
     ports:
@@ -19,6 +19,11 @@ services:
       UNIFI_TLS_INSECURE: "true" # self-signed console cert; prefer pinning a CA later
       STATE_DB_PATH: /data/doorman.db
       POLL_INTERVAL: 10m
+      # Defaults to viewer (matching doorman serve's own default) so a plain
+      # `docker compose up` never reconciles by accident; override for a real
+      # deployment (or a one-off local test) without editing this file, e.g.
+      # RECONCILE_MODE=check docker compose up.
+      RECONCILE_MODE: ${RECONCILE_MODE:-viewer}
       RECONCILE_APPLY: ${RECONCILE_APPLY:-false}
       LINKS_APPLY: ${LINKS_APPLY:-false}
       LOG_LEVEL: info

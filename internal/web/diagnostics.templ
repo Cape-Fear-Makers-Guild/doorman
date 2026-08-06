@@ -1,0 +1,66 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// DiagnosticsPage shows the read-only connectivity probes formerly behind
+// `doorman doctor` — Wix, Google Directory, and UniFi Access — run on demand.
+templ (s *Server) DiagnosticsPage(dv diagnosticsView) {
+	@s.layout("doorman — diagnostics", "diagnostics") {
+		<h1>Diagnostics</h1>
+		<p class="muted">
+			Read-only connectivity probes against Wix, Google Directory, and UniFi
+			Access — useful for confirming credentials and network access are working
+			without waiting for a full reconcile pass.
+		</p>
+		@DiagnosticsResults(dv)
+	}
+}
+
+// DiagnosticsResults is the self-contained fragment swapped in by the "Run
+// checks" button: the trigger (or an explanation of why it's hidden) plus the
+// outcome of the last run, if any.
+templ DiagnosticsResults(dv diagnosticsView) {
+	<div id="diagnostics-results">
+		if dv.HasRunner {
+			<div class="actions-bar">
+				<button
+					class="primary"
+					hx-post="/diagnostics/run"
+					hx-target="#diagnostics-results"
+					hx-swap="outerHTML"
+				>Run checks</button>
+			</div>
+		} else {
+			<p class="muted">
+				This process is running in viewer mode (no reconcile credentials), so it
+				can't run connectivity probes.
+			</p>
+		}
+
+		if dv.Ran {
+			<table class="sortable">
+				<thead>
+					<tr><th>System</th><th>Status</th><th>Detail</th></tr>
+				</thead>
+				<tbody>
+					for _, c := range dv.Checks {
+						<tr>
+							<td>{ c.Name }</td>
+							<td>
+								if c.OK {
+									@badge("ok", "reachable")
+								} else {
+									@badge("bad", "failed")
+								}
+							</td>
+							<td class="muted">{ c.Detail }</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		} else if dv.HasRunner {
+			<p class="empty">Not run yet this page load — click "Run checks" above.</p>
+		}
+	</div>
+}

@@ -68,6 +68,9 @@ type DoorAccess interface {
 	// ListUsers returns every door user; used only by the read-only dashboard
 	// snapshot step, never during provisioning/deprovisioning.
 	ListUsers(ctx context.Context) ([]unifi.User, error)
+	// GetUser fetches a single door user by id; used only by Diagnose's
+	// connectivity probe.
+	GetUser(ctx context.Context, userID string) (unifi.User, error)
 }
 
 // Options configures an Engine.

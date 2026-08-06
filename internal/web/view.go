@@ -128,6 +128,15 @@ type planView struct {
 	Statuses     map[string]domain.MemberStatus // latest cached cross-system status, keyed by member id
 }
 
+// diagnosticsView is everything the /diagnostics page (and its results
+// fragment) needs: whether this process can run probes at all, and the
+// outcome of the last run, if any.
+type diagnosticsView struct {
+	HasRunner bool // reconcile credentials present → show the "Run checks" button
+	Ran       bool // probes have been run this page load
+	Checks    []domain.Check
+}
+
 // linksView is everything the /links page needs: the proposals split by
 // confidence tier, plus what this process is allowed to do about them.
 type linksView struct {

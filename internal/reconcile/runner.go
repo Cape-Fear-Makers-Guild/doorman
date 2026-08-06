@@ -202,3 +202,12 @@ func (r *Runner) ResendWelcome(ctx context.Context, id string) error {
 	defer r.mu.Unlock()
 	return r.engine.ResendWelcome(ctx, id)
 }
+
+// Diagnose runs the read-only connectivity probes for the Diagnostics page. It
+// deliberately does not take mu: the probes are read-only and independent of
+// any in-flight reconcile pass, and gating them behind the lock would block
+// diagnostics exactly when an operator most wants them to work (a pass stuck
+// mid-flight).
+func (r *Runner) Diagnose(ctx context.Context) []domain.Check {
+	return r.engine.Diagnose(ctx)
+}

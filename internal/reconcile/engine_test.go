@@ -116,6 +116,7 @@ type fakeDoor struct {
 	createErr    error             // if set, CreateUser returns it without recording a create
 	updateErr    error             // if set, UpdateUserEmail returns it without recording
 	usersByEmail map[string]string // email -> id returned by FindUserByEmail (adoption path)
+	getUserErr   error             // if set, GetUser returns it (Diagnose tests)
 }
 
 func (f *fakeDoor) UpdateUserEmail(_ context.Context, id, email string) error {
@@ -165,6 +166,9 @@ func (f *fakeDoor) Reactivate(_ context.Context, id string) error {
 }
 func (f *fakeDoor) ListUsers(context.Context) ([]unifi.User, error) {
 	return f.unifiUsers, nil
+}
+func (f *fakeDoor) GetUser(_ context.Context, _ string) (unifi.User, error) {
+	return unifi.User{}, f.getUserErr
 }
 
 func discardLogger() *slog.Logger {

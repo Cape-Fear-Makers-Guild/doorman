@@ -108,6 +108,14 @@ type UnmatchedEntry struct {
 	SnapshotAt time.Time
 }
 
+// Check is the result of one read-only connectivity probe run from the
+// Diagnostics page (formerly `doorman doctor`).
+type Check struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
 // LinkRequest adopts pre-existing Google/UniFi accounts into the member row for a
 // Wix member, so a later pass sees them as already provisioned rather than
 // proposing duplicates. Every field comes from the cached snapshot; applying one

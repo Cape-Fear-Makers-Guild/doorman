@@ -4,15 +4,21 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
 )
+
+// diagnosticsProbeTimeout bounds each Diagnose call so a hung upstream can't
+// collide with the server's 30s WriteTimeout (see cli/serve.go).
+const diagnosticsProbeTimeout = 10 * time.Second
 
 // errMemberNotFound is returned by lookupMemberView for an unknown id,
 // distinct from a genuine store error, so a caller can tell a 404 from a 500.
@@ -234,6 +240,26 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, s.PlanPage(pv))
+}
+
+// handleDiagnostics renders the Diagnostics page with a "Run checks" prompt —
+// probes run on demand only, never on GET.
+func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, s.DiagnosticsPage(diagnosticsView{HasRunner: s.reconciler != nil}))
+}
+
+// handleDiagnosticsRun runs the connectivity probes and returns the results
+// fragment. Mirrors the s.reconciler == nil → 403 guard used elsewhere (e.g.
+// triggerAndRenderPanel).
+func (s *Server) handleDiagnosticsRun(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, "no reconcile credentials configured", http.StatusForbidden)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), diagnosticsProbeTimeout)
+	defer cancel()
+	checks := s.reconciler.Diagnose(ctx)
+	s.render(w, r, DiagnosticsResults(diagnosticsView{HasRunner: true, Checks: checks, Ran: true}))
 }
 
 // auditEntryLimit caps how many audit_log rows the /audit page shows.

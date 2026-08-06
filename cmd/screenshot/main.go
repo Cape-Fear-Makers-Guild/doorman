@@ -80,6 +80,7 @@ func run() error {
 		{"problems", "/problems"},
 		{"links", "/links"},
 		{"plan", "/plan"},
+		{"diagnostics", "/diagnostics"},
 		{"audit", "/audit"},
 		{"styleguide", "/styleguide"},
 	}

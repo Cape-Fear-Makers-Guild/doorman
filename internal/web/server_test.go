@@ -49,6 +49,8 @@ type fakeReconciler struct {
 	deleteErr       error
 	resends         []string
 	resendErr       error
+	diagnoseChecks  []domain.Check
+	diagnoseCalls   atomic.Int32
 }
 
 type manualUpdateCall struct {
@@ -184,6 +186,11 @@ func (f *fakeReconciler) familyLinkCalls() []domain.FamilyLinkRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]domain.FamilyLinkRequest(nil), f.familyLinks...)
+}
+
+func (f *fakeReconciler) Diagnose(_ context.Context) []domain.Check {
+	f.diagnoseCalls.Add(1)
+	return f.diagnoseChecks
 }
 
 func (f *fakeReconciler) Trigger(apply bool) bool {
@@ -381,6 +388,22 @@ func TestPlanPageReadOnlyWithoutReconciler(t *testing.T) {
 	resp, _ = do("POST", "/plan/reconcile")
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("POST /plan/reconcile without reconciler: status = %d, want 403", resp.StatusCode)
+	}
+}
+
+// Without a reconciler (dashboard-only), POSTing /diagnostics/run is forbidden
+// — mirrors TestPlanPageReadOnlyWithoutReconciler's trigger guard.
+func TestDiagnosticsRunForbiddenWithoutReconciler(t *testing.T) {
+	ts, _ := newTestServer(t)
+	req, _ := http.NewRequest("POST", ts.URL+"/diagnostics/run", nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("POST /diagnostics/run without reconciler: status = %d, want 403", resp.StatusCode)
 	}
 }
 
