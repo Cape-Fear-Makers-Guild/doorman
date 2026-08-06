@@ -43,6 +43,24 @@ func (s *Server) lookupManualMember(w http.ResponseWriter, r *http.Request, id s
 	return m, true
 }
 
+// lookupEditableMember fetches a member by ID and confirms it's manual- or
+// family-managed, so edit/delete can be used on either kind of
+// locally-created row (unlike deprovision/reactivate, which stay
+// manual-only — see lookupManualMember). It writes the appropriate 404/403
+// response itself and returns ok=false when the caller should stop.
+func (s *Server) lookupEditableMember(w http.ResponseWriter, r *http.Request, id string) (m *domain.Member, ok bool) {
+	m, err := s.store.GetByID(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	if m.ManagedBy != domain.ManagedByManual && m.ManagedBy != domain.ManagedByFamily {
+		http.Error(w, "this member isn't manually or family managed", http.StatusForbidden)
+		return nil, false
+	}
+	return m, true
+}
+
 // lookupMember fetches a member by ID (any managed_by). It writes a 404
 // itself and returns ok=false when the caller should stop.
 func (s *Server) lookupMember(w http.ResponseWriter, r *http.Request, id string) (m *domain.Member, ok bool) {
@@ -114,7 +132,7 @@ func (s *Server) handleEditMemberForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	m, ok := s.lookupManualMember(w, r, id)
+	m, ok := s.lookupEditableMember(w, r, id)
 	if !ok {
 		return
 	}
@@ -130,7 +148,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	id := r.PathValue("id")
-	if _, ok := s.lookupManualMember(w, r, id); !ok {
+	if _, ok := s.lookupEditableMember(w, r, id); !ok {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -187,13 +205,20 @@ func (s *Server) handleReactivateManualMember(w http.ResponseWriter, r *http.Req
 
 // handleDeleteManualMember permanently removes the member's row without
 // touching Google/UniFi. Redirects to the member list, since there's no
-// longer a detail page to show.
+// longer a detail page to show. Unlike deprovision/reactivate, delete (like
+// edit) is also allowed for family rows — see lookupEditableMember.
 func (s *Server) handleDeleteManualMember(w http.ResponseWriter, r *http.Request) {
 	if s.reconciler == nil {
 		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
-	s.manualMemberAction(w, r, "member.delete", s.reconciler.DeleteManualMember, "/members")
+	id := r.PathValue("id")
+	m, ok := s.lookupEditableMember(w, r, id)
+	if !ok {
+		return
+	}
+	detail := fmt.Sprintf("%s manual member %s", manualActionVerbs["member.delete"], memberLabel(m))
+	s.memberAction(w, r, id, s.reconciler.DeleteManualMember, "member.delete", detail, "/members")
 }
 
 // handleResendWelcomeMember resets the member's Google password and re-sends
@@ -214,10 +239,13 @@ func (s *Server) handleResendWelcomeMember(w http.ResponseWriter, r *http.Reques
 }
 
 // manualMemberAction is the shared body for the manual-only, no-payload
-// member actions (deprovision/reactivate/delete), called only once the
-// caller has confirmed s.reconciler is non-nil: validate the target is
-// manual-managed, run the action, then redirect. actionCode must be a key of
-// manualActionVerbs.
+// member actions (deprovision/reactivate), called only once the caller has
+// confirmed s.reconciler is non-nil: validate the target is manual-managed,
+// run the action, then redirect. actionCode must be a key of
+// manualActionVerbs. Delete uses the same manualActionVerbs/memberAction
+// plumbing but calls it directly (see handleDeleteManualMember), since it
+// also permits family rows via lookupEditableMember instead of
+// lookupManualMember.
 func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, actionCode string, action func(ctx context.Context, id string) error, redirectTo string) {
 	id := r.PathValue("id")
 	m, ok := s.lookupManualMember(w, r, id)

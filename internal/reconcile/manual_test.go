@@ -84,6 +84,26 @@ func TestUpdateManual_RejectsNonManual(t *testing.T) {
 	}
 }
 
+func TestUpdateManual_WorksForFamilyMember(t *testing.T) {
+	eng, _, _, st := newManualTestEngine()
+	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), sponsor); err != nil {
+		t.Fatal(err)
+	}
+	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), dep); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := eng.UpdateManual(context.Background(), dep.ID, ManualUpdateOptions{First: "Kiddo", Last: "Doe", PersonalEmail: "kiddo@personal.com"})
+	if err != nil {
+		t.Fatalf("UpdateManual on family row: %v", err)
+	}
+	if updated.FirstName != "Kiddo" {
+		t.Errorf("updated.FirstName = %q, want Kiddo", updated.FirstName)
+	}
+}
+
 func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
 	eng, dir, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
@@ -146,6 +166,47 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 	}
 	if _, err := st.GetByID(context.Background(), m.ID); err == nil {
 		t.Error("expected row to be gone after delete")
+	}
+}
+
+func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
+	eng, dir, door, st := newManualTestEngine()
+	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), sponsor); err != nil {
+		t.Fatal(err)
+	}
+	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), dep); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := eng.DeleteManual(context.Background(), dep.ID); err != nil {
+		t.Fatalf("DeleteManual on family row: %v", err)
+	}
+	if len(dir.suspended) != 0 || len(door.deactivated) != 0 {
+		t.Errorf("delete must not touch Google/UniFi: dir.suspended=%v door.deactivated=%v", dir.suspended, door.deactivated)
+	}
+	if _, err := st.GetByID(context.Background(), dep.ID); err == nil {
+		t.Error("expected family row to be gone after delete")
+	}
+}
+
+func TestDeprovisionReactivate_RejectFamilyMember(t *testing.T) {
+	eng, _, _, st := newManualTestEngine()
+	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), sponsor); err != nil {
+		t.Fatal(err)
+	}
+	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	if err := st.Upsert(context.Background(), dep); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := eng.DeprovisionManual(context.Background(), dep.ID); err == nil {
+		t.Error("expected error deprovisioning a family row — its status is driven by the sponsor cascade instead")
+	}
+	if err := eng.ReactivateManual(context.Background(), dep.ID); err == nil {
+		t.Error("expected error reactivating a family row — its status is driven by the sponsor cascade instead")
 	}
 }
 

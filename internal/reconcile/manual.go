@@ -83,14 +83,14 @@ type ManualUpdateOptions struct {
 	PersonalEmail string
 }
 
-// UpdateManual edits a manual member's name/personal email in place. It
-// rejects rows not managed by manual (e.g. a Wix or family row), since those
-// are edited via their own systems of record.
+// UpdateManual edits a manual- or family-managed member's name/personal
+// email in place. It rejects a Wix row, since that's edited via its own
+// system of record.
 func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {
 	if opt.First == "" || opt.Last == "" {
 		return nil, fmt.Errorf("first and last name are required")
 	}
-	row, err := e.lookupManual(ctx, id)
+	row, err := e.lookupEditable(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +130,12 @@ func (e *Engine) ReactivateManual(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteManual permanently removes a manual member's row from the store. It
-// does NOT touch Google or UniFi — a still-active member's accounts are left
-// behind by design; deprovision first if those should be removed too.
+// DeleteManual permanently removes a manual- or family-managed member's row
+// from the store. It does NOT touch Google or UniFi — a still-active
+// member's accounts are left behind by design; deprovision first if those
+// should be removed too.
 func (e *Engine) DeleteManual(ctx context.Context, id string) error {
-	row, err := e.lookupManual(ctx, id)
+	row, err := e.lookupEditable(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -164,6 +165,21 @@ func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, e
 	}
 	if row.ManagedBy != domain.ManagedByManual {
 		return nil, fmt.Errorf("member %s is not manually managed", id)
+	}
+	return row, nil
+}
+
+// lookupEditable fetches a member by internal ID and rejects it unless it's
+// manual- or family-managed, so edit/delete can be used on either kind of
+// locally-created row (a Wix row has no local name/email to edit, and its
+// lifecycle is driven by the entitlement diff instead).
+func (e *Engine) lookupEditable(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if row.ManagedBy != domain.ManagedByManual && row.ManagedBy != domain.ManagedByFamily {
+		return nil, fmt.Errorf("member %s is not manually or family managed", id)
 	}
 	return row, nil
 }

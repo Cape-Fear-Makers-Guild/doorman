@@ -200,6 +200,25 @@ func TestHandleEditMemberForm_RejectsNonManual(t *testing.T) {
 	}
 }
 
+func TestHandleUpdateManualMember_WorksForFamilyMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+dep.ID+"/edit", url.Values{
+		"first": {"Kiddo"}, "last": {"Doe"}, "personal_email": {"kiddo@personal.com"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	calls := fr.updateCalls()
+	if len(calls) != 1 || calls[0].ID != dep.ID || calls[0].Opt.First != "Kiddo" {
+		t.Errorf("updateCalls = %+v", calls)
+	}
+	assertOneAudit(t, st, "member.edit", dep.ID, "admin")
+}
+
 func TestHandleEditMemberForm_UnknownID(t *testing.T) {
 	fr := &fakeReconciler{}
 	ts, _ := newTestServerWith(t, fr)
@@ -272,6 +291,36 @@ func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
 	// DeleteManualMember is a fake here (doesn't touch st), but the handler must
 	// still have found+authorized the manual row before calling it.
 	assertOneAudit(t, st, "member.delete", m.ID, "admin")
+}
+
+func TestHandleDeleteManualMember_WorksForFamilyMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	status, _ := postForm(t, ts.URL, "/members/"+dep.ID+"/delete", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if calls := fr.deletes; len(calls) != 1 || calls[0] != dep.ID {
+		t.Errorf("deletes = %v, want [%s]", calls, dep.ID)
+	}
+	assertOneAudit(t, st, "member.delete", dep.ID, "admin")
+}
+
+func TestHandleDeprovisionReactivateManualMember_RejectFamilyMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	for _, action := range []string{"deprovision", "reactivate"} {
+		status, _ := postForm(t, ts.URL, "/members/"+dep.ID+"/"+action, nil)
+		if status != http.StatusForbidden {
+			t.Errorf("%s on family member: status = %d, want 403", action, status)
+		}
+	}
 }
 
 func TestHandleResendWelcomeManualMember(t *testing.T) {
@@ -396,6 +445,28 @@ func TestMemberPage_ShowsActionsOnlyWhenWritable(t *testing.T) {
 	for _, unwanted := range []string{">Edit<", ">Deprovision<", ">Delete<"} {
 		if strings.Contains(roBody, unwanted) {
 			t.Errorf("dashboard-only member page must not show %q", unwanted)
+		}
+	}
+}
+
+func TestMemberPage_FamilyMemberShowsEditAndDeleteButNotDeprovisionReactivate(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	status, body := getBody(t, ts.URL, "/members/"+dep.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	for _, want := range []string{">Edit<", ">Delete<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("family member page missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{">Deprovision<", ">Reactivate<"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("family member page must not show %q", unwanted)
 		}
 	}
 }
