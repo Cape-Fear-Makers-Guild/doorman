@@ -23,15 +23,13 @@ type ordersResponse struct {
 }
 
 type wixOrder struct {
-	ID      string  `json:"id"`
-	Status  string  `json:"status"`
-	EndDate *string `json:"endDate"` // RFC3339; absent/null = open-ended
-	Buyer   struct {
+	ID       string  `json:"id"`
+	Status   string  `json:"status"`
+	EndDate  *string `json:"endDate"` // RFC3339; absent/null = open-ended
+	PlanName string  `json:"planName"`
+	Buyer    struct {
 		MemberID string `json:"memberId"`
 	} `json:"buyer"`
-	PricingPlan struct {
-		Name string `json:"name"`
-	} `json:"pricingPlan"`
 }
 
 type pagingMetadataV2 struct {

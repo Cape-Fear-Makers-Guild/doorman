@@ -168,7 +168,7 @@ func toDomainOrder(o wixOrder) domain.Order {
 	d := domain.Order{
 		ID:            o.ID,
 		Status:        domain.OrderStatus(o.Status),
-		PlanName:      o.PricingPlan.Name,
+		PlanName:      o.PlanName,
 		BuyerMemberID: o.Buyer.MemberID,
 	}
 	if o.EndDate != nil && *o.EndDate != "" {

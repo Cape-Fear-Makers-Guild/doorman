@@ -29,6 +29,9 @@ func TestIsEntitled(t *testing.T) {
 		{"ended", domain.Order{Status: domain.StatusEnded}, false},
 		{"draft", domain.Order{Status: domain.StatusDraft}, false},
 		{"pending", domain.Order{Status: domain.StatusPending}, false},
+		{"founding member active", domain.Order{Status: domain.StatusActive, PlanName: "Founding Member"}, false},
+		{"founding member canceled open-ended", domain.Order{Status: domain.StatusCanceled, PlanName: "Founding Member"}, false},
+		{"founding member case-insensitive", domain.Order{Status: domain.StatusActive, PlanName: "founding member"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,6 +57,25 @@ func TestEntitledBuyers_AnyOrderEntitles(t *testing.T) {
 	}
 	if _, ok := got["bob"]; ok {
 		t.Errorf("bob should NOT be entitled (canceled+past)")
+	}
+	if len(got) != 1 {
+		t.Errorf("expected exactly 1 entitled buyer, got %d: %v", len(got), got)
+	}
+}
+
+func TestEntitledBuyers_FoundingMemberExcluded(t *testing.T) {
+	now := time.Now()
+	orders := []domain.Order{
+		{Status: domain.StatusActive, PlanName: "Founding Member", BuyerMemberID: "carol"},
+		{Status: domain.StatusActive, PlanName: "Founding Member", BuyerMemberID: "dave"},
+		{Status: domain.StatusActive, PlanName: "Maker Membership", BuyerMemberID: "dave"},
+	}
+	got := EntitledBuyers(orders, now)
+	if _, ok := got["carol"]; ok {
+		t.Errorf("carol should NOT be entitled (founding member only)")
+	}
+	if _, ok := got["dave"]; !ok {
+		t.Errorf("dave should be entitled (has a real membership order too)")
 	}
 	if len(got) != 1 {
 		t.Errorf("expected exactly 1 entitled buyer, got %d: %v", len(got), got)

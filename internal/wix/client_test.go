@@ -45,15 +45,15 @@ func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 			page++
 			w.Write([]byte(`{
 				"orders":[
-					{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"},"pricingPlan":{"name":"Maker"}},
-					{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"},"pricingPlan":{"name":"Maker"}}
+					{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"},"planName":"Maker"},
+					{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"},"planName":"Maker"}
 				],
 				"pagingMetadata":{"count":2,"total":3,"hasNext":true,"cursors":{"next":"cursor-abc"}}
 			}`))
 			return
 		}
 		w.Write([]byte(`{
-			"orders":[{"id":"o3","status":"ACTIVE","buyer":{"memberId":"m3"},"pricingPlan":{"name":"Pro"}}],
+			"orders":[{"id":"o3","status":"ACTIVE","buyer":{"memberId":"m3"},"planName":"Pro"}],
 			"pagingMetadata":{"count":1,"total":3,"hasNext":false,"cursors":{}}
 		}`))
 	}))
