@@ -28,12 +28,38 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	for _, m := range members {
 		nameByID[m.ID] = strings.TrimSpace(m.FirstName + " " + m.LastName)
 	}
+	// dependentsBySponsor groups family-managed members by the Wix sponsor
+	// they ride on — the reverse direction of the SponsorName lookup above —
+	// for the member detail page's Dependents section.
+	dependentsBySponsor := make(map[string][]*domain.Member)
+	for _, m := range members {
+		if m.ManagedBy == domain.ManagedByFamily && m.SponsorID != "" {
+			dependentsBySponsor[m.SponsorID] = append(dependentsBySponsor[m.SponsorID], m)
+		}
+	}
+	for _, deps := range dependentsBySponsor {
+		sort.Slice(deps, func(i, j int) bool {
+			if deps[i].LastName != deps[j].LastName {
+				return deps[i].LastName < deps[j].LastName
+			}
+			return deps[i].FirstName < deps[j].FirstName
+		})
+	}
 	views := make([]memberView, 0, len(members))
 	for _, m := range members {
 		st, ok := statuses[m.ID]
 		v := memberView{Member: m, Status: st, HasStatus: ok, CanWrite: s.reconciler != nil}
 		if m.ManagedBy == domain.ManagedByFamily {
 			v.SponsorName = nameByID[m.SponsorID]
+		}
+		if m.ManagedBy == domain.ManagedByWix {
+			for _, d := range dependentsBySponsor[m.ID] {
+				v.Dependents = append(v.Dependents, dependentView{
+					ID:     d.ID,
+					Name:   strings.TrimSpace(d.FirstName + " " + d.LastName),
+					Status: d.Status,
+				})
+			}
 		}
 		views = append(views, v)
 	}

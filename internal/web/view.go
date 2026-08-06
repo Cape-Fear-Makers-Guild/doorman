@@ -24,10 +24,24 @@ type memberView struct {
 	// same condition the reconcile snapshot flags as the "sponsor_missing"
 	// problem (see internal/reconcile/snapshot.go).
 	SponsorName string
+	// Dependents lists the family-managed members whose SponsorID points at
+	// this member, for the member detail page's "Dependents" section. Only
+	// ever populated for ManagedByWix rows; nil for everyone else, which is
+	// also what a Wix member with no dependents gets, so member.templ needs
+	// only a single len() check.
+	Dependents []dependentView
 	// CanWrite mirrors linksView.HasRunner: true when this process owns the
 	// state database and can mutate a manual member (create/edit/deprovision/
 	// reactivate/delete), so the detail page can show or hide those actions.
 	CanWrite bool
+}
+
+// dependentView is one row under a sponsor's Dependents section: a
+// family-managed member whose access rides on the sponsor's entitlement.
+type dependentView struct {
+	ID     string
+	Name   string
+	Status string // domain.StatusMemberActive | domain.StatusMemberSuspended
 }
 
 // problemLabelText maps a machine problem code (see internal/audit and
@@ -393,6 +407,18 @@ func unifiBadge(v memberView) (class, text string) {
 		return "bad", "deactivated"
 	}
 	return "ok", "active"
+}
+
+// dependentStatusBadge returns the (class, text) pill for a family
+// dependent's own Status on the sponsor's Dependents list (member.templ).
+// Unlike wixBadge/googleBadge/unifiBadge this reads the plain Member.Status
+// field directly — a dependent has no cross-system snapshot of its own to
+// weigh, since its entitlement rides on the sponsor's.
+func dependentStatusBadge(status string) (class, text string) {
+	if status == domain.StatusMemberActive {
+		return "ok", "active"
+	}
+	return "bad", "suspended"
 }
 
 // statusView adapts the plan page's member-id-keyed status cache into the

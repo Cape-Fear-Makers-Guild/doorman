@@ -74,6 +74,19 @@ func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
 	return m
 }
 
+func seedFamilyMember(t *testing.T, st *store.Memory, sponsorID, status string) *domain.Member {
+	t.Helper()
+	m := &domain.Member{
+		SponsorID: sponsorID, GoogleEmail: "kid@cfmakers.com",
+		FirstName: "Kid", LastName: "Doe", PersonalEmail: "kid@personal.com",
+		ManagedBy: domain.ManagedByFamily, Status: status,
+	}
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 // --- create ---
 
 func TestHandleCreateManualMember_Success(t *testing.T) {
@@ -427,5 +440,55 @@ func TestMemberPage_WixMemberShowsOnlyResendWelcome(t *testing.T) {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Wix member page must not show %q", unwanted)
 		}
+	}
+}
+
+// --- member detail page dependents section ---
+
+func TestMemberPage_ShowsDependents(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	status, body := getBody(t, ts.URL, "/members/"+sponsor.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(body, ">Dependents<") {
+		t.Error("sponsor with a dependent should show a Dependents section")
+	}
+	if !strings.Contains(body, `href="/members/`+dep.ID+`"`) {
+		t.Error("dependent link missing from body")
+	}
+	if !strings.Contains(body, ">Kid Doe<") {
+		t.Error("dependent name missing from body")
+	}
+}
+
+func TestMemberPage_HidesDependentsSectionWhenNone(t *testing.T) {
+	ts, st := newTestServer(t)
+	sponsor := seedWixMember(t, st)
+
+	status, body := getBody(t, ts.URL, "/members/"+sponsor.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if strings.Contains(body, ">Dependents<") {
+		t.Error("sponsor with no dependents should not show a Dependents section")
+	}
+}
+
+func TestMemberPage_FamilyMemberNeverShowsDependents(t *testing.T) {
+	ts, st := newTestServer(t)
+	sponsor := seedWixMember(t, st)
+	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
+
+	status, body := getBody(t, ts.URL, "/members/"+dep.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if strings.Contains(body, ">Dependents<") {
+		t.Error("a family-managed member's own page should never show a Dependents section")
 	}
 }

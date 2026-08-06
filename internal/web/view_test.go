@@ -214,6 +214,26 @@ func TestGoogleBadge(t *testing.T) {
 	}
 }
 
+func TestDependentStatusBadge(t *testing.T) {
+	tests := []struct {
+		name      string
+		status    string
+		wantClass string
+		wantText  string
+	}{
+		{"active", domain.StatusMemberActive, "ok", "active"},
+		{"suspended", domain.StatusMemberSuspended, "bad", "suspended"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			class, text := dependentStatusBadge(tt.status)
+			if class != tt.wantClass || text != tt.wantText {
+				t.Errorf("dependentStatusBadge(%q) = (%q, %q), want (%q, %q)", tt.status, class, text, tt.wantClass, tt.wantText)
+			}
+		})
+	}
+}
+
 func TestUnifiBadge(t *testing.T) {
 	tests := []struct {
 		name      string

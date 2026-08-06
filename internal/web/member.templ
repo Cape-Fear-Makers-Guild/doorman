@@ -75,6 +75,18 @@ templ MemberPage(v memberView) {
 				}
 			</ul>
 		}
+
+		if v.Member.ManagedBy == domain.ManagedByWix && len(v.Dependents) > 0 {
+			<h2>Dependents</h2>
+			<ul>
+				for _, d := range v.Dependents {
+					<li>
+						<a href={ templ.URL("/members/" + d.ID) }>{ d.Name }</a>
+						@badge(dependentStatusBadge(d.Status))
+					</li>
+				}
+			</ul>
+		}
 	}
 }
 
