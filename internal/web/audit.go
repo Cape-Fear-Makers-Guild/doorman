@@ -12,12 +12,12 @@ import (
 )
 
 // memberLabel formats a member for an audit-log detail string: "First Last
-// <email>", falling back to the personal email when there's no Google
-// account, or to just the name when there's neither.
+// <email>", falling back to the Google email when there's no personal email
+// on file, or to just the name when there's neither.
 func memberLabel(m *domain.Member) string {
-	email := m.GoogleEmail
+	email := m.PersonalEmail
 	if email == "" {
-		email = m.PersonalEmail
+		email = m.GoogleEmail
 	}
 	name := m.FirstName + " " + m.LastName
 	if email == "" {

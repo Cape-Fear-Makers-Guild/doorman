@@ -627,7 +627,7 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 				codeOrder = append(codeOrder, code)
 			}
 			byCode[code] = append(byCode[code], memberProblemEntry{
-				ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: m.GoogleEmail,
+				ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m),
 			})
 		}
 	}
@@ -646,11 +646,7 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(m.FirstName+m.LastName) != "" {
 			continue
 		}
-		email := m.GoogleEmail
-		if email == "" {
-			email = m.PersonalEmail
-		}
-		noNameEntries = append(noNameEntries, memberProblemEntry{ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: email})
+		noNameEntries = append(noNameEntries, memberProblemEntry{ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m)})
 	}
 
 	unmatchedByCode := make(map[string][]domain.UnmatchedEntry)

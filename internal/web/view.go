@@ -412,14 +412,14 @@ func wixBadge(v memberView) (class, text string) {
 	return "ok", "active"
 }
 
-// displayEmail is the members table's Email column: the Google email if one's
-// provisioned, otherwise the Wix personal email — so link-only members (no
-// Google account) don't render blank.
+// displayEmail is the dashboard's Email column: the Wix personal email, since
+// that's the address a human actually recognizes, falling back to the
+// generated Google email only when there's no personal email on file.
 func displayEmail(m *domain.Member) string {
-	if m.GoogleEmail != "" {
-		return m.GoogleEmail
+	if m.PersonalEmail != "" {
+		return m.PersonalEmail
 	}
-	return m.PersonalEmail
+	return m.GoogleEmail
 }
 
 func googleBadge(v memberView) (class, text string) {
