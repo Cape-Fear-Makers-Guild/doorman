@@ -12,8 +12,8 @@ import (
 // LinksPage proposes links between unmatched Wix/Google/UniFi entries, so
 // accounts created out-of-band can be adopted into a member row instead of being
 // duplicated by the next reconcile pass.
-templ LinksPage(lv linksView) {
-	@layout("doorman — links", "links") {
+templ (s *Server) LinksPage(lv linksView) {
+	@s.layout("doorman — links", "links") {
 		<h1>Proposed links</h1>
 		<p class="muted">
 			Unmatched entries that look like the same person. Confirming one records the

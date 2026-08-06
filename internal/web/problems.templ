@@ -5,8 +5,8 @@ package web
 
 import "strconv"
 
-templ ProblemsPage(memberGroups []problemGroup, noNameEntries []memberProblemEntry, unmatchedGroups []unmatchedGroup) {
-	@layout("doorman — problems", "problems") {
+templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memberProblemEntry, unmatchedGroups []unmatchedGroup) {
+	@s.layout("doorman — problems", "problems") {
 		<h1>Problems</h1>
 
 		<h2>Member issues</h2>

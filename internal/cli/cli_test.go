@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cfmakers/doorman/internal/config"
 	"github.com/spf13/cobra"
 )
 
@@ -21,7 +22,7 @@ func clearConfigEnv(t *testing.T) {
 		"WIX_API_KEY", "WIX_SITE_ID",
 		"GOOGLE_SA_JSON_PATH", "GOOGLE_IMPERSONATE", "WORKSPACE_DOMAIN",
 		"UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID", "UNIFI_TLS_INSECURE",
-		"STATE_DB_PATH", "POLL_INTERVAL", "RECONCILE_APPLY", "LOG_LEVEL",
+		"STATE_DB_PATH", "POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LOG_LEVEL",
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
 	} {
 		t.Setenv(k, "")
@@ -132,11 +133,47 @@ func TestServe_ReadOnlyConfigLoads(t *testing.T) {
 	if a.cfg.HasIntegrationConfig() {
 		t.Error("expected no integration config with only web vars set")
 	}
+	if a.cfg.Mode != config.ModeViewer {
+		t.Errorf("Mode = %q, want %q", a.cfg.Mode, config.ModeViewer)
+	}
 	if a.cfg.WebAddr != "127.0.0.1:0" || a.cfg.WebPassword != "hunter2" {
 		t.Errorf("web config not loaded: addr=%q pass set=%v", a.cfg.WebAddr, a.cfg.WebPassword != "")
 	}
 	if a.log == nil {
 		t.Error("logger was not built")
+	}
+}
+
+// TestServe_DefaultsToViewerEvenWithCredentials is the cli-level regression
+// test for the requested behavior change: `doorman serve` with every
+// Wix/Google/UniFi env var set, but no --mode flag and no RECONCILE_MODE,
+// still resolves to viewer mode rather than silently reconciling.
+func TestServe_DefaultsToViewerEvenWithCredentials(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("WEB_ADDR", "127.0.0.1:0")
+	t.Setenv("WEB_PASSWORD", "hunter2")
+	for _, kv := range [][2]string{
+		{"WIX_API_KEY", "x"}, {"WIX_SITE_ID", "x"},
+		{"GOOGLE_SA_JSON_PATH", "x"}, {"GOOGLE_IMPERSONATE", "x"}, {"WORKSPACE_DOMAIN", "x"},
+		{"UNIFI_BASE_URL", "x"}, {"UNIFI_BEARER_TOKEN", "x"}, {"UNIFI_BASE_ACCESS_POLICY_ID", "x"},
+	} {
+		t.Setenv(kv[0], kv[1])
+	}
+
+	root, a := newRootCmd()
+	serve := findCommand(t, root, "serve")
+
+	if err := root.PersistentPreRunE(serve, nil); err != nil {
+		t.Fatalf("serve config should load, got: %v", err)
+	}
+	if !a.cfg.HasIntegrationConfig() {
+		t.Fatal("test setup broken: expected full integration config")
+	}
+	if a.cfg.Mode != config.ModeViewer {
+		t.Errorf("Mode = %q, want %q (default must stay viewer even with credentials present)", a.cfg.Mode, config.ModeViewer)
+	}
+	if a.cfg.Apply {
+		t.Error("Apply = true, want false in default viewer mode")
 	}
 }
 

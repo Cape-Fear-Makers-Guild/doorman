@@ -3,8 +3,8 @@
 
 package web
 
-templ DependentFormPage(fv dependentFormView) {
-	@layout("doorman — Add family member", "members") {
+templ (s *Server) DependentFormPage(fv dependentFormView) {
+	@s.layout("doorman — Add family member", "members") {
 		<h1>Add family member</h1>
 		<p class="muted">
 			Sponsored by <a href={ templ.URL("/members/" + fv.SponsorID) }>{ fv.SponsorName }</a>

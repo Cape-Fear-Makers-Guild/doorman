@@ -9,8 +9,8 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-templ MemberPage(v memberView) {
-	@layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
+templ (s *Server) MemberPage(v memberView) {
+	@s.layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
 		<h1>{ v.Member.FirstName } { v.Member.LastName }</h1>
 		<p class="muted">{ v.Member.ManagedBy } · { v.Member.Status } · created { v.Member.CreatedAt.Local().Format("2006-01-02") }</p>
 		@memberActions(v)

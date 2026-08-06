@@ -119,8 +119,13 @@ type planView struct {
 	Actions   []domain.PlannedAction         // actions recorded for LatestRun
 	Recent    []domain.ReconcileRun          // recent passes, newest first (for the history table)
 	HasRunner bool                           // reconcile credentials present → show trigger buttons
-	Running   bool                           // a pass is in flight right now
-	Statuses  map[string]domain.MemberStatus // latest cached cross-system status, keyed by member id
+	// ApplyEnabled reports whether the periodic loop itself applies (sync mode).
+	// It does NOT gate the "Run full reconcile" button — a human can trigger a
+	// full, mutating pass from this page even when the loop is passive (check
+	// mode); this only drives the explanatory copy around that asymmetry.
+	ApplyEnabled bool
+	Running      bool                           // a pass is in flight right now
+	Statuses     map[string]domain.MemberStatus // latest cached cross-system status, keyed by member id
 }
 
 // linksView is everything the /links page needs: the proposals split by
@@ -340,6 +345,20 @@ func runModeBadge(run domain.ReconcileRun) (class, text string) {
 		return "muted", "read-only"
 	}
 	return "ok", "applied"
+}
+
+// modeBadge returns the (class, text) pill for the process's run mode (see
+// config.Mode), shown in the header. An unrecognized/empty mode renders
+// nothing distinctive rather than failing — the header badge is informational.
+func modeBadge(mode string) (class, text string) {
+	switch mode {
+	case "check":
+		return "accent", "check"
+	case "sync":
+		return "warn", "sync"
+	default:
+		return "muted", "viewer"
+	}
 }
 
 // planPoll is the panel's hx-trigger: poll fast while a pass runs, slowly when

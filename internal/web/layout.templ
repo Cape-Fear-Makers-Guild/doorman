@@ -4,8 +4,11 @@
 package web
 
 // layout is the base document every page shares: doctype, head (title, style,
-// htmx), nav header, and a main slot for the page body.
-templ layout(title, active string) {
+// htmx), nav header, and a main slot for the page body. It's a method on
+// *Server (rather than a free function) so the header can show a mode badge
+// (s.cfg.Mode) without threading extra parameters through every page-level
+// templ function that calls it.
+templ (s *Server) layout(title, active string) {
 	<!doctype html>
 	<html>
 		<head>
@@ -16,7 +19,7 @@ templ layout(title, active string) {
 			<script src="/static/tablesort.js"></script>
 		</head>
 		<body>
-			@nav(active)
+			@s.nav(active)
 			<main>
 				{ children... }
 			</main>
@@ -24,12 +27,13 @@ templ layout(title, active string) {
 	</html>
 }
 
-templ nav(active string) {
+templ (s *Server) nav(active string) {
 	<header>
 		<a class="brand" href="/">
 			@doorGlyph()
 			<span>doorman</span>
 		</a>
+		@badge(modeBadge(s.cfg.Mode))
 		<nav class="nav-links">
 			@navLink("/", "Overview", active == "overview")
 			@navLink("/members", "Members", active == "members")

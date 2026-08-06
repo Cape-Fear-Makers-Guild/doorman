@@ -127,14 +127,14 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, OverviewPage(lastRun, runs, problemCount, unmatchedCount))
+	s.render(w, r, s.OverviewPage(lastRun, runs, problemCount, unmatchedCount))
 }
 
 // handleStyleGuide serves the living style guide — a static page rendering every
 // design token and shared component with the real stylesheet. It touches no
 // store, so it works even before any reconcile pass has run.
 func (s *Server) handleStyleGuide(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, StyleGuidePage())
+	s.render(w, r, s.StyleGuidePage())
 }
 
 // handleOverviewPanel serves the fragment the overview page polls every 30s
@@ -155,7 +155,7 @@ func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, MembersPage(views, s.reconciler != nil))
+	s.render(w, r, s.MembersPage(views, s.reconciler != nil))
 }
 
 // handleMemberRows serves the live-search fragment: the members page's search
@@ -190,7 +190,7 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, v := range views {
 		if v.Member.ID == id {
-			s.render(w, r, MemberPage(v))
+			s.render(w, r, s.MemberPage(v))
 			return
 		}
 	}
@@ -210,10 +210,11 @@ func (s *Server) planData(r *http.Request) (planView, error) {
 		return planView{}, err
 	}
 	pv := planView{
-		Recent:    runs,
-		HasRunner: s.reconciler != nil,
-		Running:   s.reconciler != nil && s.reconciler.Running(),
-		Statuses:  statuses,
+		Recent:       runs,
+		HasRunner:    s.reconciler != nil,
+		ApplyEnabled: s.reconciler != nil && s.reconciler.ApplyEnabled(),
+		Running:      s.reconciler != nil && s.reconciler.Running(),
+		Statuses:     statuses,
 	}
 	if len(runs) > 0 {
 		pv.LatestRun = &runs[0]
@@ -232,7 +233,7 @@ func (s *Server) handlePlan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, PlanPage(pv))
+	s.render(w, r, s.PlanPage(pv))
 }
 
 // auditEntryLimit caps how many audit_log rows the /audit page shows.
@@ -244,7 +245,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, AuditPage(entries))
+	s.render(w, r, s.AuditPage(entries))
 }
 
 func (s *Server) handlePlanPanel(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +281,7 @@ func (s *Server) handlePlanDetail(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			s.render(w, r, PlanDetailPage(runs[i], actions, statuses))
+			s.render(w, r, s.PlanDetailPage(runs[i], actions, statuses))
 			return
 		}
 	}
@@ -380,7 +381,7 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, LinksPage(lv))
+	s.render(w, r, s.LinksPage(lv))
 }
 
 // handleLinkApply confirms one proposal. The form posts only the candidate id: the
@@ -661,5 +662,5 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		unmatchedGroups = append(unmatchedGroups, unmatchedGroup{Label: g.label, Entries: unmatchedByCode[g.code]})
 	}
 
-	s.render(w, r, ProblemsPage(memberGroups, noNameEntries, unmatchedGroups))
+	s.render(w, r, s.ProblemsPage(memberGroups, noNameEntries, unmatchedGroups))
 }

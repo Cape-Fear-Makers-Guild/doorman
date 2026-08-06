@@ -41,6 +41,9 @@ type Config struct {
 	// started rather than exposed unauthenticated).
 	Username string
 	Password string
+	// Mode is the process's run mode ("viewer", "check", or "sync" — see
+	// config.Mode), shown as a badge in the header. Empty renders no badge.
+	Mode string
 }
 
 // Reconciler is the reconcile surface the dashboard drives: kick off a pass

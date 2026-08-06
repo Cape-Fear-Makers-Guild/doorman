@@ -9,8 +9,8 @@ import (
 
 // AuditPage lists recent web-dashboard mutations: who did what, and when.
 // Strictly a historical record — no actions here mutate anything.
-templ AuditPage(entries []domain.AuditEntry) {
-	@layout("doorman — audit log", "audit") {
+templ (s *Server) AuditPage(entries []domain.AuditEntry) {
+	@s.layout("doorman — audit log", "audit") {
 		<h1>Audit log</h1>
 		<p class="muted">
 			Web-dashboard mutations: who did what, and when. "Who" is the shared

@@ -37,13 +37,15 @@ type Config struct {
 	PollInterval time.Duration
 	// Apply gates whether a reconcile pass mutates Google/UniFi. A pass is
 	// read-only by default (reads every system, refreshes the snapshot, records
-	// the plan, mutates nothing); Apply=true (env RECONCILE_APPLY, or --apply)
-	// lets the periodic loop / one-shot pass actually converge the systems.
+	// the plan, mutates nothing). For `run`/`reconcile-once` (via Load), Apply is
+	// env RECONCILE_APPLY or --apply. For `serve` (via LoadForServe), Apply is
+	// derived from Mode instead — true only when Mode is ModeSync; RECONCILE_APPLY
+	// and --apply are not consulted.
 	Apply bool
 	// LinksApply gates whether the /links page may mutate UniFi (correcting a
 	// door user's email as part of confirming a name-matched link), independent
 	// of the periodic/triggered reconcile loop. It's true if either LINKS_APPLY
-	// or RECONCILE_APPLY is true, so full apply mode still implies link apply.
+	// or Apply is true, so full apply mode still implies link apply.
 	LinksApply bool
 	LogLevel   string
 
@@ -53,11 +55,15 @@ type Config struct {
 	WebUsername       string
 	WebPassword       string
 	WebEndingSoonDays int
+	// Mode is doorman serve's resolved run mode (see the Mode type). Only set by
+	// LoadForServe; zero value for every other command.
+	Mode Mode
 }
 
 // HasIntegrationConfig reports whether every Wix/Google/UniFi setting needed to
-// run the reconcile loop is present. `doorman serve` uses this to decide whether
-// it can also reconcile, or must run read-only off the cached snapshot.
+// run the reconcile loop is present. `Load` requires it unconditionally; for
+// `doorman serve` it's a precondition for `check`/`sync` mode (see Mode), not
+// the thing that decides whether serve reconciles — Mode does.
 func (c *Config) HasIntegrationConfig() bool {
 	return len(integrationVars(c).unset) == 0
 }
@@ -71,19 +77,43 @@ func Load() (*Config, error) {
 	for _, name := range integrationVars(c).unset {
 		problems = append(problems, "missing required env "+name)
 	}
+	c.LinksApply = c.Apply || c.LinksApply
 	return finish(c, problems)
 }
 
+// Mode is doorman serve's run mode: what it's allowed to do with whatever
+// Wix/Google/UniFi credentials are (or aren't) configured.
+type Mode string
+
+const (
+	// ModeViewer serves the dashboard read-only off the cached snapshot.
+	// Credentials, if set, are ignored entirely: no engine/runner is built, no
+	// flock is taken, and no periodic loop runs.
+	ModeViewer Mode = "viewer"
+	// ModeCheck requires credentials and runs the periodic loop read-only
+	// (snapshot + plan, no mutation). A human can still trigger a full,
+	// mutating reconcile from the Plan page — that's a deliberate, documented
+	// asymmetry, not something this mode gates.
+	ModeCheck Mode = "check"
+	// ModeSync requires credentials and runs the periodic loop fully applying
+	// (mutates Google/UniFi to converge them with Wix).
+	ModeSync Mode = "sync"
+)
+
+// ServeFlags carries the `doorman serve` CLI flags LoadForServe needs, gathered
+// by the caller from cobra before flags are consumed. The zero value means "no
+// flags passed."
+type ServeFlags struct {
+	// Mode is the --mode flag's value, or "" if not passed.
+	Mode string
+}
+
 // LoadForServe reads configuration for `doorman serve`. Unlike Load, the
-// Wix/Google/UniFi integration vars are optional: set none of them and serve
-// runs read-only off the cached snapshot (no third-party credentials needed at
-// all); set all of them and it also runs the periodic reconcile loop, exactly
-// like `doorman run`. Setting only some is treated as a config error rather than
-// silently reconciling nothing — a partial setup should fail loudly, not look
-// like a working read-only deployment. WEB_ADDR and WEB_PASSWORD are always
-// required, since serve with no address or no password would either do nothing
-// or expose member data unauthenticated.
-func LoadForServe() (*Config, error) {
+// Wix/Google/UniFi integration vars are only required for `check`/`sync` mode —
+// `viewer` mode ignores them entirely, even if set. WEB_ADDR and WEB_PASSWORD
+// are always required, since serve with no address or no password would either
+// do nothing or expose member data unauthenticated.
+func LoadForServe(flags ServeFlags) (*Config, error) {
 	c, problems := loadRaw()
 	if c.WebAddr == "" {
 		problems = append(problems, "missing required env WEB_ADDR")
@@ -91,12 +121,49 @@ func LoadForServe() (*Config, error) {
 	if c.WebPassword == "" {
 		problems = append(problems, "missing required env WEB_PASSWORD")
 	}
-	if iv := integrationVars(c); len(iv.unset) > 0 && len(iv.unset) < len(iv.all) {
-		problems = append(problems, fmt.Sprintf(
-			"partial Wix/Google/UniFi configuration (missing %s): set all of %s to also run the reconcile loop, or none of them to serve read-only",
-			strings.Join(iv.unset, ", "), strings.Join(iv.all, ", ")))
-	}
+
+	mode, modeProblems := resolveMode(c, flags)
+	problems = append(problems, modeProblems...)
+	c.Mode = mode
+	c.Apply = mode == ModeSync
+	c.LinksApply = c.LinksApply || c.Apply
+
 	return finish(c, problems)
+}
+
+// resolveMode determines doorman serve's run mode from an explicit --mode flag
+// or RECONCILE_MODE env var (flag wins if both are set), defaulting to
+// ModeViewer, unconditionally, if neither is set — regardless of whether
+// Wix/Google/UniFi credentials are configured. --apply/RECONCILE_APPLY do not
+// apply to serve at all; the only way into check/sync is an explicit mode.
+// check/sync are validated against HasIntegrationConfig: missing credentials
+// under those modes is a startup error, not a silent downgrade to viewer.
+func resolveMode(c *Config, flags ServeFlags) (Mode, []string) {
+	requested := flags.Mode
+	source := "--mode"
+	if requested == "" {
+		requested = os.Getenv("RECONCILE_MODE")
+		source = "RECONCILE_MODE"
+	}
+
+	mode := ModeViewer
+	if requested != "" {
+		switch Mode(requested) {
+		case ModeViewer, ModeCheck, ModeSync:
+			mode = Mode(requested)
+		default:
+			return "", []string{fmt.Sprintf("invalid %s %q: want viewer, check, or sync", source, requested)}
+		}
+	}
+
+	if mode != ModeViewer {
+		if iv := integrationVars(c); len(iv.unset) > 0 {
+			return mode, []string{fmt.Sprintf(
+				"mode=%s requires Wix/Google/UniFi credentials (missing %s)",
+				mode, strings.Join(iv.unset, ", "))}
+		}
+	}
+	return mode, nil
 }
 
 func finish(c *Config, problems []string) (*Config, error) {
@@ -134,14 +201,15 @@ func loadRaw() (*Config, []string) {
 	}
 	c.PollInterval = interval
 
+	// Apply/LinksApply are left unmerged here — Load and LoadForServe each merge
+	// LinksApply = Apply || LinksApply themselves, after LoadForServe has had a
+	// chance to override Apply from the resolved serve Mode.
 	if c.Apply, err = parseBoolOr("RECONCILE_APPLY", false); err != nil {
 		problems = append(problems, err.Error())
 	}
-	var linksApply bool
-	if linksApply, err = parseBoolOr("LINKS_APPLY", false); err != nil {
+	if c.LinksApply, err = parseBoolOr("LINKS_APPLY", false); err != nil {
 		problems = append(problems, err.Error())
 	}
-	c.LinksApply = c.Apply || linksApply
 	if c.UnifiTLSInsecure, err = parseBoolOr("UNIFI_TLS_INSECURE", false); err != nil {
 		problems = append(problems, err.Error())
 	}

@@ -62,7 +62,7 @@ func (s *Server) handleNewMemberForm(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, r, MemberFormPage(memberFormView{WithGoogle: true, WithUnifi: true}))
+	s.render(w, r, s.MemberFormPage(memberFormView{WithGoogle: true, WithUnifi: true}))
 }
 
 // handleCreateManualMember provisions a new manual member from the form
@@ -86,7 +86,7 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 	}
 	if fv.First == "" || fv.Last == "" {
 		fv.Error = "first and last name are required"
-		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	member, err := s.reconciler.CreateManualMember(r.Context(), reconcile.ManualOptions{
@@ -99,7 +99,7 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 			return
 		}
 		fv.Error = err.Error()
-		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	s.recordAudit(r, "member.create", member.ID, "created manual member "+memberLabel(member))
@@ -118,7 +118,7 @@ func (s *Server) handleEditMemberForm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.render(w, r, MemberFormPage(memberFormView{
+	s.render(w, r, s.MemberFormPage(memberFormView{
 		Editing: true, ID: id, First: m.FirstName, Last: m.LastName, PersonalEmail: m.PersonalEmail,
 	}))
 }
@@ -146,7 +146,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 	}
 	if fv.First == "" || fv.Last == "" {
 		fv.Error = "first and last name are required"
-		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	updated, err := s.reconciler.UpdateManualMember(r.Context(), id, reconcile.ManualUpdateOptions{
@@ -158,7 +158,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 			return
 		}
 		fv.Error = err.Error()
-		s.renderStatus(w, r, http.StatusBadRequest, MemberFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	s.recordAudit(r, "member.edit", id, "edited manual member "+memberLabel(updated))

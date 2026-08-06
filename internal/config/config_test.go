@@ -3,10 +3,13 @@
 
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // allIntegrationVars are the Wix/Google/UniFi env vars Load always requires and
-// LoadForServe requires all-or-nothing.
+// LoadForServe requires all-or-nothing for check/sync mode.
 var allIntegrationVars = []string{
 	"WIX_API_KEY", "WIX_SITE_ID", "GOOGLE_SA_JSON_PATH", "GOOGLE_IMPERSONATE",
 	"WORKSPACE_DOMAIN", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID",
@@ -16,7 +19,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
-		"POLL_INTERVAL", "RECONCILE_APPLY", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
+		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
 		t.Setenv(k, "")
 	}
 }
@@ -45,79 +48,174 @@ func TestLoadForServe_ReadOnlyWithNoIntegrationVars(t *testing.T) {
 	t.Setenv("WEB_ADDR", ":8080")
 	t.Setenv("WEB_PASSWORD", "secret")
 
-	cfg, err := LoadForServe()
+	cfg, err := LoadForServe(ServeFlags{})
 	if err != nil {
 		t.Fatalf("LoadForServe() with no integration vars: %v", err)
 	}
 	if cfg.HasIntegrationConfig() {
 		t.Error("HasIntegrationConfig() = true, want false")
 	}
+	if cfg.Mode != ModeViewer {
+		t.Errorf("Mode = %q, want %q", cfg.Mode, ModeViewer)
+	}
 }
 
-func TestLoadForServe_ReconcilesWithFullIntegrationVars(t *testing.T) {
+// TestLoadForServe_DefaultsToViewerEvenWithFullIntegrationVars is the
+// regression test for the key behavior change: unlike Load/HasIntegrationConfig
+// gating elsewhere, serve's default mode is unconditionally viewer — having
+// every Wix/Google/UniFi var set does NOT bump the default to check.
+func TestLoadForServe_DefaultsToViewerEvenWithFullIntegrationVars(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("WEB_ADDR", ":8080")
 	t.Setenv("WEB_PASSWORD", "secret")
 	setAllIntegrationVars(t)
 
-	cfg, err := LoadForServe()
+	cfg, err := LoadForServe(ServeFlags{})
 	if err != nil {
-		t.Fatalf("LoadForServe() with full config: %v", err)
+		t.Fatalf("LoadForServe() with full config, no --mode: %v", err)
 	}
-	if !cfg.HasIntegrationConfig() {
-		t.Error("HasIntegrationConfig() = false, want true")
+	if cfg.Mode != ModeViewer {
+		t.Errorf("Mode = %q, want %q (default must stay viewer regardless of credentials)", cfg.Mode, ModeViewer)
+	}
+	if cfg.Apply {
+		t.Error("Apply = true, want false in default viewer mode")
 	}
 }
 
-func TestLoadForServe_RejectsPartialIntegrationVars(t *testing.T) {
+// TestLoadForServe_PartialIntegrationVars documents a deliberate behavior
+// change from the old "reject partial config" rule: viewer mode (the default)
+// ignores Wix/Google/UniFi vars entirely, so a partially-configured
+// environment with no explicit --mode now loads fine as viewer rather than
+// erroring. An explicit check/sync mode still validates and rejects partial
+// config, same as it does for a fully-missing config.
+func TestLoadForServe_PartialIntegrationVars(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("WEB_ADDR", ":8080")
 	t.Setenv("WEB_PASSWORD", "secret")
 	t.Setenv("WIX_API_KEY", "x") // only one of eight
 
-	if _, err := LoadForServe(); err == nil {
-		t.Fatal("expected error for partial integration config")
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatalf("LoadForServe() with partial config, default mode: %v", err)
+	}
+	if cfg.Mode != ModeViewer {
+		t.Errorf("Mode = %q, want %q", cfg.Mode, ModeViewer)
+	}
+
+	if _, err := LoadForServe(ServeFlags{Mode: "check"}); err == nil {
+		t.Fatal("expected error for partial integration config under explicit --mode=check")
 	}
 }
 
 func TestLoadForServe_RequiresWebAddrAndPassword(t *testing.T) {
 	clearEnv(t)
-	if _, err := LoadForServe(); err == nil {
+	if _, err := LoadForServe(ServeFlags{}); err == nil {
 		t.Fatal("expected error with no WEB_ADDR/WEB_PASSWORD")
 	}
 
 	t.Setenv("WEB_ADDR", ":8080")
-	if _, err := LoadForServe(); err == nil {
+	if _, err := LoadForServe(ServeFlags{}); err == nil {
 		t.Fatal("expected error with no WEB_PASSWORD")
 	}
 }
 
-func TestLinksApply_DerivedFromEitherFlag(t *testing.T) {
+func TestResolveMode(t *testing.T) {
 	cases := []struct {
-		name           string
-		reconcileApply string
-		linksApply     string
-		wantApply      bool
-		wantLinksApply bool
+		name       string
+		flagMode   string
+		envMode    string
+		creds      bool
+		wantMode   Mode
+		wantErrSub string
 	}{
-		{"neither set", "", "", false, false},
-		{"only LINKS_APPLY", "", "true", false, true},
-		{"only RECONCILE_APPLY", "true", "", true, true},
-		{"both set", "true", "true", true, true},
+		{"default viewer, no creds", "", "", false, ModeViewer, ""},
+		{"default viewer, with creds", "", "", true, ModeViewer, ""},
+		{"explicit check, with creds", "", "check", true, ModeCheck, ""},
+		{"explicit sync via flag, with creds", "sync", "", true, ModeSync, ""},
+		{"flag wins over env", "sync", "check", true, ModeSync, ""},
+		{"check without creds errors", "", "check", false, "", "requires Wix/Google/UniFi credentials"},
+		{"sync without creds errors", "sync", "", false, "", "requires Wix/Google/UniFi credentials"},
+		{"invalid mode errors", "bogus", "", true, "", "invalid --mode"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clearEnv(t)
 			t.Setenv("WEB_ADDR", ":8080")
 			t.Setenv("WEB_PASSWORD", "secret")
-			if tc.reconcileApply != "" {
-				t.Setenv("RECONCILE_APPLY", tc.reconcileApply)
+			if tc.creds {
+				setAllIntegrationVars(t)
 			}
+			if tc.envMode != "" {
+				t.Setenv("RECONCILE_MODE", tc.envMode)
+			}
+
+			cfg, err := LoadForServe(ServeFlags{Mode: tc.flagMode})
+			if tc.wantErrSub != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErrSub)
+				}
+				if !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErrSub)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadForServe(): %v", err)
+			}
+			if cfg.Mode != tc.wantMode {
+				t.Errorf("Mode = %q, want %q", cfg.Mode, tc.wantMode)
+			}
+		})
+	}
+}
+
+// TestServeIgnoresReconcileApply documents that RECONCILE_APPLY/--apply no
+// longer influence serve's mode at all — --mode/RECONCILE_MODE are the only
+// way in. A stray RECONCILE_APPLY=true left over in someone's environment is
+// silently ignored rather than erroring or implying sync.
+func TestServeIgnoresReconcileApply(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+	setAllIntegrationVars(t)
+	t.Setenv("RECONCILE_APPLY", "true")
+
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatalf("LoadForServe(): %v", err)
+	}
+	if cfg.Mode != ModeViewer {
+		t.Errorf("Mode = %q, want %q (RECONCILE_APPLY must not affect serve's mode)", cfg.Mode, ModeViewer)
+	}
+	if cfg.Apply {
+		t.Error("Apply = true, want false — RECONCILE_APPLY is ignored by serve")
+	}
+}
+
+func TestLinksApply_DerivedFromModeAndLinksApplyEnv(t *testing.T) {
+	cases := []struct {
+		name           string
+		mode           string
+		linksApply     string
+		wantApply      bool
+		wantLinksApply bool
+	}{
+		{"neither set", "", "", false, false},
+		{"only LINKS_APPLY", "", "true", false, true},
+		{"mode=sync implies both", "sync", "", true, true},
+		{"mode=sync and LINKS_APPLY both set", "sync", "true", true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("WEB_ADDR", ":8080")
+			t.Setenv("WEB_PASSWORD", "secret")
+			setAllIntegrationVars(t) // mode=sync requires credentials
 			if tc.linksApply != "" {
 				t.Setenv("LINKS_APPLY", tc.linksApply)
 			}
 
-			cfg, err := LoadForServe()
+			cfg, err := LoadForServe(ServeFlags{Mode: tc.mode})
 			if err != nil {
 				t.Fatalf("LoadForServe(): %v", err)
 			}
@@ -136,7 +234,7 @@ func TestWebDefaults(t *testing.T) {
 	t.Setenv("WEB_ADDR", ":8080")
 	t.Setenv("WEB_PASSWORD", "secret")
 
-	cfg, err := LoadForServe()
+	cfg, err := LoadForServe(ServeFlags{})
 	if err != nil {
 		t.Fatal(err)
 	}

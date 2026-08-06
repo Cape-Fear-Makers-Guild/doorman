@@ -12,8 +12,8 @@ import (
 // PlanPage shows the current plan of pending actions — what a full reconcile
 // would do — plus buttons to run a read-only check or a full reconcile, and a
 // history of recent passes.
-templ PlanPage(pv planView) {
-	@layout("doorman — plan", "plan") {
+templ (s *Server) PlanPage(pv planView) {
+	@s.layout("doorman — plan", "plan") {
 		<h1>Plan</h1>
 		<p class="muted">
 			The pending actions a full reconcile would perform. Run a read-only check to
@@ -48,10 +48,17 @@ templ PlanPanel(pv planView) {
 					>Run full reconcile</button>
 				}
 			</div>
+			if !pv.ApplyEnabled {
+				<p class="muted">
+					This process is running in check mode: the periodic loop only refreshes
+					the snapshot and plan, it never mutates Google/UniFi on its own. "Run full
+					reconcile" above still does — it's a manual, one-off apply regardless of mode.
+				</p>
+			}
 		} else {
 			<p class="muted">
-				This viewer has no Wix/Google/UniFi credentials, so it can only show the last
-				plan another process recorded — it can't trigger a pass.
+				This process is running in viewer mode (no reconcile credentials), so it can
+				only show the last plan another process recorded — it can't trigger a pass.
 			</p>
 		}
 
@@ -107,8 +114,8 @@ templ PlanPanel(pv planView) {
 
 // PlanDetailPage is a read-only view of one past pass's recorded plan. It has no
 // trigger buttons — strictly a historical record.
-templ PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction, statuses map[string]domain.MemberStatus) {
-	@layout("doorman — plan detail", "plan") {
+templ (s *Server) PlanDetailPage(run domain.ReconcileRun, actions []domain.PlannedAction, statuses map[string]domain.MemberStatus) {
+	@s.layout("doorman — plan detail", "plan") {
 		<h1>
 			Pass { run.StartedAt.Local().Format("2006-01-02 15:04:05") }
 			@badge(runModeBadge(run))

@@ -27,7 +27,7 @@ func (s *Server) handleNewDependentForm(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	s.render(w, r, DependentFormPage(dependentFormView{
+	s.render(w, r, s.DependentFormPage(dependentFormView{
 		SponsorID:              sv.Member.ID,
 		SponsorName:            sv.Member.FirstName + " " + sv.Member.LastName,
 		SponsorKnownUnentitled: sv.HasStatus && !sv.Status.WixEntitled,
@@ -67,7 +67,7 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 	}
 	if fv.First == "" || fv.Last == "" {
 		fv.Error = "first and last name are required"
-		s.renderStatus(w, r, http.StatusBadRequest, DependentFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.DependentFormPage(fv))
 		return
 	}
 	dependent, err := s.reconciler.CreateFamilyDependent(r.Context(), reconcile.DependentOptions{
@@ -80,7 +80,7 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		fv.Error = err.Error()
-		s.renderStatus(w, r, http.StatusBadRequest, DependentFormPage(fv))
+		s.renderStatus(w, r, http.StatusBadRequest, s.DependentFormPage(fv))
 		return
 	}
 	s.recordAudit(r, "member.create_dependent", dependent.ID,

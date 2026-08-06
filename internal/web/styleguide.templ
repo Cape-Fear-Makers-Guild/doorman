@@ -8,8 +8,8 @@ package web
 // real dashboard uses (internal/web/layout.templ style()). Because it pulls
 // from the same stylesheet, it never drifts from the pages it documents. See
 // STYLEGUIDE.md for the prose companion.
-templ StyleGuidePage() {
-	@layout("doorman — style guide", "styleguide") {
+templ (s *Server) StyleGuidePage() {
+	@s.layout("doorman — style guide", "styleguide") {
 		<h1>Style guide</h1>
 		<p class="muted">
 			The design tokens and components the dashboard is built from. Everything below

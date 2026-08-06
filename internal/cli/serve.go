@@ -10,29 +10,30 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cfmakers/doorman/internal/config"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/web"
 	"github.com/spf13/cobra"
 )
 
 // serveCmd builds `doorman serve`: the web dashboard, plus the periodic
-// reconcile loop when Wix/Google/UniFi credentials are configured (see
-// config.LoadForServe). The dashboard itself only ever reads from the store —
-// it never calls Wix, Google, or UniFi — so a dashboard-only deployment needs no
-// third-party credentials at all.
+// reconcile loop in check/sync mode (see config.LoadForServe and the Mode
+// type). The dashboard itself only ever reads from the store — it never calls
+// Wix, Google, or UniFi — so a viewer-mode deployment needs no third-party
+// credentials at all.
 func (a *app) serveCmd() *cobra.Command {
-	var apply bool
+	var mode string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Serve the web dashboard (and reconcile too, if Wix/Google/UniFi credentials are set)",
+		Short: "Serve the web dashboard (and reconcile too, in check/sync mode)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
-			// --apply is just another way of setting RECONCILE_APPLY; fold it in
-			// before building so the runner (which gates UI-triggered mutations
-			// like account links) sees the same answer as the periodic loop.
-			a.cfg.Apply = a.cfg.Apply || apply
+			// a.cfg.Mode/a.cfg.Apply are already fully resolved by
+			// PersistentPreRunE (config.LoadForServe), which is why the --mode
+			// flag isn't read again here — it only needs to exist so cobra can
+			// parse it and root.go's PersistentPreRunE can pull its value.
 
 			st, err := store.OpenSQLite(a.cfg.StateDBPath)
 			if err != nil {
@@ -40,14 +41,15 @@ func (a *app) serveCmd() *cobra.Command {
 			}
 			defer st.Close()
 
-			// With credentials, build the engine + runner so the dashboard can
-			// trigger passes and the periodic loop can run. Without them, the
-			// dashboard is read-only off whatever another process wrote (runner nil,
-			// trigger buttons hidden). Only this branch mutates the store, so only
-			// it needs the exclusive lock — a dashboard-only serve is meant to read
-			// a database another process is writing.
+			// check/sync mode: build the engine + runner so the dashboard can
+			// trigger passes and the periodic loop can run. viewer mode: the
+			// dashboard is read-only off whatever another process wrote (runner
+			// nil, trigger buttons hidden), even if credentials happen to be set —
+			// Mode, not HasIntegrationConfig, decides. Only this branch mutates the
+			// store, so only it needs the exclusive lock — a viewer-mode serve is
+			// meant to read a database another process is writing.
 			var d *deps
-			if a.cfg.HasIntegrationConfig() {
+			if a.cfg.Mode != config.ModeViewer {
 				release, lockErr := store.LockExclusive(a.cfg.StateDBPath)
 				if lockErr != nil {
 					return lockErr
@@ -63,13 +65,13 @@ func (a *app) serveCmd() *cobra.Command {
 			// Hold the runner as the interface type: assigning a typed nil
 			// *reconcile.Runner into the web.Reconciler param would make a non-nil
 			// interface (Go's typed-nil gotcha) and defeat the nil check that hides
-			// the trigger buttons. Leaving this nil in dashboard-only mode keeps it a
-			// true nil interface.
+			// the trigger buttons. Leaving this nil in viewer mode keeps it a true
+			// nil interface.
 			var reconciler web.Reconciler
 			if d != nil {
 				reconciler = d.runner
 			}
-			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword}, reconciler, a.log)
+			webSrv, err := web.New(st, web.Config{Username: a.cfg.WebUsername, Password: a.cfg.WebPassword, Mode: string(a.cfg.Mode)}, reconciler, a.log)
 			if err != nil {
 				return err
 			}
@@ -87,15 +89,14 @@ func (a *app) serveCmd() *cobra.Command {
 			}
 
 			if d != nil {
-				apply = a.cfg.Apply
 				a.log.Info("doorman serve starting: dashboard + reconcile",
-					"addr", a.cfg.WebAddr, "poll_interval", a.cfg.PollInterval.String(), "apply", apply)
-				go a.reconcileLoop(ctx, d, apply)
+					"addr", a.cfg.WebAddr, "mode", a.cfg.Mode, "poll_interval", a.cfg.PollInterval.String(), "apply", a.cfg.Apply)
+				go a.reconcileLoop(ctx, d, a.cfg.Apply)
 			} else {
-				a.log.Info("doorman serve starting: dashboard only, read-only "+
-					"(no Wix/Google/UniFi credentials set — the cache reflects whatever "+
-					"the last reconcile pass, run elsewhere, wrote to this database)",
-					"addr", a.cfg.WebAddr)
+				a.log.Info("doorman serve starting: dashboard only, viewer mode "+
+					"(the cache reflects whatever the last reconcile pass, run elsewhere, "+
+					"wrote to this database)",
+					"addr", a.cfg.WebAddr, "mode", a.cfg.Mode)
 			}
 
 			go func() {
@@ -121,7 +122,7 @@ func (a *app) serveCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&apply, "apply", false, "let the periodic loop converge Google/UniFi (mutate); without it the loop is read-only")
+	cmd.Flags().StringVar(&mode, "mode", "", "run mode: viewer, check, or sync (default: viewer)")
 	return cmd
 }
 

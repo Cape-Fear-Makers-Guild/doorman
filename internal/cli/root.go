@@ -44,12 +44,13 @@ func newRootCmd() (*cobra.Command, *app) {
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// `serve` is the one command that can run with no Wix/Google/UniFi
-			// credentials at all (dashboard-only mode), so it loads config
-			// differently — everything else needs the full integration config.
+			// credentials at all (viewer mode), so it loads config differently —
+			// everything else needs the full integration config.
 			var cfg *config.Config
 			var err error
 			if cmd.Name() == "serve" {
-				cfg, err = config.LoadForServe()
+				modeFlag, _ := cmd.Flags().GetString("mode")
+				cfg, err = config.LoadForServe(config.ServeFlags{Mode: modeFlag})
 			} else {
 				cfg, err = config.Load()
 			}

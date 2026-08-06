@@ -8,8 +8,8 @@ package web
 // toggles ProvisionManual takes; edit only touches name/personal email, since
 // renaming the underlying Google account is out of scope (see
 // reconcile.UpdateManual).
-templ MemberFormPage(fv memberFormView) {
-	@layout("doorman — "+memberFormHeading(fv), "members") {
+templ (s *Server) MemberFormPage(fv memberFormView) {
+	@s.layout("doorman — "+memberFormHeading(fv), "members") {
 		<h1>{ memberFormHeading(fv) }</h1>
 		if fv.Error != "" {
 			<p class="form-error">{ fv.Error }</p>

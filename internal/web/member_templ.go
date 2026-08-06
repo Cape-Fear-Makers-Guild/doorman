@@ -18,7 +18,7 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-func MemberPage(v memberView) templ.Component {
+func (s *Server) MemberPage(v memberView) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -441,7 +441,7 @@ func MemberPage(v memberView) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members").Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = s.layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members").Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

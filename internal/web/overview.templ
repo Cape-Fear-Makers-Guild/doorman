@@ -9,8 +9,8 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-templ OverviewPage(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
-	@layout("doorman — overview", "overview") {
+templ (s *Server) OverviewPage(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
+	@s.layout("doorman — overview", "overview") {
 		<h1>Overview</h1>
 		@OverviewPanel(lastRun, runs, problemCount, unmatchedCount)
 	}
