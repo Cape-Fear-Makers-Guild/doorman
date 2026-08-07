@@ -122,6 +122,9 @@ templ memberActions(v memberView) {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/new-dependent") }>
 					<button type="button" class="primary">Add family member</button>
 				</a>
+				<a href={ templ.URL("/members/" + v.Member.ID + "/link-existing") }>
+					<button type="button">Link existing member</button>
+				</a>
 			}
 			if v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByFamily {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/edit") }>

@@ -198,6 +198,109 @@ func TestLinkAccounts_DerivesStatusFromEntitlement(t *testing.T) {
 	}
 }
 
+func TestLinkExistingDependent_ConvertsManualMemberInPlace(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	manual := &domain.Member{
+		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, manual); err != nil {
+		t.Fatalf("upsert manual: %v", err)
+	}
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	row, err := eng.LinkExistingDependent(ctx, sp.ID, manual.ID)
+	if err != nil {
+		t.Fatalf("LinkExistingDependent: %v", err)
+	}
+	if row.ID != manual.ID {
+		t.Errorf("returned a different row (%s) than the one linked (%s)", row.ID, manual.ID)
+	}
+	if row.ManagedBy != domain.ManagedByFamily || row.SponsorID != sp.ID {
+		t.Errorf("managed_by/sponsor_id = %q/%q, want family/%q", row.ManagedBy, row.SponsorID, sp.ID)
+	}
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("status = %q, want active (sponsor is entitled)", row.Status)
+	}
+	// The row must be updated in place, not duplicated.
+	if all, err := st.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	} else if len(all) != 2 {
+		t.Errorf("got %d rows, want 2 (sponsor + linked dependent)", len(all))
+	}
+}
+
+func TestLinkExistingDependent_SuspendedWhenSponsorUnentitled(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	manual := &domain.Member{
+		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, manual); err != nil {
+		t.Fatalf("upsert manual: %v", err)
+	}
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	row, err := eng.LinkExistingDependent(ctx, sp.ID, manual.ID)
+	if err != nil {
+		t.Fatalf("LinkExistingDependent: %v", err)
+	}
+	if row.Status != domain.StatusMemberSuspended {
+		t.Errorf("status = %q, want suspended (sponsor not entitled)", row.Status)
+	}
+}
+
+func TestLinkExistingDependent_RejectsNonWixSponsor(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	notASponsor := &domain.Member{
+		GoogleEmail: "other@cfmakers.com", FirstName: "Other", LastName: "Manual",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
+	}
+	target := &domain.Member{
+		GoogleEmail: "target@cfmakers.com", FirstName: "Target", LastName: "Member",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
+	}
+	for _, m := range []*domain.Member{notASponsor, target} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatalf("upsert: %v", err)
+		}
+	}
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	if _, err := eng.LinkExistingDependent(ctx, notASponsor.ID, target.ID); err == nil {
+		t.Fatal("expected an error: sponsor must be ManagedByWix")
+	}
+}
+
+func TestLinkExistingDependent_RejectsNonManualTarget(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	otherWix := sponsorRow(t, ctx, st, "wix-other", domain.StatusMemberActive)
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	if _, err := eng.LinkExistingDependent(ctx, sp.ID, otherWix.ID); err == nil {
+		t.Fatal("expected an error: target must be manually managed")
+	}
+}
+
+func TestLinkExistingDependent_RejectsSelfLink(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	if _, err := eng.LinkExistingDependent(ctx, sp.ID, sp.ID); err == nil {
+		t.Fatal("expected an error: a member cannot sponsor itself")
+	}
+}
+
 func TestLinkAccounts_RejectsIncompleteRequests(t *testing.T) {
 	ctx := context.Background()
 	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())

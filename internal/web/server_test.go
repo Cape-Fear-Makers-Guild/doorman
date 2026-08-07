@@ -39,6 +39,9 @@ type fakeReconciler struct {
 	dependents      []reconcile.DependentOptions
 	dependentErr    error
 	dependentResult *domain.Member // returned by CreateFamilyDependent on success; a fresh Member with an ID if nil
+	linkExisting    []linkExistingCall
+	linkExistingErr error
+	linkExistingRes *domain.Member // returned by LinkExistingDependent on success; a fresh Member with an ID if nil
 	updates         []manualUpdateCall
 	updateErr       error
 	deprovisions    []string
@@ -56,6 +59,11 @@ type fakeReconciler struct {
 type manualUpdateCall struct {
 	ID  string
 	Opt reconcile.ManualUpdateOptions
+}
+
+type linkExistingCall struct {
+	SponsorID string
+	MemberID  string
 }
 
 func (f *fakeReconciler) CreateManualMember(_ context.Context, opt reconcile.ManualOptions) (*domain.Member, error) {
@@ -88,6 +96,25 @@ func (f *fakeReconciler) dependentCalls() []reconcile.DependentOptions {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]reconcile.DependentOptions(nil), f.dependents...)
+}
+
+func (f *fakeReconciler) LinkExistingDependent(_ context.Context, sponsorID, memberID string) (*domain.Member, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.linkExistingErr != nil {
+		return nil, f.linkExistingErr
+	}
+	f.linkExisting = append(f.linkExisting, linkExistingCall{SponsorID: sponsorID, MemberID: memberID})
+	if f.linkExistingRes != nil {
+		return f.linkExistingRes, nil
+	}
+	return &domain.Member{ID: memberID, SponsorID: sponsorID, ManagedBy: domain.ManagedByFamily}, nil
+}
+
+func (f *fakeReconciler) linkExistingCalls() []linkExistingCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]linkExistingCall(nil), f.linkExisting...)
 }
 
 func (f *fakeReconciler) UpdateManualMember(_ context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error) {

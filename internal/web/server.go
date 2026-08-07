@@ -70,6 +70,9 @@ type Reconciler interface {
 	// CreateFamilyDependent provisions a new family-plan dependent under a Wix
 	// sponsor (see /members/{id}/new-dependent).
 	CreateFamilyDependent(ctx context.Context, opt reconcile.DependentOptions) (*domain.Member, error)
+	// LinkExistingDependent converts an already-existing manual member into a
+	// family dependent of a Wix sponsor (see /members/{id}/link-existing).
+	LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error)
 	// UpdateManualMember edits a manual member's name/personal email (see
 	// /members/{id}/edit).
 	UpdateManualMember(ctx context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error)
@@ -123,6 +126,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /members/{id}/edit", s.handleUpdateManualMember)
 	mux.HandleFunc("GET /members/{id}/new-dependent", s.handleNewDependentForm)
 	mux.HandleFunc("POST /members/{id}/new-dependent", s.handleCreateFamilyDependent)
+	mux.HandleFunc("GET /members/{id}/link-existing", s.handleLinkExistingForm)
+	mux.HandleFunc("POST /members/{id}/link-existing", s.handleLinkExistingSubmit)
 	mux.HandleFunc("POST /members/{id}/deprovision", s.handleDeprovisionManualMember)
 	mux.HandleFunc("POST /members/{id}/reactivate", s.handleReactivateManualMember)
 	mux.HandleFunc("POST /members/{id}/delete", s.handleDeleteManualMember)

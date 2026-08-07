@@ -183,6 +183,56 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	return nil
 }
 
+// LinkExistingDependent converts an already-existing manually-managed member
+// into a family dependent of the given Wix-managed sponsor. Unlike LinkFamily
+// (which adopts external Google/UniFi accounts discovered via the Links
+// page's family-match tier) or ProvisionDependent (which creates a brand-new
+// row), this handles the case where both people are already separate rows in
+// doorman — e.g. two members who joined independently and later turn out to
+// be family. It never creates or touches a Google/UniFi account; only the
+// member row's ManagedBy/SponsorID/Status change.
+func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error) {
+	if sponsorID == memberID {
+		return nil, fmt.Errorf("link family: a member cannot sponsor itself")
+	}
+	sponsor, err := e.store.GetByID(ctx, sponsorID)
+	if err != nil {
+		return nil, fmt.Errorf("link family: look up sponsor: %w", err)
+	}
+	if sponsor.ManagedBy != domain.ManagedByWix {
+		return nil, fmt.Errorf("link family: sponsor %s is not a Wix-managed member", sponsor.ID)
+	}
+	// Restricted to manual rows (same as lookupManual): a Wix member has its
+	// own order and shouldn't be re-parented, and a family member already
+	// rides on a different sponsor — re-linking either is out of scope here.
+	row, err := e.lookupManual(ctx, memberID)
+	if err != nil {
+		return nil, fmt.Errorf("link family: %w", err)
+	}
+
+	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
+		return e.wix.ListEntitlementOrders(ctx)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("link family: list wix orders: %w", err)
+	}
+	status := domain.StatusMemberSuspended
+	if _, ok := EntitledBuyers(orders, e.opt.Now())[sponsor.WixMemberID]; ok {
+		status = domain.StatusMemberActive
+	}
+
+	row.SponsorID = sponsorID
+	row.ManagedBy = domain.ManagedByFamily
+	row.Status = status
+	if err := e.store.Upsert(ctx, row); err != nil {
+		return nil, fmt.Errorf("link family: persist member: %w", err)
+	}
+
+	e.log.Info("linked existing member as family dependent",
+		"sponsor_id", sponsorID, "member_id", row.ID, "status", status)
+	return row, nil
+}
+
 // findFamilyRow looks for an existing dependent row this request should update
 // rather than duplicate: first by an identity (Google/UniFi user id) already
 // recorded against this sponsor, then — since the two sides of one dependent

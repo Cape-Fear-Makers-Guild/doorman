@@ -210,3 +210,33 @@ func TestRunnerCreateFamilyDependentFailsFastDuringAPass(t *testing.T) {
 		t.Errorf("dependent row not written: %v", err)
 	}
 }
+
+func TestRunnerLinkExistingDependentFailsFastDuringAPass(t *testing.T) {
+	st := store.NewMemory()
+	ctx := context.Background()
+	sp := sponsorRow(t, ctx, st, "wix-1", domain.StatusMemberActive)
+	manual := &domain.Member{
+		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, manual); err != nil {
+		t.Fatalf("upsert manual: %v", err)
+	}
+	r := NewRunner(newRunnerTestEngine(st), discardLogger(), ctx, true, true)
+
+	r.mu.Lock() // stand in for a pass holding the lock
+	_, err := r.LinkExistingDependent(ctx, sp.ID, manual.ID)
+	r.mu.Unlock()
+	if !errors.Is(err, ErrLinkBusy) {
+		t.Fatalf("err = %v, want ErrLinkBusy", err)
+	}
+
+	// Once the pass is done the same request goes through.
+	row, err := r.LinkExistingDependent(ctx, sp.ID, manual.ID)
+	if err != nil {
+		t.Fatalf("LinkExistingDependent after the pass: %v", err)
+	}
+	if row.ManagedBy != domain.ManagedByFamily || row.SponsorID != sp.ID {
+		t.Errorf("managed_by/sponsor_id = %q/%q, want family/%q", row.ManagedBy, row.SponsorID, sp.ID)
+	}
+}

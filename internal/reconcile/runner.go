@@ -129,6 +129,17 @@ func (r *Runner) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	return r.engine.LinkFamily(ctx, req)
 }
 
+// LinkExistingDependent converts an existing manual member into a family
+// dependent of the given Wix sponsor (see /members/{id}/link-existing),
+// serialized against reconcile passes the same way Link is.
+func (r *Runner) LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error) {
+	if !r.mu.TryLock() {
+		return nil, ErrLinkBusy
+	}
+	defer r.mu.Unlock()
+	return r.engine.LinkExistingDependent(ctx, sponsorID, memberID)
+}
+
 // CreateManualMember provisions a new manual member (see /members/new),
 // serialized against reconcile passes the same way Link is.
 func (r *Runner) CreateManualMember(ctx context.Context, opt ManualOptions) (*domain.Member, error) {

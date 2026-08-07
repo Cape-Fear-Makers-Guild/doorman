@@ -111,6 +111,39 @@ func dependentFormConfirm(fv dependentFormView) string {
 	return fmt.Sprintf("Add %s as %s's dependent? This provisions their Google/UniFi access now.", name, fv.SponsorName)
 }
 
+// linkExistingCandidate is one selectable option in the "link existing
+// member" form's dropdown: an existing manual member who could become this
+// sponsor's dependent.
+type linkExistingCandidate struct {
+	ID   string
+	Name string
+}
+
+// linkExistingFormView is the "link existing member" form's state, scoped to
+// one sponsor: the sponsor's identity, the manual members available to pick
+// from, and the currently-selected one (repopulated on a validation error).
+type linkExistingFormView struct {
+	SponsorID   string
+	SponsorName string
+	Candidates  []linkExistingCandidate
+	SelectedID  string
+	Error       string
+}
+
+// linkExistingConfirm is the onsubmit confirm text for the "link existing
+// member" form, naming the picked candidate when one is selected.
+func linkExistingConfirm(fv linkExistingFormView) string {
+	name := "this member"
+	for _, c := range fv.Candidates {
+		if c.ID == fv.SelectedID {
+			name = c.Name
+			break
+		}
+	}
+	return fmt.Sprintf("Link %s as %s's family dependent? Their Google/UniFi access will follow %s's "+
+		"membership from now on. This only updates doorman's own records.", name, fv.SponsorName, fv.SponsorName)
+}
+
 // planView is everything the /plan page (and its polling panel fragment) needs:
 // the most recent pass and its pending actions, a short history of recent passes,
 // and the runner state that decides whether the trigger buttons show.

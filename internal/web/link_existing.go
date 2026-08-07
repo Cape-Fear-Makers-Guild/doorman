@@ -1,0 +1,110 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
+)
+
+// handleLinkExistingForm serves the "link existing member" form, scoped to
+// one sponsor at a time — a new action on the sponsor's own member detail
+// page (see member.templ's memberActions) for when the dependent is already
+// a separate member row (e.g. joined independently) rather than a brand-new
+// person (see handleNewDependentForm) or something the Links page's
+// family-match tier already proposed. 404s in dashboard-only (read-only)
+// mode or when the id doesn't resolve; 403s when it resolves to a non-Wix
+// member (only a Wix-managed member can sponsor a dependent — same rule
+// LinkFamily/ProvisionDependent enforce), reusing lookupSponsor.
+func (s *Server) handleLinkExistingForm(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	sv, ok := s.lookupSponsor(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	candidates, err := s.linkExistingCandidates(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, s.LinkExistingFormPage(linkExistingFormView{
+		SponsorID:   sv.Member.ID,
+		SponsorName: sv.Member.FirstName + " " + sv.Member.LastName,
+		Candidates:  candidates,
+	}))
+}
+
+// handleLinkExistingSubmit applies the pick posted by handleLinkExistingForm,
+// wrapping reconcile.Engine.LinkExistingDependent via the runner. Redirects
+// to the sponsor's own member page — not the dependent's — same as
+// handleCreateFamilyDependent, since the sponsor's Dependents section
+// already renders it.
+func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	sv, ok := s.lookupSponsor(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	candidates, err := s.linkExistingCandidates(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	fv := linkExistingFormView{
+		SponsorID:   sv.Member.ID,
+		SponsorName: sv.Member.FirstName + " " + sv.Member.LastName,
+		Candidates:  candidates,
+		SelectedID:  strings.TrimSpace(r.FormValue("member_id")),
+	}
+	if fv.SelectedID == "" {
+		fv.Error = "pick a member to link"
+		s.renderStatus(w, r, http.StatusBadRequest, s.LinkExistingFormPage(fv))
+		return
+	}
+	dependent, err := s.reconciler.LinkExistingDependent(r.Context(), sv.Member.ID, fv.SelectedID)
+	if err != nil {
+		if errors.Is(err, reconcile.ErrLinkBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		fv.Error = err.Error()
+		s.renderStatus(w, r, http.StatusBadRequest, s.LinkExistingFormPage(fv))
+		return
+	}
+	s.recordAudit(r, "member.link_existing_dependent", dependent.ID,
+		"linked existing member "+memberLabel(dependent)+" as a family dependent of "+memberLabel(sv.Member))
+	http.Redirect(w, r, "/members/"+sv.Member.ID, http.StatusSeeOther)
+}
+
+// linkExistingCandidates lists the manual members eligible to become a
+// family dependent — the same set reconcile.Engine.LinkExistingDependent
+// accepts — sorted by name for the form's dropdown.
+func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidate, error) {
+	members, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByManual)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]linkExistingCandidate, 0, len(members))
+	for _, m := range members {
+		out = append(out, linkExistingCandidate{
+			ID:   m.ID,
+			Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
+		})
+	}
+	return out, nil
+}

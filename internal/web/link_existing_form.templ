@@ -1,0 +1,49 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+templ (s *Server) LinkExistingFormPage(fv linkExistingFormView) {
+	@s.layout("doorman — Link existing member", "members") {
+		<h1>Link existing member</h1>
+		<p class="muted">
+			As a family dependent of <a href={ templ.URL("/members/" + fv.SponsorID) }>{ fv.SponsorName }</a>
+		</p>
+		if fv.Error != "" {
+			<p class="form-error">{ fv.Error }</p>
+		}
+		if len(fv.Candidates) == 0 {
+			<p class="form-warning">
+				There are no manually-managed members to link. Only manual members (not already Wix- or
+				family-managed) can be linked this way — use "Add family member" instead to create a brand-new
+				dependent.
+			</p>
+		} else {
+			<form
+				method="post"
+				action={ templ.URL("/members/" + fv.SponsorID + "/link-existing") }
+				class="member-form"
+				onsubmit={ templ.JSFuncCall("confirmLinkExistingForm", templ.JSExpression("event"), linkExistingConfirm(fv)) }
+			>
+				<div class="form-row">
+					<label for="member_id">Member</label>
+					<select id="member_id" name="member_id" required>
+						<option value="" disabled?={ fv.SelectedID != "" } selected?={ fv.SelectedID == "" }>Choose a member…</option>
+						for _, c := range fv.Candidates {
+							<option value={ c.ID } selected?={ c.ID == fv.SelectedID }>{ c.Name }</option>
+						}
+					</select>
+				</div>
+				<div class="actions-bar">
+					<button type="submit" class="primary">Link as family dependent</button>
+					<a href={ templ.URL("/members/" + fv.SponsorID) }>Cancel</a>
+				</div>
+			</form>
+			<script>
+				function confirmLinkExistingForm(event, message) {
+					if (!confirm(message)) event.preventDefault();
+				}
+			</script>
+		}
+	}
+}
