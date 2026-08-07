@@ -131,6 +131,104 @@ func TestReconcile_FamilyDependentSuspendsWhenSponsorMissing(t *testing.T) {
 	}
 }
 
+// A Wix-managed member with a sponsor fallback (linked via
+// LinkExistingDependent) keeps riding on the sponsor once its own order
+// lapses, without ever being re-provisioned or deleted.
+func TestReconcile_WixMemberFallsBackToSponsorWhenOwnOrderLapses(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	member := &domain.Member{
+		WixMemberID: "wix-lapsed", SponsorID: sp.ID, GoogleEmail: "lapsed@cfmakers.com",
+		UnifiUserID: "uid-lapsed", FirstName: "Lapsed", LastName: "Member",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, member); err != nil {
+		t.Fatalf("upsert member: %v", err)
+	}
+
+	// Only the sponsor's order is entitled; wix-lapsed has none.
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Reactivated != 1 {
+		t.Errorf("reactivated = %d, want 1 (member should follow sponsor's entitlement)", sum.Reactivated)
+	}
+	row, _ := st.GetByEmail(ctx, "lapsed@cfmakers.com")
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("member status = %q, want active", row.Status)
+	}
+	if row.ManagedBy != domain.ManagedByWix {
+		t.Errorf("managed_by = %q, want it to stay wix", row.ManagedBy)
+	}
+}
+
+// A Wix-managed member with a sponsor fallback is suspended only once BOTH
+// their own order and the sponsor's are unentitled.
+func TestReconcile_WixMemberWithSponsorFallbackSuspendsWhenBothLapse(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	member := &domain.Member{
+		WixMemberID: "wix-lapsed", SponsorID: sp.ID, GoogleEmail: "lapsed@cfmakers.com",
+		UnifiUserID: "uid-lapsed", FirstName: "Lapsed", LastName: "Member",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, member); err != nil {
+		t.Fatalf("upsert member: %v", err)
+	}
+
+	w := &fakeWix{orders: nil} // neither sponsor nor member has an entitled order
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 2 { // sponsor + fallback member both deprovisioned
+		t.Errorf("suspended = %d, want 2", sum.Suspended)
+	}
+	row, _ := st.GetByEmail(ctx, "lapsed@cfmakers.com")
+	if row.Status != domain.StatusMemberSuspended {
+		t.Errorf("member status = %q, want suspended", row.Status)
+	}
+}
+
+// A Wix-managed member whose OWN order is active stays active even while
+// their sponsor fallback is unentitled — own entitlement always wins.
+func TestReconcile_WixMemberOwnEntitlementOverridesUnentitledSponsor(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberSuspended)
+	member := &domain.Member{
+		WixMemberID: "wix-active", SponsorID: sp.ID, GoogleEmail: "active@cfmakers.com",
+		UnifiUserID: "uid-active", FirstName: "Active", LastName: "Member",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, member); err != nil {
+		t.Fatalf("upsert member: %v", err)
+	}
+
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-active"}}}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 0 {
+		t.Errorf("suspended = %d, want 0 (member is entitled via its own order)", sum.Suspended)
+	}
+	row, _ := st.GetByEmail(ctx, "active@cfmakers.com")
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("member status = %q, want active", row.Status)
+	}
+}
+
 func TestLinkFamily_CreatesDependentRow(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()

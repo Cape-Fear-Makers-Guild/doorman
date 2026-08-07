@@ -175,6 +175,18 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 					}
 				}
 			}
+			// Own order lapsed: fall back to the sponsor's entitlement, same
+			// rule as a ManagedByFamily dependent (LinkExistingDependent).
+			// WixOrderStatus/WixEndDate/WixPlanName stay this member's own —
+			// only the entitled flag picks up the fallback — so the dashboard
+			// still shows their own (lapsed) Wix history, not the sponsor's.
+			if !st.WixEntitled && row.SponsorID != "" {
+				if sponsor, ok := byID[row.SponsorID]; ok && sponsor.ManagedBy == domain.ManagedByWix {
+					if bo, ok := byBuyer[sponsor.WixMemberID]; ok && bo.entitled {
+						st.WixEntitled = true
+					}
+				}
+			}
 			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
 				problems = append(problems, "unentitled_still_active")
 			}

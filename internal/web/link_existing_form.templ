@@ -14,9 +14,9 @@ templ (s *Server) LinkExistingFormPage(fv linkExistingFormView) {
 		}
 		if len(fv.Candidates) == 0 {
 			<p class="form-warning">
-				There are no manually-managed members to link. Only manual members (not already Wix- or
-				family-managed) can be linked this way — use "Add family member" instead to create a brand-new
-				dependent.
+				There are no eligible members to link. Only manual members and non-entitled Wix members (not
+				already family-managed) can be linked this way — use "Add family member" instead to create a
+				brand-new dependent.
 			</p>
 		} else {
 			<form
@@ -30,7 +30,11 @@ templ (s *Server) LinkExistingFormPage(fv linkExistingFormView) {
 					<select id="member_id" name="member_id" required>
 						<option value="" disabled?={ fv.SelectedID != "" } selected?={ fv.SelectedID == "" }>Choose a member…</option>
 						for _, c := range fv.Candidates {
-							<option value={ c.ID } selected?={ c.ID == fv.SelectedID }>{ c.Name }</option>
+							if c.Note != "" {
+								<option value={ c.ID } selected?={ c.ID == fv.SelectedID }>{ c.Name } ({ c.Note })</option>
+							} else {
+								<option value={ c.ID } selected?={ c.ID == fv.SelectedID }>{ c.Name }</option>
+							}
 						}
 					</select>
 				</div>

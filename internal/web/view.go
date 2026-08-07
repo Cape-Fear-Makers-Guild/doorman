@@ -112,11 +112,14 @@ func dependentFormConfirm(fv dependentFormView) string {
 }
 
 // linkExistingCandidate is one selectable option in the "link existing
-// member" form's dropdown: an existing manual member who could become this
-// sponsor's dependent.
+// member" form's dropdown: an existing manual member, or a non-entitled
+// Wix-managed member (e.g. a lapsed individual subscriber), who could become
+// this sponsor's dependent. Note, when set, distinguishes the latter in the
+// dropdown label.
 type linkExistingCandidate struct {
 	ID   string
 	Name string
+	Note string
 }
 
 // linkExistingFormView is the "link existing member" form's state, scoped to
@@ -140,8 +143,9 @@ func linkExistingConfirm(fv linkExistingFormView) string {
 			break
 		}
 	}
-	return fmt.Sprintf("Link %s as %s's family dependent? Their Google/UniFi access will follow %s's "+
-		"membership from now on. This only updates doorman's own records.", name, fv.SponsorName, fv.SponsorName)
+	return fmt.Sprintf("Link %s as %s's family dependent? Their Google/UniFi access will be entitled by %s's "+
+		"membership whenever their own Wix subscription isn't active. This only updates doorman's own records.",
+		name, fv.SponsorName, fv.SponsorName)
 }
 
 // planView is everything the /plan page (and its polling panel fragment) needs:

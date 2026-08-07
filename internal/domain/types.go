@@ -35,11 +35,15 @@ type Member struct {
 	PersonalEmail string // recoveryEmail + welcome-email target
 	PlanName      string
 	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily
-	// SponsorID is the Member.ID of the entitled Wix member this dependent's
-	// access rides on. Set only when ManagedBy is ManagedByFamily; the sponsor
-	// must itself be ManagedByWix (a dependent can't sponsor another dependent).
-	// entitled(family member) := entitled(sponsor); see reconcile.Engine's
-	// family cascade in ReconcileOnce.
+	// SponsorID is the Member.ID of the entitled Wix member this member's access
+	// can fall back to. The sponsor must itself be ManagedByWix (a dependent
+	// can't sponsor another dependent). Usually set alongside ManagedBy ==
+	// ManagedByFamily, but it may also be set on a ManagedByWix row that has its
+	// own (possibly lapsed) Wix order — e.g. someone who joined individually,
+	// canceled, and is now covered by a spouse's family plan without deleting
+	// their own Wix history. In that case: entitled(member) := entitled(own
+	// orders) OR entitled(sponsor); see reconcile.Engine's cascade in
+	// ReconcileOnce.
 	SponsorID   string
 	Status      string // StatusMemberActive | StatusMemberSuspended
 	WelcomeSent bool

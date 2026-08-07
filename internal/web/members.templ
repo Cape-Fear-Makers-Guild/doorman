@@ -51,6 +51,9 @@ templ MemberRows(members []memberView, empty string) {
 				if v.Member.ManagedBy == domain.ManagedByFamily {
 					@badge("muted", "family")
 				}
+				if v.Member.ManagedBy == domain.ManagedByWix && v.Member.SponsorID != "" {
+					@badge("muted", "sponsor fallback")
+				}
 			</td>
 			<td>{ displayEmail(v.Member) }</td>
 			<td>{ v.Status.WixPlanName }</td>

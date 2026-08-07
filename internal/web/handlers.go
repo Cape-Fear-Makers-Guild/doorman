@@ -56,12 +56,14 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	for _, m := range members {
 		nameByID[m.ID] = strings.TrimSpace(m.FirstName + " " + m.LastName)
 	}
-	// dependentsBySponsor groups family-managed members by the Wix sponsor
-	// they ride on — the reverse direction of the SponsorName lookup above —
-	// for the member detail page's Dependents section.
+	// dependentsBySponsor groups members riding on a sponsor's entitlement by
+	// that sponsor — the reverse direction of the SponsorName lookup below —
+	// for the member detail page's Dependents section. Covers both
+	// ManagedByFamily dependents and ManagedByWix members that carry a
+	// SponsorID as a fallback (LinkExistingDependent).
 	dependentsBySponsor := make(map[string][]*domain.Member)
 	for _, m := range members {
-		if m.ManagedBy == domain.ManagedByFamily && m.SponsorID != "" {
+		if m.SponsorID != "" {
 			dependentsBySponsor[m.SponsorID] = append(dependentsBySponsor[m.SponsorID], m)
 		}
 	}
@@ -77,7 +79,7 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 	for _, m := range members {
 		st, ok := statuses[m.ID]
 		v := memberView{Member: m, Status: st, HasStatus: ok, CanWrite: s.reconciler != nil}
-		if m.ManagedBy == domain.ManagedByFamily {
+		if m.SponsorID != "" {
 			v.SponsorName = nameByID[m.SponsorID]
 		}
 		if m.ManagedBy == domain.ManagedByWix {

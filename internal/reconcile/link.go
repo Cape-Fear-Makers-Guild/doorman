@@ -183,14 +183,24 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	return nil
 }
 
-// LinkExistingDependent converts an already-existing manually-managed member
-// into a family dependent of the given Wix-managed sponsor. Unlike LinkFamily
-// (which adopts external Google/UniFi accounts discovered via the Links
-// page's family-match tier) or ProvisionDependent (which creates a brand-new
-// row), this handles the case where both people are already separate rows in
+// LinkExistingDependent links an already-existing member row to the given
+// Wix-managed sponsor as a fallback for entitlement. Unlike LinkFamily (which
+// adopts external Google/UniFi accounts discovered via the Links page's
+// family-match tier) or ProvisionDependent (which creates a brand-new row),
+// this handles the case where both people are already separate rows in
 // doorman — e.g. two members who joined independently and later turn out to
 // be family. It never creates or touches a Google/UniFi account; only the
 // member row's ManagedBy/SponsorID/Status change.
+//
+// A manual member becomes ManagedByFamily, same as before: it has no orders
+// of its own, so its access rides entirely on the sponsor.
+//
+// A Wix-managed member (e.g. someone who joined individually and then
+// canceled) stays ManagedByWix — it keeps syncing its own identity and orders
+// from Wix — but gains SponsorID as a fallback: entitled(member) :=
+// entitled(own orders) OR entitled(sponsor). That way linking never requires
+// deleting their Wix history, and if they resubscribe on their own, their own
+// order takes over again with no further action needed.
 func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error) {
 	if sponsorID == memberID {
 		return nil, fmt.Errorf("link family: a member cannot sponsor itself")
@@ -202,12 +212,14 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	if sponsor.ManagedBy != domain.ManagedByWix {
 		return nil, fmt.Errorf("link family: sponsor %s is not a Wix-managed member", sponsor.ID)
 	}
-	// Restricted to manual rows (same as lookupManual): a Wix member has its
-	// own order and shouldn't be re-parented, and a family member already
-	// rides on a different sponsor — re-linking either is out of scope here.
-	row, err := e.lookupManual(ctx, memberID)
+	// Manual or Wix rows only: a family dependent already rides on a different
+	// sponsor, and re-linking it here is out of scope.
+	row, err := e.lookupByID(ctx, memberID)
 	if err != nil {
 		return nil, fmt.Errorf("link family: %w", err)
+	}
+	if row.ManagedBy != domain.ManagedByManual && row.ManagedBy != domain.ManagedByWix {
+		return nil, fmt.Errorf("link family: member %s is already a family dependent", memberID)
 	}
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
@@ -216,20 +228,28 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	if err != nil {
 		return nil, fmt.Errorf("link family: list wix orders: %w", err)
 	}
+	entitled := EntitledBuyers(orders, e.opt.Now())
+	_, sponsorEntitled := entitled[sponsor.WixMemberID]
+	ownEntitled := false
+	if row.WixMemberID != "" {
+		_, ownEntitled = entitled[row.WixMemberID]
+	}
 	status := domain.StatusMemberSuspended
-	if _, ok := EntitledBuyers(orders, e.opt.Now())[sponsor.WixMemberID]; ok {
+	if ownEntitled || sponsorEntitled {
 		status = domain.StatusMemberActive
 	}
 
 	row.SponsorID = sponsorID
-	row.ManagedBy = domain.ManagedByFamily
+	if row.ManagedBy == domain.ManagedByManual {
+		row.ManagedBy = domain.ManagedByFamily
+	}
 	row.Status = status
 	if err := e.store.Upsert(ctx, row); err != nil {
 		return nil, fmt.Errorf("link family: persist member: %w", err)
 	}
 
 	e.log.Info("linked existing member as family dependent",
-		"sponsor_id", sponsorID, "member_id", row.ID, "status", status)
+		"sponsor_id", sponsorID, "member_id", row.ID, "own_entitled", ownEntitled, "status", status)
 	return row, nil
 }
 

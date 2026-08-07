@@ -57,6 +57,53 @@ func TestHandleLinkExistingForm_ExcludesWixAndFamilyMembers(t *testing.T) {
 	}
 }
 
+func TestHandleLinkExistingForm_IncludesLapsedWixMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	lapsed := &domain.Member{
+		WixMemberID: "wix-lapsed", GoogleEmail: "lapsed@cfmakers.com",
+		FirstName: "Larry", LastName: "Lapsed",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended,
+	}
+	if err := st.Upsert(t.Context(), lapsed); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := getBody(t, ts.URL, "/members/"+sponsor.ID+"/link-existing")
+	if !strings.Contains(body, lapsed.FirstName+" "+lapsed.LastName) {
+		t.Errorf("form should offer a non-entitled Wix member as a candidate; body:\n%s", body)
+	}
+}
+
+func TestHandleLinkExistingForm_ExcludesAlreadySponsoredWixMember(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	otherSponsor := &domain.Member{
+		WixMemberID: "wix-other-sponsor", GoogleEmail: "other-sponsor@cfmakers.com",
+		FirstName: "Other", LastName: "Sponsor",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(t.Context(), otherSponsor); err != nil {
+		t.Fatal(err)
+	}
+	// Suspended (so it'd otherwise qualify) but already has a sponsor fallback.
+	alreadyLinked := &domain.Member{
+		WixMemberID: "wix-already-linked", SponsorID: otherSponsor.ID, GoogleEmail: "linked@cfmakers.com",
+		FirstName: "Al", LastName: "Ready",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended,
+	}
+	if err := st.Upsert(t.Context(), alreadyLinked); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := getBody(t, ts.URL, "/members/"+sponsor.ID+"/link-existing")
+	if strings.Contains(body, alreadyLinked.FirstName+" "+alreadyLinked.LastName) {
+		t.Error("a Wix member already linked to a sponsor should not be offered again")
+	}
+}
+
 func TestHandleLinkExistingForm_RejectsNonWixSponsor(t *testing.T) {
 	fr := &fakeReconciler{}
 	ts, st := newTestServerWith(t, fr)

@@ -6,6 +6,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -91,20 +92,38 @@ func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, "/members/"+sv.Member.ID, http.StatusSeeOther)
 }
 
-// linkExistingCandidates lists the manual members eligible to become a
-// family dependent — the same set reconcile.Engine.LinkExistingDependent
-// accepts — sorted by name for the form's dropdown.
+// linkExistingCandidates lists the members eligible to become a family
+// dependent — manual members, plus Wix-managed members who aren't currently
+// entitled and don't already have a sponsor fallback (e.g. someone who joined
+// individually and then canceled) — sorted by name for the form's dropdown.
+// Currently-entitled Wix members are left off: linking is for people who need
+// the fallback, not a belt-and-suspenders on an active subscription.
 func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidate, error) {
-	members, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByManual)
+	manual, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByManual)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]linkExistingCandidate, 0, len(members))
-	for _, m := range members {
+	wix, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByWix)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]linkExistingCandidate, 0, len(manual)+len(wix))
+	for _, m := range manual {
 		out = append(out, linkExistingCandidate{
 			ID:   m.ID,
 			Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
 		})
 	}
+	for _, m := range wix {
+		if m.SponsorID != "" || m.Status != domain.StatusMemberSuspended {
+			continue
+		}
+		out = append(out, linkExistingCandidate{
+			ID:   m.ID,
+			Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
+			Note: "Wix member, subscription lapsed",
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }

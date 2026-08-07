@@ -62,6 +62,56 @@ func TestSnapshot_CleanMemberHasNoProblems(t *testing.T) {
 	}
 }
 
+// TestSnapshot_WixMemberWithSponsorFallbackShowsEntitledViaSponsor covers the
+// dashboard side of LinkExistingDependent's Wix-member fallback: a member
+// whose own Wix order has lapsed, but who carries a SponsorID, must show up
+// as entitled (WixEntitled=true, no unentitled_still_active problem) once the
+// sponsor is entitled — the snapshot has to apply the same own-OR-sponsor
+// rule the reconcile cascade uses to set row.Status.
+func TestSnapshot_WixMemberWithSponsorFallbackShowsEntitledViaSponsor(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sponsor := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	fallback := &domain.Member{
+		WixMemberID: "wix-fallback", SponsorID: sponsor.ID, GoogleEmail: "fallback@cfmakers.com",
+		UnifiUserID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, fallback); err != nil {
+		t.Fatalf("upsert fallback: %v", err)
+	}
+
+	dir := newFakeDir()
+	dir.googleUsers = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
+	door := &fakeDoor{unifiUsers: []unifi.User{
+		{ID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer", Email: "fallback@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
+	}}
+	// Only the sponsor has an entitled order; wix-fallback has none.
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	statuses, err := st.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := statuses[fallback.ID]
+	if !ok {
+		t.Fatal("no snapshot status for the fallback member")
+	}
+	if !got.WixEntitled {
+		t.Error("WixEntitled = false, want true (entitled via sponsor fallback)")
+	}
+	for _, p := range got.Problems {
+		if p == "unentitled_still_active" {
+			t.Errorf("problems = %v, should not include unentitled_still_active", got.Problems)
+		}
+	}
+}
+
 // TestSnapshot_FlagsMissingLegsAndOrphans covers the dashboard's core value: a
 // member missing its UniFi leg is flagged, and an active door user plus an
 // entitled-but-unprovisioned Wix member both show up as unmatched entries.

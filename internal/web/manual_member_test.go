@@ -550,6 +550,43 @@ func TestMemberPage_HidesDependentsSectionWhenNone(t *testing.T) {
 	}
 }
 
+// A Wix-managed member linked to a sponsor as a fallback (LinkExistingDependent
+// on a lapsed Wix member, not a manual one) must show up in the sponsor's
+// Dependents section and carry its own Sponsor row — the same as a
+// ManagedByFamily dependent — even though it keeps ManagedBy=wix.
+func TestMemberPage_ShowsWixMemberWithSponsorFallbackAsDependent(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	sponsor := seedWixMember(t, st)
+	fallback := &domain.Member{
+		WixMemberID: "wix-fallback", SponsorID: sponsor.ID, GoogleEmail: "fallback@cfmakers.com",
+		FirstName: "Fallback", LastName: "Wixer",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(t.Context(), fallback); err != nil {
+		t.Fatal(err)
+	}
+
+	status, sponsorBody := getBody(t, ts.URL, "/members/"+sponsor.ID)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if !strings.Contains(sponsorBody, ">Dependents<") {
+		t.Error("sponsor should show a Dependents section for a Wix member with a sponsor fallback")
+	}
+	if !strings.Contains(sponsorBody, `href="/members/`+fallback.ID+`"`) {
+		t.Error("fallback member link missing from sponsor's body")
+	}
+
+	_, depBody := getBody(t, ts.URL, "/members/"+fallback.ID)
+	if !strings.Contains(depBody, ">Sponsor<") {
+		t.Error("Wix member with sponsor fallback should show a Sponsor row on its own page")
+	}
+	if !strings.Contains(depBody, `href="/members/`+sponsor.ID+`"`) {
+		t.Error("sponsor link missing from fallback member's body")
+	}
+}
+
 func TestMemberPage_FamilyMemberNeverShowsDependents(t *testing.T) {
 	ts, st := newTestServer(t)
 	sponsor := seedWixMember(t, st)

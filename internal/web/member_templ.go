@@ -167,7 +167,7 @@ func (s *Server) MemberPage(v memberView) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if v.Member.ManagedBy == domain.ManagedByFamily {
+			if v.Member.SponsorID != "" {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<tr><th>Sponsor</th><td>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

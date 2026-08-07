@@ -197,6 +197,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		sum.Errors++
 	}
 	for _, row := range actives {
+		if row.SponsorID != "" {
+			// Has a sponsor fallback (a Wix member also linked to a family plan
+			// — see LinkExistingDependent); the cascade below decides its fate
+			// from own-OR-sponsor entitlement instead of own alone.
+			continue
+		}
 		if _, ok := entitled[row.WixMemberID]; !ok {
 			plan = append(plan, planAction(domain.ActionDeprovision, row, "no longer entitled; suspend"))
 			if apply {
@@ -209,24 +215,43 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		}
 	}
 
-	// 2b. cascade family dependents: entitled(dependent) := entitled(sponsor).
-	// A sponsor must be ManagedByWix (enforced at link time — LinkFamily); a
-	// dependent whose sponsor row is gone or no longer Wix-managed falls back to
-	// not-entitled rather than being left orphaned-active (issue #57).
+	// 2b. cascade dependents and sponsor-fallback members:
+	// entitled(member) := entitled(own Wix orders, if any) OR entitled(sponsor).
+	// A sponsor must be ManagedByWix (enforced at link time); a member whose
+	// sponsor row is gone or no longer Wix-managed falls back to not-entitled
+	// rather than being left orphaned-active (issue #57). Covers both
+	// ManagedByFamily dependents (no orders of their own) and ManagedByWix
+	// members that also carry a SponsorID as a fallback (LinkExistingDependent).
 	familyRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByFamily)
 	if err != nil {
 		e.log.Error("list family dependents failed", "err", err)
 		sum.Errors++
 	}
-	for _, row := range familyRows {
+	wixRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByWix)
+	if err != nil {
+		e.log.Error("list wix members failed", "err", err)
+		sum.Errors++
+	}
+	cascadeRows := append([]*domain.Member{}, familyRows...)
+	for _, row := range wixRows {
+		if row.SponsorID != "" {
+			cascadeRows = append(cascadeRows, row)
+		}
+	}
+	for _, row := range cascadeRows {
 		sponsorEntitled := false
 		if row.SponsorID != "" {
 			if sponsor, err := e.store.GetByID(ctx, row.SponsorID); err == nil && sponsor.ManagedBy == domain.ManagedByWix {
 				_, sponsorEntitled = entitled[sponsor.WixMemberID]
 			}
 		}
+		ownEntitled := false
+		if row.ManagedBy == domain.ManagedByWix {
+			_, ownEntitled = entitled[row.WixMemberID]
+		}
+		finalEntitled := ownEntitled || sponsorEntitled
 		switch {
-		case sponsorEntitled && row.Status == domain.StatusMemberSuspended:
+		case finalEntitled && row.Status == domain.StatusMemberSuspended:
 			plan = append(plan, planAction(domain.ActionReactivate, row, "sponsor entitled again; reactivate"))
 			if apply {
 				if e.reactivate(ctx, row) {
@@ -235,7 +260,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 					sum.Errors++
 				}
 			}
-		case !sponsorEntitled && row.Status == domain.StatusMemberActive:
+		case !finalEntitled && row.Status == domain.StatusMemberActive:
 			plan = append(plan, planAction(domain.ActionDeprovision, row, "sponsor no longer entitled; suspend"))
 			if apply {
 				if e.deprovision(ctx, row) {

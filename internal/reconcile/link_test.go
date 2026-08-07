@@ -278,15 +278,71 @@ func TestLinkExistingDependent_RejectsNonWixSponsor(t *testing.T) {
 	}
 }
 
-func TestLinkExistingDependent_RejectsNonManualTarget(t *testing.T) {
+func TestLinkExistingDependent_LapsedWixMemberGetsSponsorFallback(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	otherWix := sponsorRow(t, ctx, st, "wix-other", domain.StatusMemberActive)
+	// A member whose own Wix order has lapsed — no longer in fakeWix's orders —
+	// so before linking they'd be suspended, and after linking they should ride
+	// on the sponsor instead of losing their Wix identity.
+	lapsed := sponsorRow(t, ctx, st, "wix-lapsed", domain.StatusMemberSuspended)
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	row, err := eng.LinkExistingDependent(ctx, sp.ID, lapsed.ID)
+	if err != nil {
+		t.Fatalf("LinkExistingDependent: %v", err)
+	}
+	if row.ManagedBy != domain.ManagedByWix {
+		t.Errorf("managed_by = %q, want it to stay wix (own Wix identity preserved)", row.ManagedBy)
+	}
+	if row.SponsorID != sp.ID {
+		t.Errorf("sponsor_id = %q, want %q", row.SponsorID, sp.ID)
+	}
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("status = %q, want active (entitled via sponsor fallback)", row.Status)
+	}
+}
+
+func TestLinkExistingDependent_WixMemberOwnEntitlementTakesPrecedence(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	own := sponsorRow(t, ctx, st, "wix-own", domain.StatusMemberActive)
+	// Both the sponsor and the linked member have their own active order —
+	// linking should still succeed (belt-and-suspenders), staying active on its
+	// own entitlement.
+	w := &fakeWix{orders: []domain.Order{
+		{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"},
+		{Status: domain.StatusActive, BuyerMemberID: "wix-own"},
+	}}
+	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+
+	row, err := eng.LinkExistingDependent(ctx, sp.ID, own.ID)
+	if err != nil {
+		t.Fatalf("LinkExistingDependent: %v", err)
+	}
+	if row.Status != domain.StatusMemberActive {
+		t.Errorf("status = %q, want active (entitled via own order)", row.Status)
+	}
+}
+
+func TestLinkExistingDependent_RejectsFamilyTarget(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	otherSponsor := sponsorRow(t, ctx, st, "wix-other-sponsor", domain.StatusMemberActive)
+	dependent := &domain.Member{
+		GoogleEmail: "dep@cfmakers.com", FirstName: "Dep", LastName: "Endent",
+		ManagedBy: domain.ManagedByFamily, SponsorID: otherSponsor.ID, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, dependent); err != nil {
+		t.Fatalf("upsert dependent: %v", err)
+	}
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 
-	if _, err := eng.LinkExistingDependent(ctx, sp.ID, otherWix.ID); err == nil {
-		t.Fatal("expected an error: target must be manually managed")
+	if _, err := eng.LinkExistingDependent(ctx, sp.ID, dependent.ID); err == nil {
+		t.Fatal("expected an error: target already a family dependent of a different sponsor")
 	}
 }
 
