@@ -8,8 +8,8 @@ Google Workspace, and UniFi Access. It's a single dependency-light Go binary; se
 
 ## CLI scope: no member-mutating subcommands
 
-The CLI's job is running the daemon (`run`/`reconcile-once`) and `serve` — it
-has no subcommands that mutate a member or account. When a task needs a new
+The CLI's only real job is running `doorman serve` — it has no subcommands
+that mutate a member or account. When a task needs a new
 way to mutate a member/account, add it to the web dashboard (the member detail
 page's write actions, or the Links page's confirm flow — see `internal/web`)
 instead of a new CLI subcommand.

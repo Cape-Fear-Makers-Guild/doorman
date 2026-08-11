@@ -127,7 +127,7 @@ func (a *app) serveCmd() *cobra.Command {
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until
-// ctx is canceled. Shared with `doorman run` (see run.go's tick).
+// ctx is canceled.
 func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
 	a.tick(ctx, d, apply)
 	ticker := time.NewTicker(a.cfg.PollInterval)
@@ -139,5 +139,11 @@ func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
 		case <-ticker.C:
 			a.tick(ctx, d, apply)
 		}
+	}
+}
+
+func (a *app) tick(ctx context.Context, d *deps, apply bool) {
+	if _, err := d.runner.RunSync(ctx, apply); err != nil {
+		a.log.Error("reconcile cycle failed", "err", err)
 	}
 }

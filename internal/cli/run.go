@@ -4,61 +4,23 @@
 package cli
 
 import (
-	"context"
-	"os/signal"
-	"syscall"
-	"time"
+	"errors"
 
-	"github.com/cfmakers/doorman/internal/store"
 	"github.com/spf13/cobra"
 )
 
-func (a *app) runCmd() *cobra.Command {
-	var apply bool
-	cmd := &cobra.Command{
-		Use:   "run",
-		Short: "Run the reconcile daemon (a pass every POLL_INTERVAL)",
+// runStubCmd is a hidden compatibility shim for deployments still pinned to
+// `command: ["run"]` (e.g. via restart: unless-stopped), so they get a clear
+// message instead of crash-looping on cobra's generic "unknown command"
+// error. skipConfig keeps root.go's PersistentPreRunE from requiring
+// WEB_ADDR/WEB_PASSWORD just to print this message.
+func (a *app) runStubCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:         "run",
+		Hidden:      true,
+		Annotations: map[string]string{"skipConfig": "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-
-			release, err := store.LockExclusive(a.cfg.StateDBPath)
-			if err != nil {
-				return err
-			}
-			defer release()
-
-			d, err := a.build(ctx)
-			if err != nil {
-				return err
-			}
-			defer d.store.Close()
-
-			apply = apply || a.cfg.Apply
-			a.log.Info("doorman starting", "poll_interval", a.cfg.PollInterval.String(), "apply", apply)
-
-			// Reconcile immediately, then on the ticker.
-			a.tick(ctx, d, apply)
-
-			ticker := time.NewTicker(a.cfg.PollInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					a.log.Info("doorman shutting down")
-					return nil
-				case <-ticker.C:
-					a.tick(ctx, d, apply)
-				}
-			}
+			return errors.New("doorman run was removed; use doorman serve --mode=sync")
 		},
-	}
-	cmd.Flags().BoolVar(&apply, "apply", false, "converge Google/UniFi (mutate); without it every pass is read-only")
-	return cmd
-}
-
-func (a *app) tick(ctx context.Context, d *deps, apply bool) {
-	if _, err := d.runner.RunSync(ctx, apply); err != nil {
-		a.log.Error("reconcile cycle failed", "err", err)
 	}
 }

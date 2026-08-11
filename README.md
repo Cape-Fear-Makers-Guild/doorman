@@ -13,9 +13,9 @@ Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent reconcile pass.
 A pass is **read-only by default**: it reads Wix, Google, and UniFi, refreshes the
 dashboard's cached cross-system status, and records the **plan** — the list of
 pending actions a full reconcile would take — but mutates nothing. It converges
-the downstream systems only when told to **apply** (the `--apply` flag or
-`RECONCILE_APPLY=true` on `run`/`reconcile-once`; `--mode=sync` on `serve` — see
-[Run modes](#run-modes); or the "Run full reconcile" button on the dashboard).
+the downstream systems only when told to **apply** (`--mode=sync` on `serve` —
+see [Run modes](#run-modes); or the "Run full reconcile" button on the
+dashboard).
 
 Each pass:
 
@@ -35,8 +35,8 @@ The plan of each pass is saved so it's visible in the web dashboard (see the
 **Plan** page), whether or not the pass applied it.
 
 > **Upgrading:** reconcile is now read-only unless you opt in. A deployment that
-> relied on automatic provisioning must add `--apply` to `doorman run` (or set
-> `RECONCILE_APPLY=true`). This replaces the old `DRY_RUN`/`--dry-run` flag.
+> relied on automatic provisioning must run `doorman serve --mode=sync` (or set
+> `RECONCILE_MODE=sync`). This replaces the old `DRY_RUN`/`--dry-run` flag.
 
 A correlation row per person lives in a local SQLite store — the join table across
 Wix, Google, and UniFi. Temp passwords are random, held only in memory, emailed once,
@@ -53,28 +53,21 @@ entitlement instead of having a Wix order of their own — see
 ## CLI
 
 ```
-doorman run [--apply]                        # daemon: reconcile every POLL_INTERVAL (read-only unless --apply)
-doorman reconcile-once [--apply]             # a single pass (cron-friendly / debugging; read-only unless --apply)
-doorman doctor                               # validate config + connectivity
 doorman serve [--mode=viewer|check|sync]     # web dashboard (+ reconcile, in check/sync mode); default viewer
 ```
 
-`--apply` (or `RECONCILE_APPLY=true`) lets `run`/`reconcile-once` converge Google +
-UniFi. Without it — the default — a pass is **read-only**: it reads every system,
-refreshes the dashboard snapshot, and records the plan of pending actions without
-mutating anything. `doorman serve` doesn't take `--apply` at all — its mode
-(`--mode`/`RECONCILE_MODE`) decides whether it reconciles and how; see
-[Run modes](#run-modes) below.
+`doorman serve` is the only command. Its mode (`--mode`/`RECONCILE_MODE`)
+decides whether it reconciles and how — read-only, mutating, or not at all;
+see [Run modes](#run-modes) below.
 
 The CLI has no member/account-mutating subcommands — those live on the web
 dashboard (see [Web dashboard](#web-dashboard) below).
 
 ## Run modes
 
-`doorman serve` is the one command that can run with no Wix/Google/UniFi
-credentials at all. What it's allowed to do is an explicit, named **mode** —
-`--mode` (or `RECONCILE_MODE`) — rather than something inferred from whichever
-env vars happen to be set:
+`doorman serve` can run with no Wix/Google/UniFi credentials at all. What it's
+allowed to do is an explicit, named **mode** — `--mode` (or `RECONCILE_MODE`)
+— rather than something inferred from whichever env vars happen to be set:
 
 | Mode | Credentials | Flock | Periodic loop | Mutates externals |
 |---|---|---|---|---|
@@ -89,9 +82,8 @@ requires every one of the eight integration vars listed under
 [Configuration](#configuration); missing any of them is a startup error, not a
 silent downgrade to `viewer`.
 
-`--apply`/`RECONCILE_APPLY` do not apply to `serve` — they're only meaningful for
-`run`/`reconcile-once`. `--mode=sync` is the only way to enable `serve`'s
-mutating periodic loop.
+`--apply`/`RECONCILE_APPLY` don't apply to `serve` at all — `--mode=sync` is the
+only way to enable its mutating periodic loop.
 
 ```sh
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve                   # viewer (default): dashboard only, no credentials needed
@@ -113,21 +105,20 @@ Google, or UniFi themselves. That cross-system data is cached by the reconcile
 engine's snapshot step, refreshed every pass. Two consequences:
 
 - `doorman serve`'s [run mode](#run-modes) decides whether it also runs the
-  periodic reconcile loop. In `check`/`sync` mode it runs in the same process as
-  the dashboard (same as `doorman run`) — the common case for a single-server
-  deployment; `check`'s loop is read-only, `sync`'s converges Google/UniFi.
+  periodic reconcile loop. In `check`/`sync` mode it runs in the same process
+  as the dashboard — the common case for a single-server deployment; `check`'s
+  loop is read-only, `sync`'s converges Google/UniFi.
 - In `viewer` mode (the default) it serves **read-only**, ignoring any
-  credentials that happen to be set, off whatever a `doorman run` (or a
-  `check`/`sync` `doorman serve`) elsewhere already wrote to the database —
-  useful for a secondary viewer with no third-party credentials at all, or to
-  deliberately keep a dashboard passive. An explicit `check`/`sync` with only
-  *some* of the integration vars set is a startup error rather than a silent
-  partial reconcile.
-- Any process that can reconcile (`run`, `reconcile-once`, or `serve` in
-  `check`/`sync` mode) takes an exclusive `flock` on `$STATE_DB_PATH.lock` at
-  startup, so at most one of them runs against a given database at a time. A
-  second one fails fast at startup rather than racing the first; a
-  `viewer`-mode `serve` takes no lock and isn't affected.
+  credentials that happen to be set, off whatever a `check`/`sync` `doorman
+  serve` elsewhere already wrote to the database — useful for a secondary
+  viewer with no third-party credentials at all, or to deliberately keep a
+  dashboard passive. An explicit `check`/`sync` with only *some* of the
+  integration vars set is a startup error rather than a silent partial
+  reconcile.
+- A `serve` process running in `check`/`sync` mode takes an exclusive `flock`
+  on `$STATE_DB_PATH.lock` at startup, so at most one runs against a given
+  database at a time. A second one fails fast at startup rather than racing
+  the first; a `viewer`-mode `serve` takes no lock and isn't affected.
 
 ### Plan page
 
@@ -280,19 +271,17 @@ All config comes from the environment; required values are validated at startup.
 | `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |
 | `POLL_INTERVAL` | – | default `10m` |
-| `RECONCILE_APPLY` | – | `run`/`reconcile-once` only: let a pass mutate Google/UniFi; default `false` (read-only). Same as `--apply`. Not consulted by `serve` — see `RECONCILE_MODE`. |
-| `RECONCILE_MODE` | – | `serve` only: `viewer`, `check`, or `sync` — see [Run modes](#run-modes). Default `viewer`, even with credentials set. Same as `--mode`. |
-| `LINKS_APPLY` | – | let the `/links` page correct a UniFi user's email when confirming a name-matched link, without enabling `RECONCILE_APPLY`/`RECONCILE_MODE=sync`'s autonomous loop; default `false`. Implied by `RECONCILE_APPLY=true` (`run`/`reconcile-once`) or `RECONCILE_MODE=sync` (`serve`). |
+| `RECONCILE_MODE` | – | `viewer`, `check`, or `sync` — see [Run modes](#run-modes). Default `viewer`, even with credentials set. Same as `--mode`. |
+| `LINKS_APPLY` | – | let the `/links` page correct a UniFi user's email when confirming a name-matched link, without enabling `RECONCILE_MODE=sync`'s autonomous loop; default `false`. Implied by `RECONCILE_MODE=sync`. |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
 | `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
 | `WEB_PASSWORD` | `serve` only | Basic Auth password for the dashboard |
 | `WEB_ENDING_SOON_DAYS` | – | days out a canceled-but-entitled Wix order is flagged "ending soon", default `14` |
 
-The eight ✅ rows above are required for every command **except** `doorman serve`,
-where they're only required in `check`/`sync` mode (see [Run modes](#run-modes));
-`viewer` mode (the default) ignores them entirely, set or not. Secrets must never
-be logged. See [.env.example](.env.example).
+The eight ✅ rows above are only required in `check`/`sync` mode (see
+[Run modes](#run-modes)); `viewer` mode (the default) ignores them entirely,
+set or not. Secrets must never be logged. See [.env.example](.env.example).
 
 ## Smoke-test binaries
 
@@ -422,7 +411,6 @@ A successful run prints a table of active and suspended Workspace users and exit
 go build ./...     # build
 go test ./...      # unit + client + reconcile tests
 go vet ./...
-go run ./cmd/doorman doctor   # needs real config
 ```
 
 ## Deploy

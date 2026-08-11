@@ -11,6 +11,7 @@ services:
       - "8080:8080"
     environment:
       STATE_DB_PATH: /data/doorman.db
+      RECONCILE_MODE: viewer
       LOG_LEVEL: info
       WEB_ADDR: :8080
       WEB_USERNAME: admin

@@ -6,7 +6,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -43,17 +42,13 @@ func newRootCmd() (*cobra.Command, *app) {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// `serve` is the one command that can run with no Wix/Google/UniFi
-			// credentials at all (viewer mode), so it loads config differently —
-			// everything else needs the full integration config.
-			var cfg *config.Config
-			var err error
-			if cmd.Name() == "serve" {
-				modeFlag, _ := cmd.Flags().GetString("mode")
-				cfg, err = config.LoadForServe(config.ServeFlags{Mode: modeFlag})
-			} else {
-				cfg, err = config.Load()
+			// The `run` stub opts out via this annotation so it can print its
+			// removal message without needing WEB_ADDR/WEB_PASSWORD set.
+			if cmd.Annotations["skipConfig"] == "true" {
+				return nil
 			}
+			modeFlag, _ := cmd.Flags().GetString("mode")
+			cfg, err := config.LoadForServe(config.ServeFlags{Mode: modeFlag})
 			if err != nil {
 				return err
 			}
@@ -64,9 +59,7 @@ func newRootCmd() (*cobra.Command, *app) {
 	}
 
 	root.AddCommand(
-		a.runCmd(),
-		a.reconcileOnceCmd(),
-		a.doctorCmd(),
+		a.runStubCmd(),
 		a.serveCmd(),
 	)
 	return root, a
@@ -97,22 +90,6 @@ type deps struct {
 	runner *reconcile.Runner
 }
 
-// build constructs all clients and the engine from config, opening a fresh store.
-// The caller is responsible for closing deps.store. Whether a pass mutates is a
-// per-call decision (ReconcileOnce's apply arg), not baked into the engine.
-func (a *app) build(ctx context.Context) (*deps, error) {
-	st, err := store.OpenSQLite(a.cfg.StateDBPath)
-	if err != nil {
-		return nil, err
-	}
-	d, err := a.buildWithStore(ctx, st)
-	if err != nil {
-		st.Close()
-		return nil, err
-	}
-	return d, nil
-}
-
 // buildWithStore constructs all clients and the engine against an already-open
 // store. Used by `serve`, which needs the same store instance shared with the web
 // server rather than a second SQLite connection to the same file (the store is
@@ -136,6 +113,3 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 
 	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng, runner: runner}, nil
 }
-
-// errf is a small helper for returning a formatted command error.
-func errf(format string, args ...any) error { return fmt.Errorf(format, args...) }

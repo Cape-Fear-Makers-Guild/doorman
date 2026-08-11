@@ -37,10 +37,9 @@ type Config struct {
 	PollInterval time.Duration
 	// Apply gates whether a reconcile pass mutates Google/UniFi. A pass is
 	// read-only by default (reads every system, refreshes the snapshot, records
-	// the plan, mutates nothing). For `run`/`reconcile-once` (via Load), Apply is
-	// env RECONCILE_APPLY or --apply. For `serve` (via LoadForServe), Apply is
-	// derived from Mode instead — true only when Mode is ModeSync; RECONCILE_APPLY
-	// and --apply are not consulted.
+	// the plan, mutates nothing). Via Load, Apply is env RECONCILE_APPLY. Via
+	// LoadForServe (used by `serve`), Apply is derived from Mode instead — true
+	// only when Mode is ModeSync; RECONCILE_APPLY is not consulted.
 	Apply bool
 	// LinksApply gates whether the /links page may mutate UniFi (correcting a
 	// door user's email as part of confirming a name-matched link), independent

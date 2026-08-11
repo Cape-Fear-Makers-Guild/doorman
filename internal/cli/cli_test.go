@@ -68,32 +68,31 @@ func TestNewRootCmd_Wiring(t *testing.T) {
 	if !root.SilenceUsage || !root.SilenceErrors {
 		t.Error("root should silence usage and errors")
 	}
-	want := map[string]bool{
-		"run": false, "reconcile-once": false,
-		"doctor": false, "serve": false,
-	}
+
+	var visible []string
 	for _, c := range root.Commands() {
-		want[c.Name()] = true
-	}
-	for name, found := range want {
-		if !found {
-			t.Errorf("root is missing subcommand %q", name)
+		if !c.Hidden {
+			visible = append(visible, c.Name())
 		}
+	}
+	if len(visible) != 1 || visible[0] != "serve" {
+		t.Errorf("visible commands = %v, want [serve]", visible)
+	}
+
+	run := findCommand(t, root, "run")
+	if !run.Hidden {
+		t.Error("run stub should be hidden")
 	}
 }
 
-// TestPersistentPreRun_ConfigRouting exercises root.PersistentPreRunE: non-serve
-// commands go through config.Load (needs the integration vars) while serve goes
-// through config.LoadForServe (needs WEB_ADDR/WEB_PASSWORD instead). With a clean
-// env both fail, but with different, command-specific error messages.
-func TestPersistentPreRun_ConfigRouting(t *testing.T) {
+// TestPersistentPreRun_ServeNeedsWebConfig exercises root.PersistentPreRunE:
+// serve goes through config.LoadForServe, which needs WEB_ADDR/WEB_PASSWORD.
+func TestPersistentPreRun_ServeNeedsWebConfig(t *testing.T) {
 	tests := []struct {
 		name    string
 		args    []string
 		wantErr string
 	}{
-		{"doctor needs integration vars", []string{"doctor"}, "WIX_API_KEY"},
-		{"reconcile-once needs integration vars", []string{"reconcile-once"}, "WIX_API_KEY"},
 		{"serve needs web addr", []string{"serve"}, "WEB_ADDR"},
 		{"serve needs web password", []string{"serve"}, "WEB_PASSWORD"},
 	}
@@ -112,6 +111,24 @@ func TestPersistentPreRun_ConfigRouting(t *testing.T) {
 				t.Errorf("error = %q, want it to mention %q", err.Error(), tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestRunStub_SkipsConfigAndPrintsRemovalMessage covers the scenario the hidden
+// `run` stub exists for: a deployment still pinned to `command: ["run"]` with
+// only the old integration env vars set (no WEB_ADDR/WEB_PASSWORD) must get the
+// removal message, not a config error, or it would crash-loop under
+// `restart: unless-stopped`.
+func TestRunStub_SkipsConfigAndPrintsRemovalMessage(t *testing.T) {
+	clearConfigEnv(t)
+	root := NewRootCmd()
+	root.SetArgs([]string{"run"})
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	err := root.Execute()
+	want := "doorman run was removed; use doorman serve --mode=sync"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
 

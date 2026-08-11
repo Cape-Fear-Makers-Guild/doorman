@@ -16,4 +16,4 @@ COPY --from=build /doorman /doorman
 COPY --from=build --chown=65532:65532 /data /data
 USER 65532:65532
 ENTRYPOINT ["/doorman"]
-CMD ["run"]
+CMD ["serve"]

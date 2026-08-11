@@ -16,9 +16,9 @@ import (
 // LockExclusive acquires an exclusive, non-blocking OS advisory lock scoped to
 // dbPath, so that at most one reconcile-capable process runs against a given
 // database at a time. It's meant for entrypoints that mutate the store
-// (`doorman run`, `doorman serve` with integration credentials, `doorman
-// reconcile-once`), not every process that opens it — a dashboard-only
-// `serve` is meant to read a database another process is writing.
+// (`doorman serve` in check/sync mode), not every process that opens it — a
+// dashboard-only `serve` is meant to read a database another process is
+// writing.
 //
 // The kernel releases the lock automatically on process exit or crash, so
 // there's no stale-lockfile cleanup; call the returned release func to give

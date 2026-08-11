@@ -154,9 +154,10 @@ func (c *HTTPClient) UpdateUserEmail(ctx context.Context, userID, email string) 
 		emailRequest{Email: email}, nil)
 }
 
-// GetUser fetches a door user by id, with access policies expanded. Used by `doctor`
-// as a read-only connectivity probe (a not-found APIError still proves the console is
-// reachable and the token valid) and by unifi-check to verify mutations round-trip.
+// GetUser fetches a door user by id, with access policies expanded. Used by
+// Diagnose's UniFi probe as a read-only connectivity check (a not-found
+// APIError still proves the console is reachable and the token valid) and by
+// unifi-check to verify mutations round-trip.
 func (c *HTTPClient) GetUser(ctx context.Context, userID string) (User, error) {
 	var data User
 	err := c.do(ctx, "GetUser", http.MethodGet,
