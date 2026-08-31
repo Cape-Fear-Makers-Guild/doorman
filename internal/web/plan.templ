@@ -124,7 +124,21 @@ templ (s *Server) PlanDetailPage(run domain.ReconcileRun, actions []domain.Plann
 			<a class="rowlink" href="/plan">← back to plan</a>
 			&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
 		</p>
+		@runErrors(run.ErrorMessages)
 		@planActionGroups(groupActions(actions), statuses)
+	}
+}
+
+// runErrors renders the error text a pass recorded, if any — the detail behind
+// the plain error count, otherwise visible only by tailing server logs (issue #51).
+templ runErrors(messages []string) {
+	if len(messages) > 0 {
+		<h3>Errors ({ strconv.Itoa(len(messages)) })</h3>
+		<ul class="error-list">
+			for _, m := range messages {
+				<li>{ m }</li>
+			}
+		</ul>
 	}
 }
 

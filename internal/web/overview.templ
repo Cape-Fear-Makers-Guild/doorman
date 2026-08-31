@@ -40,7 +40,7 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 			<tbody>
 				for _, run := range runs {
 					<tr>
-					<td>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</td>
+					<td><a class="rowlink" href={ templ.URL("/plan/" + strconv.FormatInt(run.ID, 10)) }>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</a></td>
 					<td>{ strconv.Itoa(run.Entitled) }</td>
 					<td>{ strconv.Itoa(run.Provisioned) }</td>
 					<td>{ strconv.Itoa(run.Reactivated) }</td>

@@ -361,11 +361,12 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
-			suspended, welcome_sent, errors, dry_run)
-		VALUES (?,?,?,?,?,?,?,?,?)
+			suspended, welcome_sent, errors, error_detail, dry_run)
+		VALUES (?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
-		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors, boolToInt(run.DryRun),
+		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors,
+		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun),
 	)
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
@@ -399,7 +400,7 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, dry_run
+		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, error_detail, dry_run
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -410,17 +411,21 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 	var out []domain.ReconcileRun
 	for rows.Next() {
 		var (
-			r          domain.ReconcileRun
-			startedAt  string
-			durationMS int64
-			dryRun     int
+			r           domain.ReconcileRun
+			startedAt   string
+			durationMS  int64
+			errorDetail string
+			dryRun      int
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
-			&r.Suspended, &r.WelcomeSent, &r.Errors, &dryRun); err != nil {
+			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun); err != nil {
 			return nil, err
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
 		r.Duration = time.Duration(durationMS) * time.Millisecond
+		if errorDetail != "" {
+			r.ErrorMessages = strings.Split(errorDetail, "\n")
+		}
 		r.DryRun = dryRun != 0
 		out = append(out, r)
 	}

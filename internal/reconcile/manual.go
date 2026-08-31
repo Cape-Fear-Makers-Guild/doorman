@@ -111,7 +111,7 @@ func (e *Engine) DeprovisionManual(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !e.deprovision(ctx, row) {
+	if !e.deprovision(ctx, row, &Summary{}) {
 		return fmt.Errorf("deprovision %s failed (see logs)", row.GoogleEmail)
 	}
 	return nil
@@ -124,7 +124,7 @@ func (e *Engine) ReactivateManual(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if !e.reactivate(ctx, row) {
+	if !e.reactivate(ctx, row, &Summary{}) {
 		return fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
 	}
 	return nil

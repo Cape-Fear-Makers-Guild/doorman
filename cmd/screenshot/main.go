@@ -6,10 +6,12 @@
 // like" to a pull request without a reviewer needing to run the server
 // themselves.
 //
-// It hits the fixed routes (/, /members, /problems, /plan) plus two detail pages
-// discovered from those lists — one /members/{id} and one /plan/{runID} — against
-// an already-running doorman instance; see deploy/docker-compose.demo.yml for a
-// seeded, deterministic target to point this at.
+// It hits the fixed routes (/, /members, /problems, /plan) plus detail pages
+// discovered from those lists — one /members/{id}, one /plan/{runID} for a clean
+// pass, and (if one exists) another /plan/{runID} for a pass that recorded
+// errors — against an already-running doorman instance; see
+// deploy/docker-compose.demo.yml for a seeded, deterministic target to point
+// this at.
 //
 // Usage:
 //
@@ -69,9 +71,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("discover a member id: %w", err)
 	}
-	planRunID, err := firstPlanRunID(*addr, authHeader)
+	successRunID, erroredRunID, err := planRunIDs(*addr, authHeader)
 	if err != nil {
-		return fmt.Errorf("discover a plan run id: %w", err)
+		return fmt.Errorf("discover plan run ids: %w", err)
 	}
 
 	pages := []page{
@@ -87,8 +89,11 @@ func run() error {
 	if memberID != "" {
 		pages = append(pages, page{"member-detail", "/members/" + memberID})
 	}
-	if planRunID != "" {
-		pages = append(pages, page{"plan-detail", "/plan/" + planRunID})
+	if successRunID != "" {
+		pages = append(pages, page{"plan-detail", "/plan/" + successRunID})
+	}
+	if erroredRunID != "" {
+		pages = append(pages, page{"plan-detail-errored", "/plan/" + erroredRunID})
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -208,8 +213,14 @@ var (
 	// (MemberRows), not the "Add manual member" link to /members/new that now
 	// sits above the table (MembersPage).
 	memberLinkRE = regexp.MustCompile(`class="rowlink" href="/members/([^"?#]+)"`)
-	// Only numeric run ids — avoids matching the /plan/panel fragment route.
-	planRunLinkRE = regexp.MustCompile(`href="/plan/(\d+)"`)
+	// Matches one "Recent passes" table row, capturing its run id and the whole
+	// row body so the caller can check it for the error badge. (?s) lets .
+	// span the row's newlines.
+	planRunRowRE = regexp.MustCompile(`(?s)<tr>\s*<td><a class="rowlink" href="/plan/(\d+)".*?</tr>`)
+	// badge-bad is only ever rendered in this table for the Errors column
+	// (see internal/web/plan.templ), so its presence in a row marks that run
+	// as having recorded errors.
+	badBadgeRE = regexp.MustCompile(`badge-bad`)
 )
 
 // firstMemberID fetches the members list over plain net/http (no browser
@@ -219,10 +230,46 @@ func firstMemberID(addr, authHeader string) (string, error) {
 	return firstLinkMatch(addr, authHeader, "/members", memberLinkRE)
 }
 
-// firstPlanRunID returns a real reconcile-run id from the plan page's history
-// table, so the caller has a /plan/{runID} detail page to screenshot.
-func firstPlanRunID(addr, authHeader string) (string, error) {
-	return firstLinkMatch(addr, authHeader, "/plan", planRunLinkRE)
+// planRunIDs scans the plan page's "Recent passes" table (newest first) and
+// returns a real reconcile-run id for a clean pass and, separately, for one
+// that recorded errors — so the caller can screenshot both a successful and
+// an errored /plan/{runID} detail page (issue #51) rather than whichever
+// happens to be newest. Either return is "" if no matching row exists.
+func planRunIDs(addr, authHeader string) (success, errored string, err error) {
+	req, err := http.NewRequest(http.MethodGet, addr+"/plan", nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("Authorization", authHeader)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("GET %s: %s", path.Join(addr, "/plan"), resp.Status)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", "", err
+	}
+
+	for _, m := range planRunRowRE.FindAllSubmatch(body, -1) {
+		id, row := string(m[1]), m[0]
+		if badBadgeRE.Match(row) {
+			if errored == "" {
+				errored = id
+			}
+		} else if success == "" {
+			success = id
+		}
+		if success != "" && errored != "" {
+			break
+		}
+	}
+	return success, errored, nil
 }
 
 // firstLinkMatch GETs listPath and returns the first capture-group match of re

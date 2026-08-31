@@ -122,7 +122,28 @@ type Summary struct {
 	Suspended   int
 	WelcomeSent int
 	Errors      int
-	Duration    time.Duration
+	// ErrorMessages holds one human-readable line per error counted above, in the
+	// order they occurred — persisted alongside the run so the dashboard can show
+	// *why* a pass failed, not just how many times (issue #51).
+	ErrorMessages []string
+	Duration      time.Duration
+}
+
+// recordErr logs the error (as before) and also appends a display line to sum,
+// so the failure text — not just a count — survives into the persisted run and
+// the web dashboard. kv are additional slog-style key/value pairs for context
+// (e.g. "email", row.GoogleEmail); err is always appended last, to both the log
+// and the display line.
+func (e *Engine) recordErr(sum *Summary, msg string, err error, kv ...any) {
+	e.log.Error(msg, append(append([]any{}, kv...), "err", err)...)
+	sum.Errors++
+	var b strings.Builder
+	b.WriteString(msg)
+	for i := 0; i+1 < len(kv); i += 2 {
+		fmt.Fprintf(&b, " %v=%v", kv[i], kv[i+1])
+	}
+	fmt.Fprintf(&b, ": %v", err)
+	sum.ErrorMessages = append(sum.ErrorMessages, b.String())
 }
 
 // ReconcileOnce runs one pass. It always reads every system, refreshes the
@@ -162,20 +183,15 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if apply {
 				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
 					sum.Provisioned++
-				} else {
-					sum.Errors++
 				}
 			}
 		case err != nil:
-			e.log.Error("lookup failed", "wix_member_id", wixID, "err", err)
-			sum.Errors++
+			e.recordErr(&sum, "lookup failed", err, "wix_member_id", wixID)
 		case row.Status == domain.StatusMemberSuspended:
 			plan = append(plan, planAction(domain.ActionReactivate, row, "entitled again; reactivate"))
 			if apply {
-				if e.reactivate(ctx, row) {
+				if e.reactivate(ctx, row, &sum) {
 					sum.Reactivated++
-				} else {
-					sum.Errors++
 				}
 			}
 		default:
@@ -193,8 +209,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// ListManagedActive("wix") structurally excludes manual rows (PLAN §11).
 	actives, err := e.store.ListManagedActive(ctx, domain.ManagedByWix)
 	if err != nil {
-		e.log.Error("list managed active failed", "err", err)
-		sum.Errors++
+		e.recordErr(&sum, "list managed active failed", err)
 	}
 	for _, row := range actives {
 		if row.SponsorID != "" {
@@ -206,10 +221,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		if _, ok := entitled[row.WixMemberID]; !ok {
 			plan = append(plan, planAction(domain.ActionDeprovision, row, "no longer entitled; suspend"))
 			if apply {
-				if e.deprovision(ctx, row) {
+				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
-				} else {
-					sum.Errors++
 				}
 			}
 		}
@@ -224,13 +237,11 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// members that also carry a SponsorID as a fallback (LinkExistingDependent).
 	familyRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByFamily)
 	if err != nil {
-		e.log.Error("list family dependents failed", "err", err)
-		sum.Errors++
+		e.recordErr(&sum, "list family dependents failed", err)
 	}
 	wixRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByWix)
 	if err != nil {
-		e.log.Error("list wix members failed", "err", err)
-		sum.Errors++
+		e.recordErr(&sum, "list wix members failed", err)
 	}
 	cascadeRows := append([]*domain.Member{}, familyRows...)
 	for _, row := range wixRows {
@@ -254,19 +265,15 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		case finalEntitled && row.Status == domain.StatusMemberSuspended:
 			plan = append(plan, planAction(domain.ActionReactivate, row, "sponsor entitled again; reactivate"))
 			if apply {
-				if e.reactivate(ctx, row) {
+				if e.reactivate(ctx, row, &sum) {
 					sum.Reactivated++
-				} else {
-					sum.Errors++
 				}
 			}
 		case !finalEntitled && row.Status == domain.StatusMemberActive:
 			plan = append(plan, planAction(domain.ActionDeprovision, row, "sponsor no longer entitled; suspend"))
 			if apply {
-				if e.deprovision(ctx, row) {
+				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
-				} else {
-					sum.Errors++
 				}
 			}
 		}
@@ -275,16 +282,13 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// 3. pending welcome emails (delivery failed or was deferred).
 	pending, err := e.store.ListWelcomePending(ctx)
 	if err != nil {
-		e.log.Error("list welcome pending failed", "err", err)
-		sum.Errors++
+		e.recordErr(&sum, "list welcome pending failed", err)
 	}
 	for _, row := range pending {
 		plan = append(plan, planAction(domain.ActionResendWelcome, row, "welcome email not yet delivered"))
 		if apply {
-			if e.resendWelcome(ctx, row) {
+			if e.resendWelcome(ctx, row, &sum) {
 				sum.WelcomeSent++
-			} else {
-				sum.Errors++
 			}
 		}
 	}
@@ -298,8 +302,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		return e.door.ListUsers(ctx)
 	})
 	if err != nil {
-		e.log.Error("list unifi users failed", "err", err)
-		sum.Errors++
+		e.recordErr(&sum, "list unifi users failed", err)
 	}
 	byWixID, driftFixes, nameFixes := e.snapshot(ctx, orders, unifiUsers, &sum)
 	enrichProvisionLabels(plan, byWixID)
@@ -315,8 +318,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 				return e.door.Reactivate(ctx, row.UnifiUserID)
 			}); err != nil {
-				e.log.Error("reactivate drifted unifi user failed", "email", row.GoogleEmail, "err", err)
-				sum.Errors++
+				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "email", row.GoogleEmail)
 			} else {
 				sum.Reactivated++
 			}
@@ -339,8 +341,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			fix.row.FirstName = fix.firstName
 			fix.row.LastName = fix.lastName
 			if err := e.store.Upsert(ctx, fix.row); err != nil {
-				e.log.Error("update name from wix failed", "member_id", fix.row.ID, "err", err)
-				sum.Errors++
+				e.recordErr(&sum, "update name from wix failed", err, "member_id", fix.row.ID)
 			}
 		}
 	}
@@ -362,7 +363,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	if err := e.store.SaveReconcileRun(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
-		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, DryRun: !apply,
+		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
 	}, plan); err != nil {
 		e.log.Error("save reconcile run history failed", "err", err)
 	}
@@ -426,13 +427,13 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		return e.wix.GetMember(ctx, wixID)
 	})
 	if err != nil {
-		e.log.Error("get wix member failed", "wix_member_id", wixID, "err", err)
+		e.recordErr(sum, "get wix member failed", err, "wix_member_id", wixID)
 		return false
 	}
 
 	email, err := PickUsername(ctx, wm.FirstName, wm.LastName, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {
-		e.log.Error("pick username failed", "wix_member_id", wixID, "err", err)
+		e.recordErr(sum, "pick username failed", err, "wix_member_id", wixID)
 		return false
 	}
 	personal := wm.PersonalEmail()
@@ -441,7 +442,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	// Google first; persist immediately after so a crash can't orphan the account.
 	googleID, err := e.createGoogleUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
 	if err != nil {
-		e.log.Error("create google user failed", "email", email, "err", err)
+		e.recordErr(sum, "create google user failed", err, "email", email)
 		return false
 	}
 
@@ -458,7 +459,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		WelcomeSent:   false,
 	}
 	if err := e.store.Upsert(ctx, row); err != nil {
-		e.log.Error("persist new member failed", "email", email, "err", err)
+		e.recordErr(sum, "persist new member failed", err, "email", email)
 		return false
 	}
 
@@ -532,19 +533,16 @@ func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string)
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
 	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	if err != nil {
-		e.log.Error("create unifi user failed", "email", row.GoogleEmail, "err", err)
-		sum.Errors++
+		e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
 		return
 	}
 	if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
-		e.log.Error("assign unifi policy failed", "email", row.GoogleEmail, "err", err)
-		sum.Errors++
+		e.recordErr(sum, "assign unifi policy failed", err, "email", row.GoogleEmail)
 		// fall through to persist the id so we don't recreate the user next cycle
 	}
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
-		e.log.Error("persist unifi id failed", "email", row.GoogleEmail, "err", err)
-		sum.Errors++
+		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
 	}
 }
 
@@ -562,46 +560,46 @@ func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, 
 }
 
 // reactivate brings a suspended member back. Returns true on success.
-func (e *Engine) reactivate(ctx context.Context, row *domain.Member) bool {
+func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 		return e.dir.Reactivate(ctx, row.GoogleEmail)
 	}); err != nil {
-		e.log.Error("reactivate google failed", "email", row.GoogleEmail, "err", err)
+		e.recordErr(sum, "reactivate google failed", err, "email", row.GoogleEmail)
 		return false
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 			return e.door.Reactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.log.Error("reactivate unifi failed", "email", row.GoogleEmail, "err", err)
+			e.recordErr(sum, "reactivate unifi failed", err, "email", row.GoogleEmail)
 			return false
 		}
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberActive); err != nil {
-		e.log.Error("set status active failed", "email", row.GoogleEmail, "err", err)
+		e.recordErr(sum, "set status active failed", err, "email", row.GoogleEmail)
 		return false
 	}
 	return true
 }
 
 // deprovision suspends (never deletes — PLAN §7) a member across both systems.
-func (e *Engine) deprovision(ctx context.Context, row *domain.Member) bool {
+func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
 		return e.dir.SuspendUser(ctx, row.GoogleEmail)
 	}); err != nil {
-		e.log.Error("suspend google failed", "email", row.GoogleEmail, "err", err)
+		e.recordErr(sum, "suspend google failed", err, "email", row.GoogleEmail)
 		return false
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {
 			return e.door.Deactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.log.Error("deactivate unifi failed", "email", row.GoogleEmail, "err", err)
+			e.recordErr(sum, "deactivate unifi failed", err, "email", row.GoogleEmail)
 			return false
 		}
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberSuspended); err != nil {
-		e.log.Error("set status suspended failed", "email", row.GoogleEmail, "err", err)
+		e.recordErr(sum, "set status suspended failed", err, "email", row.GoogleEmail)
 		return false
 	}
 	return true
@@ -610,10 +608,10 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member) bool {
 // resendWelcome resets the Google password and re-sends the welcome email for one
 // pending row. The original temp password is gone (never persisted), so a fresh
 // one is generated. Returns true on success.
-func (e *Engine) resendWelcome(ctx context.Context, row *domain.Member) bool {
+func (e *Engine) resendWelcome(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	fresh := onboarding.GenerateRandomPassword()
 	if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {
-		e.log.Error("reset password for welcome retry failed", "email", row.GoogleEmail, "err", err)
+		e.recordErr(sum, "reset password for welcome retry failed", err, "email", row.GoogleEmail)
 		return false
 	}
 	return e.sendWelcome(ctx, row, row.GoogleEmail, fresh)

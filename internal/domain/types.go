@@ -166,6 +166,9 @@ type ReconcileRun struct {
 	Suspended   int
 	WelcomeSent int
 	Errors      int
+	// ErrorMessages holds one human-readable line per error counted above (issue
+	// #51) — the reconcile.Engine detail that would otherwise only reach slog.
+	ErrorMessages []string
 	// DryRun marks a read-only pass: it read every system and recorded this plan
 	// but mutated nothing. A full (applied) pass has DryRun=false.
 	DryRun bool

@@ -42,8 +42,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		return IsEntitled(o, now)
 	})
 	if err != nil {
-		e.log.Error("snapshot: resolve wix members failed", "err", err)
-		sum.Errors++
+		e.recordErr(sum, "snapshot: resolve wix members failed", err)
 		return nil, nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
@@ -75,8 +74,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		return e.dir.ListUsers(ctx)
 	})
 	if err != nil {
-		e.log.Error("snapshot: list google users failed", "err", err)
-		sum.Errors++
+		e.recordErr(sum, "snapshot: list google users failed", err)
 		return byWixID, nil, nil
 	}
 	// googleIdentity carries what an orphan entry needs to be linkable: the
@@ -112,8 +110,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 
 	members, err := e.store.ListAll(ctx)
 	if err != nil {
-		e.log.Error("snapshot: list members failed", "err", err)
-		sum.Errors++
+		e.recordErr(sum, "snapshot: list members failed", err)
 		return byWixID, nil, nil
 	}
 
@@ -288,8 +285,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	}
 
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
-		e.log.Error("snapshot: save failed", "err", err)
-		sum.Errors++
+		e.recordErr(sum, "snapshot: save failed", err)
 	}
 	return byWixID, driftFixes, nameFixes
 }

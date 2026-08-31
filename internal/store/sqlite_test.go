@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -270,8 +271,10 @@ func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {
 		{Type: domain.ActionProvision, WixMemberID: "wix-1", Label: "New Person", Email: "new@personal.com", Reason: "entitled"},
 		{Type: domain.ActionDeprovision, MemberID: "m-2", Label: "Old Person", Email: "old@cfmakers.com", Reason: "unentitled"},
 	}
+	errMsgs := []string{"list google users failed: oauth2: invalid_grant", "reactivate unifi failed: 503"}
 	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
-		StartedAt: time.Now(), Duration: time.Second, Entitled: 3, DryRun: true,
+		StartedAt: time.Now(), Duration: time.Second, Entitled: 3, Errors: 2,
+		ErrorMessages: errMsgs, DryRun: true,
 	}, actions); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -288,6 +291,9 @@ func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {
 	}
 	if !runs[0].DryRun {
 		t.Errorf("DryRun not round-tripped")
+	}
+	if !reflect.DeepEqual(runs[0].ErrorMessages, errMsgs) {
+		t.Errorf("ErrorMessages = %v, want %v", runs[0].ErrorMessages, errMsgs)
 	}
 
 	got, err := s.ListPlanActions(ctx, runs[0].ID)
@@ -309,6 +315,9 @@ func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs, _ = s.ListReconcileRuns(ctx, 1)
+	if len(runs[0].ErrorMessages) != 0 {
+		t.Errorf("ErrorMessages for error-free run = %v, want empty", runs[0].ErrorMessages)
+	}
 	empty, err := s.ListPlanActions(ctx, runs[0].ID)
 	if err != nil {
 		t.Fatal(err)

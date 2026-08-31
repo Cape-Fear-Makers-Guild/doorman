@@ -490,7 +490,10 @@ func seed(dbPath, fixturePath string) error {
 		{run: domain.ReconcileRun{StartedAt: now.Add(-5 * time.Hour), Duration: 3100 * time.Millisecond, Entitled: 12, Provisioned: 1, WelcomeSent: 1}, actions: appliedActions},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-4 * time.Hour), Duration: 1980 * time.Millisecond, Entitled: 12, DryRun: true}},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-3 * time.Hour), Duration: 2600 * time.Millisecond, Entitled: 12, Reactivated: 1}},
-		{run: domain.ReconcileRun{StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1}},
+		{run: domain.ReconcileRun{
+			StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1,
+			ErrorMessages: []string{"snapshot: list google users failed: oauth2: cannot fetch token: 400 Bad Request, invalid_grant: Invalid email or User ID"},
+		}},
 		{run: domain.ReconcileRun{StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 12, Provisioned: 2, Reactivated: 1, Suspended: 1, WelcomeSent: 1, DryRun: true}, actions: pending},
 	}
 	for _, r := range runs {

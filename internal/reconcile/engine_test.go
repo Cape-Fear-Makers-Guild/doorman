@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -612,5 +613,18 @@ func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
 	}
 	if _, err := st.GetByWixID(ctx, "wix-1"); err == nil {
 		t.Errorf("no member row should be stored on permanent failure")
+	}
+
+	// The error text — not just the count — must survive into the summary and
+	// the persisted run, so the dashboard can show why a pass failed (issue #51).
+	if len(sum.ErrorMessages) != 1 || !strings.Contains(sum.ErrorMessages[0], "Invalid Input") {
+		t.Errorf("ErrorMessages = %v, want one message containing the underlying error text", sum.ErrorMessages)
+	}
+	runs, err := st.ListReconcileRuns(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || len(runs[0].ErrorMessages) != 1 || runs[0].ErrorMessages[0] != sum.ErrorMessages[0] {
+		t.Errorf("persisted run ErrorMessages = %v, want %v", runs[0].ErrorMessages, sum.ErrorMessages)
 	}
 }
