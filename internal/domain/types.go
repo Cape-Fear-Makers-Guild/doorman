@@ -6,7 +6,10 @@
 // vendor-specific concerns so the reconcile engine can be unit-tested in isolation.
 package domain
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // ManagedBy distinguishes Wix-driven members from manually-created ones and
 // family dependents whose access rides on a sponsor's entitlement.
@@ -36,19 +39,32 @@ type Member struct {
 	PlanName      string
 	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily
 	// SponsorID is the Member.ID of the entitled Wix member this member's access
-	// can fall back to. The sponsor must itself be ManagedByWix (a dependent
-	// can't sponsor another dependent). Usually set alongside ManagedBy ==
-	// ManagedByFamily, but it may also be set on a ManagedByWix row that has its
-	// own (possibly lapsed) Wix order — e.g. someone who joined individually,
-	// canceled, and is now covered by a spouse's family plan without deleting
-	// their own Wix history. In that case: entitled(member) := entitled(own
-	// orders) OR entitled(sponsor); see reconcile.Engine's cascade in
-	// ReconcileOnce.
+	// can fall back to (see CanSponsor for the eligibility rule, and
+	// reconcile.Resolve for the executable entitled(own) OR entitled(sponsor)
+	// rule). Usually set alongside ManagedBy == ManagedByFamily, but it may also
+	// be set on a ManagedByWix row that has its own (possibly lapsed) Wix order
+	// — e.g. someone who joined individually, canceled, and is now covered by a
+	// spouse's family plan without deleting their own Wix history.
 	SponsorID   string
 	Status      string // StatusMemberActive | StatusMemberSuspended
 	WelcomeSent bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// CanSponsor reports why m is not eligible to sponsor a family dependent's
+// entitlement, or nil if it is. Only a Wix-managed member may sponsor — a
+// dependent can't sponsor another dependent (issue #57) — enforced wherever a
+// SponsorID is assigned (LinkFamily, LinkExistingDependent, ProvisionDependent)
+// and by reconcile.Resolve when deriving entitlement from it.
+func CanSponsor(m *Member) error {
+	if m == nil {
+		return fmt.Errorf("sponsor not found")
+	}
+	if m.ManagedBy != ManagedByWix {
+		return fmt.Errorf("sponsor %s is not a Wix-managed member", m.ID)
+	}
+	return nil
 }
 
 // OrderStatus mirrors the Wix pricing-plans order lifecycle.

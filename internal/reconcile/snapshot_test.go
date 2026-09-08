@@ -112,6 +112,112 @@ func TestSnapshot_WixMemberWithSponsorFallbackShowsEntitledViaSponsor(t *testing
 	}
 }
 
+// TestSnapshot_WixMemberWithSponsorFallbackKeepsOwnLapsedStatus covers the
+// other half of the same display rule: a Wix-managed row entitled via its
+// sponsor still shows its OWN (lapsed) WixOrderStatus/WixEndDate, not the
+// sponsor's — only the entitled flag picks up the fallback, so the dashboard
+// never claims the member "has" the sponsor's plan.
+func TestSnapshot_WixMemberWithSponsorFallbackKeepsOwnLapsedStatus(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sponsor := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	fallback := &domain.Member{
+		WixMemberID: "wix-lapsed-fallback", SponsorID: sponsor.ID, GoogleEmail: "fallback@cfmakers.com",
+		UnifiUserID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, fallback); err != nil {
+		t.Fatalf("upsert fallback: %v", err)
+	}
+
+	dir := newFakeDir()
+	dir.googleUsers = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
+	door := &fakeDoor{unifiUsers: []unifi.User{
+		{ID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer", Email: "fallback@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
+	}}
+	w := &fakeWix{orders: []domain.Order{
+		{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"},
+		{Status: domain.StatusEnded, BuyerMemberID: "wix-lapsed-fallback"},
+	}}
+	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	statuses, err := st.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := statuses[fallback.ID]
+	if !ok {
+		t.Fatal("no snapshot status for the fallback member")
+	}
+	if !got.WixEntitled {
+		t.Error("WixEntitled = false, want true (entitled via sponsor fallback)")
+	}
+	if got.WixOrderStatus != string(domain.StatusEnded) {
+		t.Errorf("WixOrderStatus = %q, want the member's own %q, not the sponsor's", got.WixOrderStatus, domain.StatusEnded)
+	}
+}
+
+// TestSnapshot_FamilyDependentGetsEndingSoonFromSponsorsOrder covers the
+// consolidation's intended behavior change: a family dependent's own status
+// never has an order to watch, but it must still surface wix_ending_soon when
+// the SPONSOR's order is about to lapse — the same warning a member watching
+// their own canceled order gets.
+func TestSnapshot_FamilyDependentGetsEndingSoonFromSponsorsOrder(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	sponsor := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
+	dep := &domain.Member{
+		SponsorID: sponsor.ID, GoogleEmail: "dep@cfmakers.com", UnifiUserID: "uid-dep",
+		FirstName: "Dep", LastName: "Endent", ManagedBy: domain.ManagedByFamily,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := st.Upsert(ctx, dep); err != nil {
+		t.Fatalf("upsert dependent: %v", err)
+	}
+
+	dir := newFakeDir()
+	dir.googleUsers = []*admin.User{{PrimaryEmail: "dep@cfmakers.com"}}
+	door := &fakeDoor{unifiUsers: []unifi.User{
+		{ID: "uid-dep", FirstName: "Dep", LastName: "Endent", Email: "dep@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
+	}}
+	// Same fixed clock newTestEngine uses (Options.Now), so "soon" really is
+	// within the 14-day default ending-soon window.
+	soon := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC).Add(3 * 24 * time.Hour)
+	w := &fakeWix{orders: []domain.Order{
+		{Status: domain.StatusCanceled, EndDate: &soon, BuyerMemberID: "wix-sponsor"},
+	}}
+	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	statuses, err := st.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := statuses[dep.ID]
+	if !ok {
+		t.Fatal("no snapshot status for the dependent")
+	}
+	if !got.WixEntitled {
+		t.Error("WixEntitled = false, want true (sponsor still inside paid-through period)")
+	}
+	found := false
+	for _, p := range got.Problems {
+		if p == "wix_ending_soon" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("problems = %v, want wix_ending_soon (sponsor's order ends soon)", got.Problems)
+	}
+}
+
 // TestSnapshot_FlagsMissingLegsAndOrphans covers the dashboard's core value: a
 // member missing its UniFi leg is flagged, and an active door user plus an
 // entitled-but-unprovisioned Wix member both show up as unmatched entries.

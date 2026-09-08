@@ -370,7 +370,7 @@ func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.Famil
 				linked[id] = true
 			}
 		}
-		if m.ManagedBy == domain.ManagedByWix {
+		if domain.CanSponsor(m) == nil {
 			sponsors = append(sponsors, m)
 		}
 	}

@@ -130,8 +130,8 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	if err != nil {
 		return fmt.Errorf("link family: look up sponsor: %w", err)
 	}
-	if sponsor.ManagedBy != domain.ManagedByWix {
-		return fmt.Errorf("link family: sponsor %s is not a Wix-managed member", sponsor.ID)
+	if err := domain.CanSponsor(sponsor); err != nil {
+		return fmt.Errorf("link family: %w", err)
 	}
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
@@ -140,8 +140,12 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	if err != nil {
 		return fmt.Errorf("link family: list wix orders: %w", err)
 	}
+	// The dependent has no order of its own yet (this is a brand-new family
+	// row); its entitlement is purely the sponsor's.
+	ent := Resolve(&domain.Member{SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily},
+		LookupOne(sponsor), IndexOrders(orders, e.opt.Now()), e.opt.Now(), 0)
 	status := domain.StatusMemberSuspended
-	if _, ok := EntitledBuyers(orders, e.opt.Now())[sponsor.WixMemberID]; ok {
+	if ent.Entitled {
 		status = domain.StatusMemberActive
 	}
 
@@ -209,8 +213,8 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	if err != nil {
 		return nil, fmt.Errorf("link family: look up sponsor: %w", err)
 	}
-	if sponsor.ManagedBy != domain.ManagedByWix {
-		return nil, fmt.Errorf("link family: sponsor %s is not a Wix-managed member", sponsor.ID)
+	if err := domain.CanSponsor(sponsor); err != nil {
+		return nil, fmt.Errorf("link family: %w", err)
 	}
 	// Manual or Wix rows only: a family dependent already rides on a different
 	// sponsor, and re-linking it here is out of scope.
@@ -228,14 +232,14 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	if err != nil {
 		return nil, fmt.Errorf("link family: list wix orders: %w", err)
 	}
-	entitled := EntitledBuyers(orders, e.opt.Now())
-	_, sponsorEntitled := entitled[sponsor.WixMemberID]
-	ownEntitled := false
-	if row.WixMemberID != "" {
-		_, ownEntitled = entitled[row.WixMemberID]
-	}
+	now := e.opt.Now()
+	// row.SponsorID isn't set yet, so build a throwaway copy carrying it —
+	// Resolve needs SponsorID to consider the sponsor side at all.
+	prospective := *row
+	prospective.SponsorID = sponsorID
+	ent := Resolve(&prospective, LookupOne(sponsor), IndexOrders(orders, now), now, 0)
 	status := domain.StatusMemberSuspended
-	if ownEntitled || sponsorEntitled {
+	if ent.Entitled {
 		status = domain.StatusMemberActive
 	}
 
@@ -249,7 +253,7 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	}
 
 	e.log.Info("linked existing member as family dependent",
-		"sponsor_id", sponsorID, "member_id", row.ID, "own_entitled", ownEntitled, "status", status)
+		"sponsor_id", sponsorID, "member_id", row.ID, "own_entitled", ent.Source == SourceOwn, "status", status)
 	return row, nil
 }
 

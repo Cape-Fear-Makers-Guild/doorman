@@ -83,7 +83,7 @@ func ProposeFamily(entries []domain.UnmatchedEntry, sponsors []*domain.Member) [
 
 	sponsorByLastName := make(map[string][]*domain.Member)
 	for _, sp := range sponsors {
-		if sp.ManagedBy != domain.ManagedByWix || sp.LastName == "" {
+		if domain.CanSponsor(sp) != nil || sp.LastName == "" {
 			continue
 		}
 		key := strings.ToLower(strings.TrimSpace(sp.LastName))

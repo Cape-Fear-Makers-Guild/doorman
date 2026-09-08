@@ -12,8 +12,10 @@
 // missing UniFi account, a few deliberate cross-system drift scenarios (Google
 // suspended while UniFi is still active, Wix unentitled while still active, a
 // Wix order ending soon), a few unmatched/orphan entries, two family-plan
-// dependents (issue #57 — one active because its sponsor is entitled, one
-// flagged sponsor_missing because its sponsor no longer exists), a family-match
+// dependents (issue #57 — one active because its sponsor is entitled, and
+// flagged wix_ending_soon because that sponsor's own order is the "ending
+// soon" demo below; the other flagged sponsor_missing because its sponsor no
+// longer exists), a family-match
 // Links-page candidate, and a handful of reconcile_runs history rows —
 // including read-only passes carrying a plan of pending actions (across every
 // action type) so the /plan page and its per-pass detail view render
@@ -234,7 +236,11 @@ func seed(dbPath, fixturePath string) error {
 	})
 
 	// A family-plan dependent (issue #57) whose access rides on Alice Nguyen's
-	// entitled plan: active because the sponsor is active, no Wix order of its own.
+	// entitled plan: active because the sponsor is active, no Wix order of its
+	// own. Alice's own order is the "ending soon" demo above (CANCELED, 5 days
+	// out) — a family dependent's entitlement cascades from the sponsor's
+	// order, so Wanda's wix_ending_soon here demonstrates that cascade, not a
+	// separate scenario.
 	familyActive := &domain.Member{
 		SponsorID:     aliceNguyenID,
 		GoogleEmail:   "wanda.nguyen@" + orgDomain,
@@ -250,15 +256,18 @@ func seed(dbPath, fixturePath string) error {
 	if err := st.Upsert(ctx, familyActive); err != nil {
 		return fmt.Errorf("upsert family dependent: %w", err)
 	}
+	sponsorEndDate := now.Add(5 * 24 * time.Hour)
 	statuses = append(statuses, domain.MemberStatus{
 		MemberID:       familyActive.ID,
-		WixOrderStatus: "ACTIVE",
+		WixOrderStatus: "CANCELED",
 		WixPlanName:    "Maker Membership",
+		WixEndDate:     &sponsorEndDate,
 		WixEntitled:    true,
 		GoogleExists:   true,
 		UnifiExists:    true,
 		UnifiStatus:    "ACTIVE",
 		UnifiHasPolicy: true,
+		Problems:       []string{"wix_ending_soon"},
 		SnapshotAt:     now,
 	})
 

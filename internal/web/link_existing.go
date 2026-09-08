@@ -98,12 +98,21 @@ func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request
 // individually and then canceled) — sorted by name for the form's dropdown.
 // Currently-entitled Wix members are left off: linking is for people who need
 // the fallback, not a belt-and-suspenders on an active subscription.
+// "Currently entitled" is read from the cached snapshot's WixEntitled (the
+// same reconcile.Resolve verdict every other entitlement check in this
+// package agrees with), not guessed from Status — a member can be Active with
+// no snapshot yet, or briefly Active-but-unentitled between reconcile passes.
 func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidate, error) {
-	manual, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByManual)
+	ctx := r.Context()
+	manual, err := s.store.ListByManagedBy(ctx, domain.ManagedByManual)
 	if err != nil {
 		return nil, err
 	}
-	wix, err := s.store.ListByManagedBy(r.Context(), domain.ManagedByWix)
+	wix, err := s.store.ListByManagedBy(ctx, domain.ManagedByWix)
+	if err != nil {
+		return nil, err
+	}
+	statuses, err := s.store.ListMemberStatus(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +124,18 @@ func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidat
 		})
 	}
 	for _, m := range wix {
-		if m.SponsorID != "" || m.Status != domain.StatusMemberSuspended {
+		if m.SponsorID != "" {
+			continue
+		}
+		// Prefer the cached snapshot's WixEntitled once one exists; a row with
+		// no snapshot yet (just linked/created, no reconcile pass since) falls
+		// back to its Status, same heuristic reconcile itself starts a new row
+		// at.
+		entitled := m.Status != domain.StatusMemberSuspended
+		if st, ok := statuses[m.ID]; ok {
+			entitled = st.WixEntitled
+		}
+		if entitled {
 			continue
 		}
 		out = append(out, linkExistingCandidate{

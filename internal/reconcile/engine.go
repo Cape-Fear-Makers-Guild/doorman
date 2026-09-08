@@ -164,14 +164,16 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	if err != nil {
 		return sum, err // can't reconcile without the source of truth
 	}
-	entitled := EntitledBuyers(orders, e.opt.Now())
-	sum.Entitled = len(entitled)
+	now := e.opt.Now()
+	idx := IndexOrders(orders, now)
+	sum.Entitled = idx.EntitledBuyerCount()
 
 	planByBuyer := planNameByBuyer(orders)
 
-	// 1. provision / reactivate everyone entitled
-	for wixID := range entitled {
-		row, err := e.store.GetByWixID(ctx, wixID)
+	// 1. provision anyone entitled with no row yet. Everyone who already has a
+	// row (however entitled) is decided below, in the unified walk.
+	for _, wixID := range idx.EntitledIDs() {
+		_, err := e.store.GetByWixID(ctx, wixID)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			// Label is enriched with the resolved Wix name after the snapshot; the
@@ -187,94 +189,62 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			}
 		case err != nil:
 			e.recordErr(&sum, "lookup failed", err, "wix_member_id", wixID)
-		case row.Status == domain.StatusMemberSuspended:
-			plan = append(plan, planAction(domain.ActionReactivate, row, "entitled again; reactivate"))
-			if apply {
-				if e.reactivate(ctx, row, &sum) {
-					sum.Reactivated++
-				}
-			}
-		default:
-			// already active and complete; ensure any partial provisioning finishes
-			if row.UnifiUserID == "" {
-				plan = append(plan, planAction(domain.ActionCompleteUnifi, row, "active but missing UniFi door user"))
-				if apply {
-					e.completeUnifi(ctx, row, &sum)
-				}
-			}
 		}
 	}
 
-	// 2. deprovision wix-managed actives no longer entitled.
-	// ListManagedActive("wix") structurally excludes manual rows (PLAN §11).
-	actives, err := e.store.ListManagedActive(ctx, domain.ManagedByWix)
+	// 2. unified cascade: every existing row's entitlement is resolved once via
+	// Resolve's own-OR-sponsor rule — replacing what used to be three separate
+	// walks (deprovision-if-unentitled, family-dependent cascade, and
+	// sponsor-fallback cascade) that each re-derived the same invariant. Manual
+	// rows are structurally excluded (PLAN §11): they carry no Wix order and
+	// never take a SponsorID, so they'd never resolve entitled and would
+	// otherwise be deprovisioned outright.
+	all, err := e.store.ListAll(ctx)
 	if err != nil {
-		e.recordErr(&sum, "list managed active failed", err)
+		e.recordErr(&sum, "list members failed", err)
 	}
-	for _, row := range actives {
-		if row.SponsorID != "" {
-			// Has a sponsor fallback (a Wix member also linked to a family plan
-			// — see LinkExistingDependent); the cascade below decides its fate
-			// from own-OR-sponsor entitlement instead of own alone.
+	byID := make(map[string]*domain.Member, len(all))
+	for _, row := range all {
+		byID[row.ID] = row
+	}
+	look := LookupIn(byID)
+	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
+	for _, row := range all {
+		if row.ManagedBy == domain.ManagedByManual {
 			continue
 		}
-		if _, ok := entitled[row.WixMemberID]; !ok {
-			plan = append(plan, planAction(domain.ActionDeprovision, row, "no longer entitled; suspend"))
-			if apply {
-				if e.deprovision(ctx, row, &sum) {
-					sum.Suspended++
-				}
-			}
-		}
-	}
-
-	// 2b. cascade dependents and sponsor-fallback members:
-	// entitled(member) := entitled(own Wix orders, if any) OR entitled(sponsor).
-	// A sponsor must be ManagedByWix (enforced at link time); a member whose
-	// sponsor row is gone or no longer Wix-managed falls back to not-entitled
-	// rather than being left orphaned-active (issue #57). Covers both
-	// ManagedByFamily dependents (no orders of their own) and ManagedByWix
-	// members that also carry a SponsorID as a fallback (LinkExistingDependent).
-	familyRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByFamily)
-	if err != nil {
-		e.recordErr(&sum, "list family dependents failed", err)
-	}
-	wixRows, err := e.store.ListByManagedBy(ctx, domain.ManagedByWix)
-	if err != nil {
-		e.recordErr(&sum, "list wix members failed", err)
-	}
-	cascadeRows := append([]*domain.Member{}, familyRows...)
-	for _, row := range wixRows {
-		if row.SponsorID != "" {
-			cascadeRows = append(cascadeRows, row)
-		}
-	}
-	for _, row := range cascadeRows {
-		sponsorEntitled := false
-		if row.SponsorID != "" {
-			if sponsor, err := e.store.GetByID(ctx, row.SponsorID); err == nil && sponsor.ManagedBy == domain.ManagedByWix {
-				_, sponsorEntitled = entitled[sponsor.WixMemberID]
-			}
-		}
-		ownEntitled := false
-		if row.ManagedBy == domain.ManagedByWix {
-			_, ownEntitled = entitled[row.WixMemberID]
-		}
-		finalEntitled := ownEntitled || sponsorEntitled
+		ent := Resolve(row, look, idx, now, endingSoon)
 		switch {
-		case finalEntitled && row.Status == domain.StatusMemberSuspended:
-			plan = append(plan, planAction(domain.ActionReactivate, row, "sponsor entitled again; reactivate"))
+		case ent.Entitled && row.Status == domain.StatusMemberSuspended:
+			reason := "entitled again; reactivate"
+			if ent.Source == SourceSponsor {
+				reason = "sponsor entitled again; reactivate"
+			}
+			plan = append(plan, planAction(domain.ActionReactivate, row, reason))
 			if apply {
 				if e.reactivate(ctx, row, &sum) {
 					sum.Reactivated++
 				}
 			}
-		case !finalEntitled && row.Status == domain.StatusMemberActive:
-			plan = append(plan, planAction(domain.ActionDeprovision, row, "sponsor no longer entitled; suspend"))
+		case !ent.Entitled && row.Status == domain.StatusMemberActive:
+			reason := "no longer entitled; suspend"
+			if row.SponsorID != "" {
+				reason = "sponsor no longer entitled; suspend"
+			}
+			plan = append(plan, planAction(domain.ActionDeprovision, row, reason))
 			if apply {
 				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
 				}
+			}
+		case ent.Entitled && ent.Source == SourceOwn && row.UnifiUserID == "":
+			// already active and complete except UniFi; ensure any partial
+			// provisioning finishes. Gated on SourceOwn: a dependent or
+			// sponsor-fallback row with no UniFi user is a missing_unifi_account
+			// problem for the operator to link, not something auto-provisioned.
+			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, "active but missing UniFi door user"))
+			if apply {
+				e.completeUnifi(ctx, row, &sum)
 			}
 		}
 	}

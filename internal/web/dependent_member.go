@@ -103,7 +103,7 @@ func (s *Server) lookupSponsor(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return memberView{}, false
 	}
-	if v.Member.ManagedBy != domain.ManagedByWix {
+	if domain.CanSponsor(v.Member) != nil {
 		http.Error(w, "only a Wix-managed member can sponsor a family dependent", http.StatusForbidden)
 		return memberView{}, false
 	}

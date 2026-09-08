@@ -60,8 +60,8 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 	if err != nil {
 		return nil, err
 	}
-	if sponsor.ManagedBy != domain.ManagedByWix {
-		return nil, fmt.Errorf("sponsor %s is not a Wix-managed member", sponsor.ID)
+	if err := domain.CanSponsor(sponsor); err != nil {
+		return nil, err
 	}
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
@@ -70,7 +70,12 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 	if err != nil {
 		return nil, fmt.Errorf("list wix orders: %w", err)
 	}
-	_, sponsorEntitled := EntitledBuyers(orders, e.opt.Now())[sponsor.WixMemberID]
+	// The dependent has no order of its own yet; its entitlement is purely
+	// the sponsor's.
+	now := e.opt.Now()
+	ent := Resolve(&domain.Member{SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily},
+		LookupOne(sponsor), IndexOrders(orders, now), now, 0)
+	sponsorEntitled := ent.Entitled
 
 	email, err := PickUsername(ctx, opt.First, opt.Last, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {

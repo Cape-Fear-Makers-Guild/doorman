@@ -50,25 +50,9 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		byWixID[m.ID] = m
 	}
 
-	// Per-buyer order status/end-date for display (WixMember only carries the
-	// resolved name/entitled bool, not the raw order fields). Same tie-break as
-	// audit.ResolveWixMembers: prefer whichever order made the buyer entitled.
-	type buyerOrder struct {
-		status   domain.OrderStatus
-		endDate  *time.Time
-		entitled bool
-	}
-	byBuyer := make(map[string]buyerOrder)
-	for _, o := range orders {
-		if o.BuyerMemberID == "" {
-			continue
-		}
-		entitled := IsEntitled(o, now)
-		prev, exists := byBuyer[o.BuyerMemberID]
-		if !exists || (entitled && !prev.entitled) {
-			byBuyer[o.BuyerMemberID] = buyerOrder{status: o.Status, endDate: o.EndDate, entitled: entitled}
-		}
-	}
+	// Per-buyer order status/end-date for display and for Resolve's own-OR-sponsor
+	// entitlement rule.
+	idx := IndexOrders(orders, now)
 
 	googleUsers, err := retry(ctx, e.log, "google.ListUsers", func() ([]*admin.User, error) {
 		return e.dir.ListUsers(ctx)
@@ -124,41 +108,48 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		byID[row.ID] = row
 	}
 
+	look := LookupIn(byID)
 	for _, row := range members {
 		st := domain.MemberStatus{MemberID: row.ID, SnapshotAt: now}
 		var problems []string
 
 		if row.ManagedBy == domain.ManagedByFamily {
 			// entitled(family member) := entitled(sponsor); a missing or
-			// non-Wix-managed sponsor is surfaced as a problem and treated as
+			// ineligible sponsor is surfaced as a problem and treated as
 			// not-entitled rather than left orphaned-active (issue #57).
-			sponsor, ok := byID[row.SponsorID]
-			if !ok || sponsor.ManagedBy != domain.ManagedByWix {
+			ent := Resolve(row, look, idx, now, endingSoon)
+			st.WixEntitled = ent.Entitled
+			if ent.SponsorMissing {
 				problems = append(problems, "sponsor_missing")
-			} else {
-				if bo, ok := byBuyer[sponsor.WixMemberID]; ok {
-					st.WixOrderStatus = string(bo.status)
-					st.WixEndDate = bo.endDate
-					st.WixEntitled = bo.entitled
-				}
-				if wm, ok := byWixID[sponsor.WixMemberID]; ok {
+			}
+			if ent.HasSponsorOrder {
+				st.WixOrderStatus = string(ent.SponsorOrder.Status)
+				st.WixEndDate = ent.SponsorOrder.EndDate
+			}
+			if ent.Sponsor != nil {
+				if wm, ok := byWixID[ent.Sponsor.WixMemberID]; ok {
 					st.WixPlanName = wm.PlanName
 				}
+			}
+			if ent.EndingSoon {
+				problems = append(problems, "wix_ending_soon")
 			}
 			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
 				problems = append(problems, "unentitled_still_active")
 			}
 		} else if row.WixMemberID != "" {
-			if bo, ok := byBuyer[row.WixMemberID]; ok {
+			// entitled(member) := entitled(own orders) OR entitled(sponsor) — a
+			// Wix-managed row can carry a SponsorID as a fallback too (see
+			// LinkExistingDependent). WixOrderStatus/WixEndDate/WixPlanName stay
+			// this member's own regardless of which side entitles — so the
+			// dashboard still shows their own (possibly lapsed) Wix history, not
+			// the sponsor's.
+			ent := Resolve(row, look, idx, now, endingSoon)
+			st.WixEntitled = ent.Entitled
+			if ent.HasOwn {
 				matchedWixID[row.WixMemberID] = true
-				st.WixOrderStatus = string(bo.status)
-				st.WixEndDate = bo.endDate
-				st.WixEntitled = bo.entitled
-				if bo.entitled && bo.status == domain.StatusCanceled && bo.endDate != nil {
-					if d := time.Until(*bo.endDate); d > 0 && d <= endingSoon {
-						problems = append(problems, "wix_ending_soon")
-					}
-				}
+				st.WixOrderStatus = string(ent.Own.Status)
+				st.WixEndDate = ent.Own.EndDate
 			}
 			if wm, ok := byWixID[row.WixMemberID]; ok {
 				st.WixPlanName = wm.PlanName
@@ -172,17 +163,8 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 					}
 				}
 			}
-			// Own order lapsed: fall back to the sponsor's entitlement, same
-			// rule as a ManagedByFamily dependent (LinkExistingDependent).
-			// WixOrderStatus/WixEndDate/WixPlanName stay this member's own —
-			// only the entitled flag picks up the fallback — so the dashboard
-			// still shows their own (lapsed) Wix history, not the sponsor's.
-			if !st.WixEntitled && row.SponsorID != "" {
-				if sponsor, ok := byID[row.SponsorID]; ok && sponsor.ManagedBy == domain.ManagedByWix {
-					if bo, ok := byBuyer[sponsor.WixMemberID]; ok && bo.entitled {
-						st.WixEntitled = true
-					}
-				}
+			if ent.EndingSoon {
+				problems = append(problems, "wix_ending_soon")
 			}
 			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
 				problems = append(problems, "unentitled_still_active")
@@ -244,7 +226,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				Email: m.Email, Detail: m.PlanName, ExternalID: m.ID,
 				FirstName: m.FirstName, LastName: m.LastName, SnapshotAt: now,
 			})
-		} else if bo, ok := byBuyer[m.ID]; ok && bo.status == domain.StatusCanceled {
+		} else if bo, ok := idx.For(m.ID); ok && bo.Status == domain.StatusCanceled {
 			unmatched = append(unmatched, domain.UnmatchedEntry{
 				Source: "wix", Problem: "wix_canceled_unlinked", Label: m.Name,
 				Email: m.Email, Detail: m.PlanName, ExternalID: m.ID,
