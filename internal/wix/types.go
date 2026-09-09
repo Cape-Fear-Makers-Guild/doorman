@@ -23,11 +23,17 @@ type ordersResponse struct {
 }
 
 type wixOrder struct {
-	ID       string  `json:"id"`
-	Status   string  `json:"status"`
-	EndDate  *string `json:"endDate"` // RFC3339; absent/null = open-ended
-	PlanName string  `json:"planName"`
-	Buyer    struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// SubscriptionID is the id of the related Wix subscription — distinct from
+	// ID (the order/billing-cycle record) per Wix's own Order Object docs
+	// ("every pricing plan order corresponds to a Wix subscription"). It's
+	// what manage.wix.com's dashboard actually keys its per-subscription URL
+	// on (issue #64's Wix deep link), not the order id.
+	SubscriptionID string  `json:"subscriptionId"`
+	EndDate        *string `json:"endDate"` // RFC3339; absent/null = open-ended
+	PlanName       string  `json:"planName"`
+	Buyer          struct {
 		MemberID string `json:"memberId"`
 	} `json:"buyer"`
 }

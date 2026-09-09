@@ -34,6 +34,9 @@ templ (s *Server) MemberPage(v memberView) {
 				<th>Wix</th>
 				<td>
 					@badge(wixBadge(v))
+					if href := s.links().wixURL(v.Status.WixSubscriptionID); href != "" {
+						<a class="rowlink" href={ templ.URL(href) } target="_blank" rel="noopener noreferrer">open in Wix ↗</a>
+					}
 					if v.Status.WixEndDate != nil {
 						<span class="muted">(ends { v.Status.WixEndDate.Local().Format("2006-01-02") })</span>
 					}
@@ -44,6 +47,9 @@ templ (s *Server) MemberPage(v memberView) {
 				<th>UniFi</th>
 				<td>
 					@badge(unifiBadge(v))
+					if href := s.links().unifiURL(v.Member); href != "" {
+						<a class="rowlink" href={ templ.URL(href) } target="_blank" rel="noopener noreferrer">open in UniFi Access ↗</a>
+					}
 					if v.Status.UnifiExists {
 						<span class="muted">
 							— PIN:{ strconv.FormatBool(v.Status.UnifiHasPIN) }

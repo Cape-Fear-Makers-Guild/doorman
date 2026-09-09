@@ -5,6 +5,7 @@ package web
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -209,7 +210,7 @@ type linkFailure struct {
 
 // linkSide is one system's entry in a proposal row, flattened for rendering.
 type linkSide struct {
-	System string // "Wix" | "Google" | "UniFi"
+	System string // "Wix" | "Google" | "UniFi" | "Sponsor"
 	Label  string
 	Email  string
 	Detail string
@@ -218,6 +219,11 @@ type linkSide struct {
 	// canceled/suspended/deactivated — as opposed to the link-confirm area's
 	// badges, which describe what confirming the link is about to do.
 	BadgeClass, BadgeText string
+	// Href, when non-empty, makes Label a link to /members/{id} — set only for
+	// the family tier's Sponsor side, which (unlike the Wix/Google/UniFi
+	// sides) names a real doorman member row. Empty renders Label as plain
+	// text, as every other side does.
+	Href string
 }
 
 // sideStatusBadge reports the (class, text) pill for an unmatched entry's own
@@ -264,7 +270,7 @@ func linkSides(c link.Candidate) []linkSide {
 // occupies for the other two tiers, since a family candidate isn't anchored on
 // a Wix orphan at all.
 func familySides(c link.FamilyCandidate) []linkSide {
-	sides := []linkSide{{System: "Sponsor", Label: c.SponsorName, Found: true}}
+	sides := []linkSide{{System: "Sponsor", Label: c.SponsorName, Found: true, Href: "/members/" + c.SponsorID}}
 	if c.Google != nil {
 		g := linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true}
 		g.BadgeClass, g.BadgeText = sideStatusBadge(*c.Google)
@@ -517,6 +523,34 @@ func dependentStatusBadge(status string) (class, text string) {
 		return "ok", "active"
 	}
 	return "bad", "suspended"
+}
+
+// auditView pairs an audit_log row with the member it targets, when that's
+// knowable, for the audit page's Detail-cell link.
+type auditView struct {
+	Entry    domain.AuditEntry
+	MemberID string // "" when the row doesn't target a still-existing member
+}
+
+// auditViews wraps entries for rendering, linking TargetID to /members/{id}
+// only for actions that actually record a member id there. That's every
+// "member.*" action (member.create, member.deprovision, …) — but NOT
+// "link.apply"/"link.apply_bulk", whose TargetID is a Wix external id for the
+// email/name tiers (a member.SponsorID only for the family tier, which
+// doesn't get a "member." prefix either) — so prefix-matching those would
+// build a link to a Wix id, not a member id. memberIDs additionally guards
+// against a "member.*" row whose target has since been deleted
+// (member.delete's own row, most obviously).
+func auditViews(entries []domain.AuditEntry, memberIDs map[string]bool) []auditView {
+	out := make([]auditView, len(entries))
+	for i, e := range entries {
+		v := auditView{Entry: e}
+		if strings.HasPrefix(e.Action, "member.") && memberIDs[e.TargetID] {
+			v.MemberID = e.TargetID
+		}
+		out[i] = v
+	}
+	return out
 }
 
 // statusView adapts the plan page's member-id-keyed status cache into the

@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -348,6 +349,146 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown member id: status = %d, want 404", resp2.StatusCode)
+	}
+}
+
+// TestPlanPageLinksActionsToMemberDetail covers issue #64: a pending action
+// tied to an existing member is a link to /members/{id}; a provision action
+// (no row yet, so no MemberID) renders its label as plain text instead of a
+// link to nowhere.
+func TestPlanPageLinksActionsToMemberDetail(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	member := &domain.Member{FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	if err := st.Upsert(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{StartedAt: time.Now(), DryRun: true}, []domain.PlannedAction{
+		{Type: domain.ActionDeprovision, MemberID: member.ID, Label: "Jane Smith", Reason: "unentitled"},
+		{Type: domain.ActionProvision, WixMemberID: "wix-new", Label: "New Comer", Reason: "entitled Wix member with no account yet"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req, _ := http.NewRequest("GET", ts.URL+"/plan", nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if !strings.Contains(string(body), `href="/members/`+member.ID+`"`) {
+		t.Errorf("/plan did not link the deprovision action to its member; body:\n%s", body)
+	}
+	if !strings.Contains(string(body), ">New Comer<") {
+		t.Errorf("/plan should still render a provision action's label; body:\n%s", body)
+	}
+	if strings.Contains(string(body), `href="/members/">New Comer`) {
+		t.Errorf("/plan linked a provision action with no MemberID; body:\n%s", body)
+	}
+}
+
+// TestAuditPageLinksMemberActionsOnly covers issue #64: a "member.*" audit row
+// against a still-existing member links to its detail page; a "link.apply" row
+// (whose TargetID is a Wix id, not a member id, for the tier used here) does
+// not.
+func TestAuditPageLinksMemberActionsOnly(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	member := &domain.Member{FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	if err := st.Upsert(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAuditEntry(ctx, domain.AuditEntry{Action: "member.create", TargetID: member.ID, Detail: "created manual member Jane Smith"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordAuditEntry(ctx, domain.AuditEntry{Action: "link.apply", TargetID: "wix-123", Detail: "linked Wix member Some Body"}); err != nil {
+		t.Fatal(err)
+	}
+
+	req, _ := http.NewRequest("GET", ts.URL+"/audit", nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+
+	if !strings.Contains(string(body), `href="/members/`+member.ID+`"`) {
+		t.Errorf("/audit did not link the member.create row; body:\n%s", body)
+	}
+	if strings.Contains(string(body), `href="/members/wix-123"`) {
+		t.Errorf("/audit incorrectly linked link.apply's Wix TargetID as a member; body:\n%s", body)
+	}
+}
+
+// TestMemberDetailLinksToUnifiConsoleWhenConfigured covers issue #64's
+// member-detail deep link: it renders only when both the member has a
+// UnifiUserID and the process has a UNIFI_CONSOLE_URL configured, and omits
+// it (rather than a dead link) when either is missing.
+func TestMemberDetailLinksToUnifiConsoleWhenConfigured(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+
+	withConsole := &domain.Member{FirstName: "Jane", LastName: "Smith", UnifiUserID: "uid-1", ManagedBy: domain.ManagedByManual}
+	noUnifi := &domain.Member{FirstName: "No", LastName: "Unifi", ManagedBy: domain.ManagedByManual}
+	if err := st.Upsert(ctx, withConsole); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Upsert(ctx, noUnifi); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := New(st, Config{Username: "admin", Password: "secret", UnifiConsoleURL: "https://unifi.ui.com/consoles/abc123"}, nil, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+
+	get := func(id string) string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", ts.URL+"/members/"+id, nil)
+		req.SetBasicAuth("admin", "secret")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+
+	wantHref := "href=\"https://unifi.ui.com/consoles/abc123/access/admins/users?userId=uid-1\""
+	if body := get(withConsole.ID); !strings.Contains(body, wantHref) {
+		t.Errorf("member with a UniFi account: missing console link; body:\n%s", body)
+	}
+	if body := get(noUnifi.ID); strings.Contains(body, "open in UniFi Access") {
+		t.Errorf("member with no UniFi account: should render no console link; body:\n%s", body)
+	}
+
+	// Same member, no UNIFI_CONSOLE_URL configured: the link is omitted too.
+	srvNoConsole, err := New(st, Config{Username: "admin", Password: "secret"}, nil, nil)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tsNoConsole := httptest.NewServer(srvNoConsole.Handler())
+	t.Cleanup(tsNoConsole.Close)
+	req, _ := http.NewRequest("GET", tsNoConsole.URL+"/members/"+withConsole.ID, nil)
+	req.SetBasicAuth("admin", "secret")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(body), "open in UniFi Access") {
+		t.Errorf("no UNIFI_CONSOLE_URL configured: should render no console link; body:\n%s", body)
 	}
 }
 

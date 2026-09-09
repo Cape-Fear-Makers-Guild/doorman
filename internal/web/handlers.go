@@ -277,7 +277,16 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, s.AuditPage(entries))
+	members, err := s.store.ListAll(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	memberIDs := make(map[string]bool, len(members))
+	for _, m := range members {
+		memberIDs[m.ID] = true
+	}
+	s.render(w, r, s.AuditPage(auditViews(entries, memberIDs)))
 }
 
 func (s *Server) handlePlanPanel(w http.ResponseWriter, r *http.Request) {

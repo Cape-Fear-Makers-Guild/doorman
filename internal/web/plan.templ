@@ -165,7 +165,13 @@ templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberSt
 				<tbody>
 					for _, a := range g.Actions {
 						<tr>
-							<td>{ a.Label }</td>
+							<td>
+								if a.MemberID != "" {
+									<a class="rowlink" href={ templ.URL("/members/" + a.MemberID) }>{ a.Label }</a>
+								} else {
+									{ a.Label }
+								}
+							</td>
 							<td>{ a.Email }</td>
 							<td class="muted">{ a.Reason }</td>
 							if g.Type == domain.ActionDeprovision {

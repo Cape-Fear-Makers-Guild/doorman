@@ -34,7 +34,7 @@ func TestSnapshot_CleanMemberHasNoProblems(t *testing.T) {
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 	}}
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		orders: []domain.Order{{ID: "o1", SubscriptionID: "sub-1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
 		members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
@@ -59,6 +59,9 @@ func TestSnapshot_CleanMemberHasNoProblems(t *testing.T) {
 	}
 	if !got.WixEntitled || !got.GoogleExists || got.GoogleSuspended || !got.UnifiExists || !got.UnifiHasPIN {
 		t.Errorf("unexpected status: %+v", got)
+	}
+	if got.WixSubscriptionID != "sub-1" {
+		t.Errorf("WixSubscriptionID = %q, want the member's own subscription id sub-1 (issue #64 deep link)", got.WixSubscriptionID)
 	}
 }
 
@@ -109,6 +112,14 @@ func TestSnapshot_WixMemberWithSponsorFallbackShowsEntitledViaSponsor(t *testing
 		if p == "unentitled_still_active" {
 			t.Errorf("problems = %v, should not include unentitled_still_active", got.Problems)
 		}
+	}
+	// This row's own order stays empty (per the comment on
+	// TestSnapshot_WixMemberWithSponsorFallbackKeepsOwnLapsedStatus below): the
+	// entitlement rides on the sponsor's order, but WixSubscriptionID mirrors
+	// WixOrderStatus in tracking only this member's own order, which doesn't
+	// exist here — so the Wix deep link (issue #64) has nothing to link to.
+	if got.WixSubscriptionID != "" {
+		t.Errorf("WixSubscriptionID = %q, want empty — this row has no own order", got.WixSubscriptionID)
 	}
 }
 
@@ -188,7 +199,7 @@ func TestSnapshot_FamilyDependentGetsEndingSoonFromSponsorsOrder(t *testing.T) {
 	// within the 14-day default ending-soon window.
 	soon := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC).Add(3 * 24 * time.Hour)
 	w := &fakeWix{orders: []domain.Order{
-		{Status: domain.StatusCanceled, EndDate: &soon, BuyerMemberID: "wix-sponsor"},
+		{ID: "sponsor-order", SubscriptionID: "sponsor-sub", Status: domain.StatusCanceled, EndDate: &soon, BuyerMemberID: "wix-sponsor"},
 	}}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
@@ -206,6 +217,11 @@ func TestSnapshot_FamilyDependentGetsEndingSoonFromSponsorsOrder(t *testing.T) {
 	}
 	if !got.WixEntitled {
 		t.Error("WixEntitled = false, want true (sponsor still inside paid-through period)")
+	}
+	// Issue #64's Wix deep link: a family dependent has no order of its own, so
+	// it takes the sponsor's subscription id, mirroring WixOrderStatus/WixEndDate above.
+	if got.WixSubscriptionID != "sponsor-sub" {
+		t.Errorf("WixSubscriptionID = %q, want the sponsor's subscription id sponsor-sub", got.WixSubscriptionID)
 	}
 	found := false
 	for _, p := range got.Problems {

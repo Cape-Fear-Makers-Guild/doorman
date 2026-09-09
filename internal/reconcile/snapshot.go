@@ -124,6 +124,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			}
 			if ent.HasSponsorOrder {
 				st.WixOrderStatus = string(ent.SponsorOrder.Status)
+				st.WixSubscriptionID = ent.SponsorOrder.SubscriptionID
 				st.WixEndDate = ent.SponsorOrder.EndDate
 			}
 			if ent.Sponsor != nil {
@@ -149,6 +150,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			if ent.HasOwn {
 				matchedWixID[row.WixMemberID] = true
 				st.WixOrderStatus = string(ent.Own.Status)
+				st.WixSubscriptionID = ent.Own.SubscriptionID
 				st.WixEndDate = ent.Own.EndDate
 			}
 			if wm, ok := byWixID[row.WixMemberID]; ok {

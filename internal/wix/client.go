@@ -166,10 +166,11 @@ func (m Member) PersonalEmail() string {
 
 func toDomainOrder(o wixOrder) domain.Order {
 	d := domain.Order{
-		ID:            o.ID,
-		Status:        domain.OrderStatus(o.Status),
-		PlanName:      o.PlanName,
-		BuyerMemberID: o.Buyer.MemberID,
+		ID:             o.ID,
+		SubscriptionID: o.SubscriptionID,
+		Status:         domain.OrderStatus(o.Status),
+		PlanName:       o.PlanName,
+		BuyerMemberID:  o.Buyer.MemberID,
 	}
 	if o.EndDate != nil && *o.EndDate != "" {
 		if t, err := time.Parse(time.RFC3339, *o.EndDate); err == nil {

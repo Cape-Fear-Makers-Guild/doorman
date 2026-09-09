@@ -31,6 +31,15 @@ type Config struct {
 	UnifiBearerToken        string
 	UnifiBaseAccessPolicyID string
 	UnifiTLSInsecure        bool
+	// UnifiConsoleURL is the operator-facing UniFi Access console to deep-link a
+	// member's door user into from the web dashboard (e.g.
+	// https://unifi.ui.com/consoles/<console-id>, for a cloud-managed
+	// controller — a local console's own address works too). This is
+	// deliberately separate from UnifiBaseURL, which is the Access *API*
+	// endpoint (README.md's "https://<console-ip>:12445") and not something a
+	// human should be sent to. Optional: empty just omits the dashboard's
+	// "open in UniFi" link, so it's never required by HasIntegrationConfig.
+	UnifiConsoleURL string
 
 	// Service
 	StateDBPath  string
@@ -185,6 +194,7 @@ func loadRaw() (*Config, []string) {
 		UnifiBaseURL:            os.Getenv("UNIFI_BASE_URL"),
 		UnifiBearerToken:        os.Getenv("UNIFI_BEARER_TOKEN"),
 		UnifiBaseAccessPolicyID: os.Getenv("UNIFI_BASE_ACCESS_POLICY_ID"),
+		UnifiConsoleURL:         strings.TrimRight(os.Getenv("UNIFI_CONSOLE_URL"), "/"),
 		StateDBPath:             envOr("STATE_DB_PATH", "/data/doorman.db"),
 		LogLevel:                envOr("LOG_LEVEL", "info"),
 		WebAddr:                 os.Getenv("WEB_ADDR"),

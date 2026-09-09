@@ -44,6 +44,13 @@ type Config struct {
 	// Mode is the process's run mode ("viewer", "check", or "sync" — see
 	// config.Mode), shown as a badge in the header. Empty renders no badge.
 	Mode string
+	// UnifiConsoleURL is config.Config.UnifiConsoleURL, threaded through so the
+	// member detail page can deep-link a member's UniFi Access door user (see
+	// deeplink.go). Empty just omits that link.
+	UnifiConsoleURL string
+	// WixSiteID is config.Config.WixSiteID, threaded through so the member
+	// detail page can deep-link a member's Wix subscription (see deeplink.go).
+	WixSiteID string
 }
 
 // Reconciler is the reconcile surface the dashboard drives: kick off a pass
@@ -84,6 +91,12 @@ func New(st store.Store, cfg Config, reconciler Reconciler, log *slog.Logger) (*
 		log = slog.Default()
 	}
 	return &Server{store: st, cfg: cfg, reconciler: reconciler, log: log}, nil
+}
+
+// links returns the operator-console deep-link config for the member detail
+// page (see deeplink.go).
+func (s *Server) links() consoleLinks {
+	return consoleLinks{WixSiteID: s.cfg.WixSiteID, UnifiConsoleURL: s.cfg.UnifiConsoleURL}
 }
 
 // Handler returns the auth-wrapped HTTP handler.

@@ -82,19 +82,32 @@ const (
 
 // Order is a single Wix pricing-plan order. Entitlement is computed from these.
 type Order struct {
-	ID            string
-	Status        OrderStatus
-	PlanName      string
-	BuyerMemberID string
-	EndDate       *time.Time // nil = valid until canceled (lifetime / open-ended)
+	ID string
+	// SubscriptionID is the id of the Wix subscription this order belongs to —
+	// distinct from ID (see wix.wixOrder.SubscriptionID) and what
+	// manage.wix.com's dashboard actually keys its per-subscription URL on
+	// (issue #64's Wix deep link).
+	SubscriptionID string
+	Status         OrderStatus
+	PlanName       string
+	BuyerMemberID  string
+	EndDate        *time.Time // nil = valid until canceled (lifetime / open-ended)
 }
 
 // MemberStatus is the cached, cross-system live status for one member, rebuilt
 // wholesale by the reconcile engine's read-only snapshot step every pass. The web
 // dashboard reads this instead of calling Wix/Google/UniFi itself.
 type MemberStatus struct {
-	MemberID          string
-	WixOrderStatus    string // "" for manual members (no Wix order at all)
+	MemberID       string
+	WixOrderStatus string // "" for manual members (no Wix order at all)
+	// WixSubscriptionID is the Wix subscription id backing WixOrderStatus's
+	// order (a family row's sponsor order when WixEntitled rides on a
+	// sponsor) — "" for manual members and anyone with no order at all. It
+	// powers the member detail page's "open in Wix" deep link (issue #64):
+	// manage.wix.com's per-subscription URL is keyed on this id, which is
+	// distinct from both WixMemberID and the order's own id (see
+	// wix.wixOrder.SubscriptionID).
+	WixSubscriptionID string
 	WixPlanName       string
 	WixEndDate        *time.Time
 	WixEntitled       bool

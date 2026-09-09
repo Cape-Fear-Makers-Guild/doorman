@@ -198,6 +198,7 @@ func seed(dbPath, fixturePath string) error {
 		statuses = append(statuses, domain.MemberStatus{
 			MemberID:          m.ID,
 			WixOrderStatus:    wixStatus,
+			WixSubscriptionID: "sub-" + u.ID[len(u.ID)-4:],
 			WixPlanName:       m.PlanName,
 			WixEndDate:        endDate,
 			WixEntitled:       entitled,

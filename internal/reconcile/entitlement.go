@@ -56,10 +56,15 @@ func EntitledBuyers(orders []domain.Order, now time.Time) map[string]struct{} {
 // since the raw order status alone (e.g. CANCELED) doesn't say whether the
 // member is still inside the paid-through period.
 type BuyerOrder struct {
-	Status   domain.OrderStatus
-	PlanName string
-	EndDate  *time.Time
-	Entitled bool
+	// SubscriptionID is the Wix subscription id backing this order — see
+	// domain.Order.SubscriptionID. Named for the subscription, not the order,
+	// because that's the id manage.wix.com's dashboard actually deep-links on
+	// (issue #64) — the order's own id (domain.Order.ID) isn't used anywhere.
+	SubscriptionID string
+	Status         domain.OrderStatus
+	PlanName       string
+	EndDate        *time.Time
+	Entitled       bool
 }
 
 // Orders is one reconcile pass's Wix orders, indexed by buyer. Building it
@@ -83,7 +88,8 @@ func IndexOrders(orders []domain.Order, now time.Time) Orders {
 		prev, exists := byBuyer[o.BuyerMemberID]
 		if !exists || (entitled && !prev.Entitled) {
 			byBuyer[o.BuyerMemberID] = BuyerOrder{
-				Status: o.Status, PlanName: o.PlanName, EndDate: o.EndDate, Entitled: entitled,
+				SubscriptionID: o.SubscriptionID, Status: o.Status, PlanName: o.PlanName,
+				EndDate: o.EndDate, Entitled: entitled,
 			}
 		}
 	}

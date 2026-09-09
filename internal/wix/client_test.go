@@ -45,7 +45,7 @@ func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 			page++
 			w.Write([]byte(`{
 				"orders":[
-					{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"},"planName":"Maker"},
+					{"id":"o1","subscriptionId":"sub-1","status":"ACTIVE","buyer":{"memberId":"m1"},"planName":"Maker"},
 					{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"},"planName":"Maker"}
 				],
 				"pagingMetadata":{"count":2,"total":3,"hasNext":true,"cursors":{"next":"cursor-abc"}}
@@ -69,6 +69,12 @@ func TestListEntitlementOrders_RequestShapeAndPaging(t *testing.T) {
 	}
 	if orders[0].Status != domain.StatusActive || orders[0].BuyerMemberID != "m1" {
 		t.Errorf("order[0] decoded wrong: %+v", orders[0])
+	}
+	// subscriptionId is distinct from id (issue #64's Wix deep link is keyed on
+	// it, not on the order's own id) — assert it decodes into its own field
+	// rather than getting confused with/overwritten by ID.
+	if orders[0].SubscriptionID != "sub-1" || orders[0].ID != "o1" {
+		t.Errorf("order[0] SubscriptionID/ID = %q/%q, want sub-1/o1", orders[0].SubscriptionID, orders[0].ID)
 	}
 	if orders[1].EndDate == nil {
 		t.Errorf("canceled order should have an end date")

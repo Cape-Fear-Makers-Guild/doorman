@@ -19,7 +19,8 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS",
-		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "STATE_DB_PATH", "LOG_LEVEL") {
+		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE",
+		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL") {
 		t.Setenv(k, "")
 	}
 }
@@ -243,5 +244,34 @@ func TestWebDefaults(t *testing.T) {
 	}
 	if cfg.WebEndingSoonDays != 14 {
 		t.Errorf("WebEndingSoonDays default = %d, want 14", cfg.WebEndingSoonDays)
+	}
+	if cfg.UnifiConsoleURL != "" {
+		t.Errorf("UnifiConsoleURL default = %q, want empty (optional, not required)", cfg.UnifiConsoleURL)
+	}
+}
+
+// TestUnifiConsoleURL_OptionalAndTrimmed covers issue #64's "open in UniFi
+// Access" member-detail link: UNIFI_CONSOLE_URL is never required (not part of
+// integrationVars/HasIntegrationConfig, even in check/sync mode), and a
+// trailing slash is trimmed so deeplink.go can append "/access/..." without
+// producing a doubled slash.
+func TestUnifiConsoleURL_OptionalAndTrimmed(t *testing.T) {
+	clearEnv(t)
+	setAllIntegrationVars(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+	t.Setenv("RECONCILE_MODE", "sync")
+
+	if _, err := LoadForServe(ServeFlags{}); err != nil {
+		t.Fatalf("LoadForServe with no UNIFI_CONSOLE_URL: %v", err)
+	}
+
+	t.Setenv("UNIFI_CONSOLE_URL", "https://unifi.ui.com/consoles/abc123/")
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UnifiConsoleURL != "https://unifi.ui.com/consoles/abc123" {
+		t.Errorf("UnifiConsoleURL = %q, want trailing slash trimmed", cfg.UnifiConsoleURL)
 	}
 }

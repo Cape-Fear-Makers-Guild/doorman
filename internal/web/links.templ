@@ -221,7 +221,11 @@ templ familyCards(candidates []link.FamilyCandidate, lv linksView, emptyText str
 							<div class="link-system">{ side.System }</div>
 							if side.Found {
 								<div class="link-name">
-									{ side.Label }
+									if side.Href != "" {
+										<a class="rowlink" href={ templ.URL(side.Href) }>{ side.Label }</a>
+									} else {
+										{ side.Label }
+									}
 									if side.BadgeText != "" {
 										@badge(side.BadgeClass, side.BadgeText)
 									}

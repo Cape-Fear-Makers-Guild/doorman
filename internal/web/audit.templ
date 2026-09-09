@@ -3,13 +3,9 @@
 
 package web
 
-import (
-	"github.com/cfmakers/doorman/internal/domain"
-)
-
 // AuditPage lists recent web-dashboard mutations: who did what, and when.
 // Strictly a historical record — no actions here mutate anything.
-templ (s *Server) AuditPage(entries []domain.AuditEntry) {
+templ (s *Server) AuditPage(entries []auditView) {
 	@s.layout("doorman — audit log", "audit") {
 		<h1>Audit log</h1>
 		<p class="muted">
@@ -21,12 +17,18 @@ templ (s *Server) AuditPage(entries []domain.AuditEntry) {
 				<tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
 			</thead>
 			<tbody>
-				for _, e := range entries {
+				for _, v := range entries {
 					<tr>
-						<td>{ e.At.Local().Format("2006-01-02 15:04:05") }</td>
-						<td>{ e.Actor }</td>
-						<td><code>{ e.Action }</code></td>
-						<td>{ e.Detail }</td>
+						<td>{ v.Entry.At.Local().Format("2006-01-02 15:04:05") }</td>
+						<td>{ v.Entry.Actor }</td>
+						<td><code>{ v.Entry.Action }</code></td>
+						<td>
+							{ v.Entry.Detail }
+							if v.MemberID != "" {
+								{ " " }
+								<a class="rowlink" href={ templ.URL("/members/" + v.MemberID) }>view member →</a>
+							}
+						</td>
 					</tr>
 				}
 				if len(entries) == 0 {

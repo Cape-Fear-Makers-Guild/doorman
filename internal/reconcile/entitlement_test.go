@@ -73,6 +73,27 @@ func byIDLookup(members ...*domain.Member) SponsorLookup {
 	return LookupIn(byID)
 }
 
+// TestIndexOrders_CarriesSubscriptionID covers issue #64's Wix deep link: the
+// indexed BuyerOrder keeps the subscription id (distinct from the order's own
+// id — see domain.Order.SubscriptionID), and a later, non-entitling order for
+// the same buyer doesn't clobber the id of the entitling one that's already
+// indexed (mirrors the existing Entitled tie-break in IndexOrders).
+func TestIndexOrders_CarriesSubscriptionID(t *testing.T) {
+	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
+	orders := []domain.Order{
+		{ID: "order-active", SubscriptionID: "sub-active", Status: domain.StatusActive, BuyerMemberID: "wix-1"},
+		{ID: "order-lapsed", SubscriptionID: "sub-lapsed", Status: domain.StatusEnded, BuyerMemberID: "wix-1"},
+	}
+	idx := IndexOrders(orders, now)
+	bo, ok := idx.For("wix-1")
+	if !ok {
+		t.Fatal("expected an indexed order for wix-1")
+	}
+	if bo.SubscriptionID != "sub-active" {
+		t.Errorf("SubscriptionID = %q, want the entitling order's subscription id (sub-active)", bo.SubscriptionID)
+	}
+}
+
 func TestResolve(t *testing.T) {
 	now := time.Date(2026, 6, 4, 12, 0, 0, 0, time.UTC)
 	soon := now.Add(3 * 24 * time.Hour)

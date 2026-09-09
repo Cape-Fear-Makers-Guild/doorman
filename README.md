@@ -261,7 +261,7 @@ All config comes from the environment; required values are validated at startup.
 | Env var | Req | Notes |
 |---|---|---|
 | `WIX_API_KEY` | ✅ | `Authorization` header value |
-| `WIX_SITE_ID` | ✅ | `wix-site-id` header |
+| `WIX_SITE_ID` | ✅ | `wix-site-id` header; also builds the member detail page's "open in Wix" link |
 | `GOOGLE_SA_JSON_PATH` | ✅ | path to the mounted service-account key |
 | `GOOGLE_IMPERSONATE` | ✅ | admin to impersonate (domain-wide delegation) |
 | `WORKSPACE_DOMAIN` | ✅ | e.g. `cfmakers.com` |
@@ -269,6 +269,7 @@ All config comes from the environment; required values are validated at startup.
 | `UNIFI_BEARER_TOKEN` | ✅ | UniFi Access API token |
 | `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create |
 | `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
+| `UNIFI_CONSOLE_URL` | – | the human-facing UniFi Access console, e.g. `https://unifi.ui.com/consoles/<console-id>` — distinct from `UNIFI_BASE_URL`'s API endpoint. Powers the member detail page's "open in UniFi Access" link; omitted entirely if unset. |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |
 | `POLL_INTERVAL` | – | default `10m` |
 | `RECONCILE_MODE` | – | `viewer`, `check`, or `sync` — see [Run modes](#run-modes). Default `viewer`, even with credentials set. Same as `--mode`. |

@@ -101,6 +101,43 @@ func TestLinkSides_FlagsEachSidesOwnStatus(t *testing.T) {
 	}
 }
 
+func TestFamilySides_LinksTheSponsorOnly(t *testing.T) {
+	c := link.FamilyCandidate{
+		SponsorID:   "sp1",
+		SponsorName: "Jane Doe",
+		Google:      &domain.UnmatchedEntry{Label: "jane.doe", Email: "jane@example.com"},
+		Unifi:       &domain.UnmatchedEntry{Label: "Jane Doe"},
+	}
+	sides := familySides(c)
+	for _, s := range sides {
+		if s.System == "Sponsor" {
+			if s.Href != "/members/sp1" {
+				t.Errorf("Sponsor Href = %q, want /members/sp1", s.Href)
+			}
+		} else if s.Href != "" {
+			t.Errorf("%s side has Href %q, want none — only the sponsor names a member row", s.System, s.Href)
+		}
+	}
+}
+
+func TestAuditViews_LinksOnlyMemberActionsAgainstLiveMembers(t *testing.T) {
+	memberIDs := map[string]bool{"m1": true}
+	entries := []domain.AuditEntry{
+		{Action: "member.create", TargetID: "m1"},      // still exists → linked
+		{Action: "member.delete", TargetID: "m1-gone"}, // deleted → no link
+		{Action: "link.apply", TargetID: "wix-123"},    // TargetID is a Wix id, not a member id
+		{Action: "link.apply", TargetID: "m1"},         // family tier: TargetID happens to be a member id, but action isn't "member.*"
+		{Action: "plan.reconcile", TargetID: ""},
+	}
+	got := auditViews(entries, memberIDs)
+	want := []string{"m1", "", "", "", ""}
+	for i, v := range got {
+		if v.MemberID != want[i] {
+			t.Errorf("entry %d (%s, target %q): MemberID = %q, want %q", i, entries[i].Action, entries[i].TargetID, v.MemberID, want[i])
+		}
+	}
+}
+
 func TestBadge_EscapesUntrustedText(t *testing.T) {
 	// wixBadge/googleBadge/unifiBadge can hand the badge component
 	// attacker-controlled text (e.g. a raw Wix order status) — templ must

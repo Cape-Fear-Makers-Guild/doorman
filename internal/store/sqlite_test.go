@@ -401,6 +401,49 @@ func TestSQLite_UnmatchedEntriesRoundTrip(t *testing.T) {
 	}
 }
 
+// TestSQLite_MemberStatusRoundTrip covers the member_status snapshot cache,
+// including WixSubscriptionID (issue #64's Wix deep link — added in
+// migration 010_wix_subscription_id.sql), which no other test round-trips
+// through SQLite.
+func TestSQLite_MemberStatusRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	m := &domain.Member{WixMemberID: "wix-1", FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	end := now.Add(30 * 24 * time.Hour)
+	want := domain.MemberStatus{
+		MemberID: m.ID, WixOrderStatus: "ACTIVE", WixSubscriptionID: "sub-123", WixPlanName: "Maker",
+		WixEndDate: &end, WixEntitled: true, GoogleExists: true, UnifiExists: true,
+		UnifiStatus: "ACTIVE", UnifiHasPIN: true, Problems: []string{"wix_ending_soon"}, SnapshotAt: now,
+	}
+	if err := s.SaveSnapshot(ctx, []domain.MemberStatus{want}, nil); err != nil {
+		t.Fatalf("SaveSnapshot: %v", err)
+	}
+
+	got, err := s.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatalf("ListMemberStatus: %v", err)
+	}
+	st, ok := got[m.ID]
+	if !ok {
+		t.Fatal("no status for the member")
+	}
+	if st.WixSubscriptionID != "sub-123" {
+		t.Errorf("WixSubscriptionID = %q, want sub-123", st.WixSubscriptionID)
+	}
+	if st.WixOrderStatus != want.WixOrderStatus || st.WixPlanName != want.WixPlanName || !st.WixEntitled {
+		t.Errorf("round trip = %+v, want %+v", st, want)
+	}
+	if st.WixEndDate == nil || !st.WixEndDate.Equal(end) {
+		t.Errorf("WixEndDate = %v, want %v", st.WixEndDate, end)
+	}
+}
+
 func TestSQLite_RecordAndListAuditEntries(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

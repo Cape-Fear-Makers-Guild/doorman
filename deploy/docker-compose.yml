@@ -17,6 +17,11 @@ services:
       GOOGLE_SA_JSON_PATH: /secrets/sa.json
       UNIFI_BASE_URL: ${UNIFI_BASE_URL:?set UNIFI_BASE_URL}
       UNIFI_TLS_INSECURE: "true" # self-signed console cert; prefer pinning a CA later
+      # Human-facing UniFi Access console (distinct from UNIFI_BASE_URL's API
+      # endpoint above) — powers the member detail page's "open in UniFi
+      # Access" link. Optional: omit to leave that link off. Set via .env,
+      # e.g. UNIFI_CONSOLE_URL=https://unifi.ui.com/consoles/<console-id>.
+      UNIFI_CONSOLE_URL: ${UNIFI_CONSOLE_URL:-}
       STATE_DB_PATH: /data/doorman.db
       POLL_INTERVAL: 10m
       # Defaults to viewer (matching doorman serve's own default) so a plain

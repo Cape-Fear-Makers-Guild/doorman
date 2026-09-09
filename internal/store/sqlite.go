@@ -241,12 +241,12 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 	}
 	for _, st := range statuses {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO member_status (member_id, wix_order_status, wix_plan_name, wix_end_date,
+			INSERT INTO member_status (member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 				wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
 				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		`,
-			st.MemberID, st.WixOrderStatus, st.WixPlanName, nullableTime(st.WixEndDate),
+			st.MemberID, st.WixOrderStatus, st.WixSubscriptionID, st.WixPlanName, nullableTime(st.WixEndDate),
 			boolToInt(st.WixEntitled), boolToInt(st.GoogleExists), boolToInt(st.GoogleSuspended),
 			boolToInt(st.UnifiExists), st.UnifiStatus,
 			boolToInt(st.UnifiHasPIN), boolToInt(st.UnifiHasNFC), boolToInt(st.UnifiHasTouchPass), boolToInt(st.UnifiHasPolicy),
@@ -273,7 +273,7 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 	return tx.Commit()
 }
 
-const memberStatusColumns = `member_id, wix_order_status, wix_plan_name, wix_end_date,
+const memberStatusColumns = `member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 	wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
 	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at`
 
@@ -296,7 +296,7 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 			hasPolicy                int
 			problems, snapshotAt     string
 		)
-		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixPlanName, &endDate,
+		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixSubscriptionID, &st.WixPlanName, &endDate,
 			&entitled, &googleExists, &googleSuspended, &unifiExists, &st.UnifiStatus,
 			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &problems, &snapshotAt,
 		); err != nil {
