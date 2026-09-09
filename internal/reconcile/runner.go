@@ -93,125 +93,40 @@ func (r *Runner) Wait(waitCtx context.Context) {
 	}
 }
 
-// Running reports whether a pass is in flight right now.
-func (r *Runner) Running() bool { return r.busy.Load() }
-
-// ApplyEnabled reports whether this process may mutate Google/UniFi via the
-// periodic/triggered reconcile loop.
-func (r *Runner) ApplyEnabled() bool { return r.apply }
-
-// LinkApplyEnabled reports whether the /links page may mutate UniFi (correcting
-// a door user's email as part of confirming a name-matched link).
-func (r *Runner) LinkApplyEnabled() bool { return r.linksApply }
-
-// Link applies a confirmed account link, serialized against reconcile passes by
-// the same lock so it can never interleave with one (a pass mid-flight could
-// otherwise plan a duplicate provision from a snapshot the link just invalidated).
-// Unlike Trigger it is synchronous: the caller wants the result. It fails fast
-// rather than queueing behind an in-flight pass, which could easily outlast the
-// HTTP request that asked for it.
-func (r *Runner) Link(ctx context.Context, req domain.LinkRequest) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.LinkAccounts(ctx, req, r.linksApply)
+// Status is the Runner's observable state, read by the dashboard to decide
+// what to show and which write actions to allow.
+type Status struct {
+	// Running reports whether the runner's lock is held right now — by a
+	// reconcile pass or by an in-flight Do.
+	Running bool
+	// ApplyEnabled reports whether this process may mutate Google/UniFi via
+	// the periodic/triggered reconcile loop.
+	ApplyEnabled bool
+	// LinkApplyEnabled reports whether the /links page may mutate UniFi
+	// (correcting a door user's email as part of confirming a name-matched
+	// link). Independent of ApplyEnabled.
+	LinkApplyEnabled bool
 }
 
-// LinkFamily applies a confirmed family-dependent link (see /links' family
-// tier), serialized against reconcile passes the same way Link is. It never
-// mutates UniFi/Google, so it isn't gated by linksApply.
-func (r *Runner) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.LinkFamily(ctx, req)
+// Status reports the runner's current state.
+func (r *Runner) Status() Status {
+	return Status{Running: r.busy.Load(), ApplyEnabled: r.apply, LinkApplyEnabled: r.linksApply}
 }
 
-// LinkExistingDependent converts an existing manual member into a family
-// dependent of the given Wix sponsor (see /members/{id}/link-existing),
-// serialized against reconcile passes the same way Link is.
-func (r *Runner) LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error) {
+// Do runs one engine mutation (see Op and its constructors), serialized
+// against reconcile passes and every other Do/Link call by the same lock (a
+// pass mid-flight could otherwise plan a duplicate provision from a snapshot
+// the mutation just invalidated). It fails fast with ErrBusy rather than
+// queueing behind an in-flight pass, which could easily outlast the HTTP
+// request that asked for it. Returns a nil member for ops that produce no row.
+func (r *Runner) Do(ctx context.Context, op Op) (*domain.Member, error) {
 	if !r.mu.TryLock() {
-		return nil, ErrLinkBusy
+		return nil, ErrBusy
 	}
+	r.busy.Store(true)
+	defer r.busy.Store(false)
 	defer r.mu.Unlock()
-	return r.engine.LinkExistingDependent(ctx, sponsorID, memberID)
-}
-
-// CreateManualMember provisions a new manual member (see /members/new),
-// serialized against reconcile passes the same way Link is.
-func (r *Runner) CreateManualMember(ctx context.Context, opt ManualOptions) (*domain.Member, error) {
-	if !r.mu.TryLock() {
-		return nil, ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.ProvisionManual(ctx, opt)
-}
-
-// CreateFamilyDependent provisions a new family-plan dependent under a Wix
-// sponsor (see /members/{id}/new-dependent), serialized against reconcile
-// passes the same way Link/CreateManualMember are.
-func (r *Runner) CreateFamilyDependent(ctx context.Context, opt DependentOptions) (*domain.Member, error) {
-	if !r.mu.TryLock() {
-		return nil, ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.ProvisionDependent(ctx, opt)
-}
-
-// UpdateManualMember edits a manual member's name/personal email (see
-// /members/{id}/edit), serialized against reconcile passes the same way Link is.
-func (r *Runner) UpdateManualMember(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {
-	if !r.mu.TryLock() {
-		return nil, ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.UpdateManual(ctx, id, opt)
-}
-
-// DeprovisionManualMember suspends a manual member's Google/UniFi access
-// without deleting their row, serialized against reconcile passes the same
-// way Link is.
-func (r *Runner) DeprovisionManualMember(ctx context.Context, id string) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.DeprovisionManual(ctx, id)
-}
-
-// ReactivateManualMember restores a deprovisioned manual member's
-// Google/UniFi access, serialized against reconcile passes the same way Link is.
-func (r *Runner) ReactivateManualMember(ctx context.Context, id string) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.ReactivateManual(ctx, id)
-}
-
-// DeleteManualMember permanently removes a manual member's row (without
-// touching Google/UniFi), serialized against reconcile passes the same way
-// Link is.
-func (r *Runner) DeleteManualMember(ctx context.Context, id string) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.DeleteManual(ctx, id)
-}
-
-// ResendWelcome resets a member's Google password and re-sends the welcome
-// email on demand (any managed_by), serialized against reconcile passes the
-// same way Link is.
-func (r *Runner) ResendWelcome(ctx context.Context, id string) error {
-	if !r.mu.TryLock() {
-		return ErrLinkBusy
-	}
-	defer r.mu.Unlock()
-	return r.engine.ResendWelcome(ctx, id)
+	return op.run(ctx, r.engine, r.linksApply)
 }
 
 // Diagnose runs the read-only connectivity probes for the Diagnostics page. It

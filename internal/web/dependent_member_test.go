@@ -115,7 +115,7 @@ func TestHandleCreateFamilyDependent_ValidationError(t *testing.T) {
 }
 
 func TestHandleCreateFamilyDependent_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{dependentErr: reconcile.ErrLinkBusy}
+	fr := &fakeReconciler{dependentErr: reconcile.ErrBusy}
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 

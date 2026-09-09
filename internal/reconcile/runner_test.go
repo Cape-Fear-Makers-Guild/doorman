@@ -27,13 +27,13 @@ func newRunnerTestEngine(st store.Store) *Engine {
 
 func TestRunner_RunSyncRuns(t *testing.T) {
 	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true, true)
-	if r.Running() {
+	if r.Status().Running {
 		t.Fatal("runner should be idle before any run")
 	}
 	if _, err := r.RunSync(context.Background(), true); err != nil {
 		t.Fatalf("RunSync: %v", err)
 	}
-	if r.Running() {
+	if r.Status().Running {
 		t.Error("runner should be idle after RunSync returns")
 	}
 }
@@ -157,7 +157,7 @@ func waitIdle(t *testing.T, r *Runner) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !r.Running() {
+		if !r.Status().Running {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -165,55 +165,46 @@ func waitIdle(t *testing.T, r *Runner) {
 	t.Fatal("runner still running after 2s")
 }
 
-func TestRunnerLinkFailsFastDuringAPass(t *testing.T) {
-	st := store.NewMemory()
-	r := NewRunner(newRunnerTestEngine(st), discardLogger(), context.Background(), true, true)
-
-	r.mu.Lock() // stand in for a pass holding the lock
-	err := r.Link(context.Background(), domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"})
-	r.mu.Unlock()
-	if !errors.Is(err, ErrLinkBusy) {
-		t.Fatalf("err = %v, want ErrLinkBusy", err)
-	}
-
-	// Once the pass is done the same link goes through.
-	if err := r.Link(context.Background(), domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"}); err != nil {
-		t.Fatalf("Link after the pass: %v", err)
-	}
-	if _, err := st.GetByWixID(context.Background(), "wix-1"); err != nil {
-		t.Errorf("member row not written: %v", err)
-	}
-}
-
-func TestRunnerCreateFamilyDependentFailsFastDuringAPass(t *testing.T) {
-	st := store.NewMemory()
-	sp := sponsorRow(t, context.Background(), st, "wix-1", domain.StatusMemberActive)
-	r := NewRunner(newRunnerTestEngine(st), discardLogger(), context.Background(), true, true)
-
-	r.mu.Lock() // stand in for a pass holding the lock
-	_, err := r.CreateFamilyDependent(context.Background(), DependentOptions{
-		SponsorID: sp.ID, First: "Kid", Last: "Doe",
-	})
-	r.mu.Unlock()
-	if !errors.Is(err, ErrLinkBusy) {
-		t.Fatalf("err = %v, want ErrLinkBusy", err)
-	}
-
-	// Once the pass is done the same request goes through.
-	dep, err := r.CreateFamilyDependent(context.Background(), DependentOptions{
-		SponsorID: sp.ID, First: "Kid", Last: "Doe",
-	})
-	if err != nil {
-		t.Fatalf("CreateFamilyDependent after the pass: %v", err)
-	}
-	if _, err := st.GetByID(context.Background(), dep.ID); err != nil {
-		t.Errorf("dependent row not written: %v", err)
-	}
-}
-
-func TestRunnerLinkExistingDependentFailsFastDuringAPass(t *testing.T) {
-	st := store.NewMemory()
+// TestRunnerDoReportsRunning confirms Do sets busy for its own duration, not
+// just for RunSync/Trigger — Status().Running must be true for the whole time
+// a Do call (e.g. a member create) is in flight, not just during a reconcile
+// pass, so callers like /links/apply see contention instead of racing ahead.
+func TestRunnerDoReportsRunning(t *testing.T) {
 	ctx := context.Background()
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), ctx, true, true)
+
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	blocking := Op{Kind: "test.blocking", run: func(context.Context, *Engine, bool) (*domain.Member, error) {
+		close(entered)
+		<-release
+		return nil, nil
+	}}
+
+	done := make(chan struct{})
+	go func() {
+		_, _ = r.Do(ctx, blocking)
+		close(done)
+	}()
+
+	<-entered
+	if !r.Status().Running {
+		t.Error("Status().Running should be true while Do is in flight")
+	}
+	close(release)
+	<-done
+	if r.Status().Running {
+		t.Error("Status().Running should be false once Do returns")
+	}
+}
+
+// TestRunnerDoFailsFastDuringAPass exercises Do with a representative sample
+// of ops (one per return shape: error-only, and *domain.Member/error) rather
+// than one test per op — the fail-fast behavior lives entirely in Do, not in
+// any individual op.
+func TestRunnerDoFailsFastDuringAPass(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-1", domain.StatusMemberActive)
 	manual := &domain.Member{
 		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
@@ -224,19 +215,50 @@ func TestRunnerLinkExistingDependentFailsFastDuringAPass(t *testing.T) {
 	}
 	r := NewRunner(newRunnerTestEngine(st), discardLogger(), ctx, true, true)
 
-	r.mu.Lock() // stand in for a pass holding the lock
-	_, err := r.LinkExistingDependent(ctx, sp.ID, manual.ID)
-	r.mu.Unlock()
-	if !errors.Is(err, ErrLinkBusy) {
-		t.Fatalf("err = %v, want ErrLinkBusy", err)
+	cases := []struct {
+		name string
+		op   Op
+	}{
+		{"LinkAccounts", LinkAccounts(domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"})},
+		{"CreateFamilyDependent", ProvisionDependent(DependentOptions{SponsorID: sp.ID, First: "Kid", Last: "Doe"})},
+		{"LinkExistingDependent", LinkExistingDependent(sp.ID, manual.ID)},
 	}
 
-	// Once the pass is done the same request goes through.
-	row, err := r.LinkExistingDependent(ctx, sp.ID, manual.ID)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r.mu.Lock() // stand in for a pass holding the lock
+			_, err := r.Do(ctx, tc.op)
+			r.mu.Unlock()
+			if !errors.Is(err, ErrBusy) {
+				t.Fatalf("err = %v, want ErrBusy", err)
+			}
+		})
+	}
+
+	// Once the pass is done, the same ops go through.
+	if _, err := r.Do(ctx, LinkAccounts(domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"})); err != nil {
+		t.Fatalf("LinkAccounts after the pass: %v", err)
+	}
+	if _, err := st.GetByWixID(ctx, "wix-1"); err != nil {
+		t.Errorf("member row not written: %v", err)
+	}
+
+	dep, err := r.Do(ctx, ProvisionDependent(DependentOptions{SponsorID: sp.ID, First: "Kid", Last: "Doe"}))
+	if err != nil {
+		t.Fatalf("ProvisionDependent after the pass: %v", err)
+	}
+	if _, err := st.GetByID(ctx, dep.ID); err != nil {
+		t.Errorf("dependent row not written: %v", err)
+	}
+
+	row, err := r.Do(ctx, LinkExistingDependent(sp.ID, manual.ID))
 	if err != nil {
 		t.Fatalf("LinkExistingDependent after the pass: %v", err)
 	}
 	if row.ManagedBy != domain.ManagedByFamily || row.SponsorID != sp.ID {
 		t.Errorf("managed_by/sponsor_id = %q/%q, want family/%q", row.ManagedBy, row.SponsorID, sp.ID)
+	}
+	if r.Status().Running {
+		t.Error("Status().Running should be false once Do returns")
 	}
 }

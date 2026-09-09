@@ -47,51 +47,25 @@ type Config struct {
 }
 
 // Reconciler is the reconcile surface the dashboard drives: kick off a pass
-// (read-only or applying), report whether one is in flight, and apply a confirmed
-// account link. It's satisfied by *reconcile.Runner. Nil in dashboard-only mode
-// (no credentials), which hides the trigger buttons — and, since that process
-// doesn't own the state database, blocks every write.
+// (read-only or applying), report its status, run a single engine mutation
+// (see reconcile.Op and its constructors — link/create/update/deprovision/
+// reactivate/delete/resend-welcome, one per write route), and run the
+// Diagnostics page's read-only probes. It's satisfied by *reconcile.Runner.
+// Nil in dashboard-only mode (no credentials), which hides the trigger
+// buttons — and, since that process doesn't own the state database, blocks
+// every write.
 type Reconciler interface {
 	Trigger(apply bool) bool
-	Running() bool
-	// ApplyEnabled reports whether this process may mutate Google/UniFi via the
-	// periodic/triggered reconcile loop.
-	ApplyEnabled() bool
-	// LinkApplyEnabled reports whether the /links page may mutate UniFi, gating
-	// the links that need a UniFi email correction. Independent of ApplyEnabled.
-	LinkApplyEnabled() bool
-	// Link adopts pre-existing accounts into a member row (see /links).
-	Link(ctx context.Context, req domain.LinkRequest) error
-	// LinkFamily adopts pre-existing accounts into a family-managed dependent
-	// row tied to a sponsor's entitlement (see /links' family tier).
-	LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) error
-	// CreateManualMember provisions a new manual member (see /members/new).
-	CreateManualMember(ctx context.Context, opt reconcile.ManualOptions) (*domain.Member, error)
-	// CreateFamilyDependent provisions a new family-plan dependent under a Wix
-	// sponsor (see /members/{id}/new-dependent).
-	CreateFamilyDependent(ctx context.Context, opt reconcile.DependentOptions) (*domain.Member, error)
-	// LinkExistingDependent converts an already-existing manual member into a
-	// family dependent of a Wix sponsor (see /members/{id}/link-existing).
-	LinkExistingDependent(ctx context.Context, sponsorID, memberID string) (*domain.Member, error)
-	// UpdateManualMember edits a manual member's name/personal email (see
-	// /members/{id}/edit).
-	UpdateManualMember(ctx context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error)
-	// DeprovisionManualMember suspends a manual member's Google/UniFi access,
-	// leaving their row in place (see /members/{id}/deprovision).
-	DeprovisionManualMember(ctx context.Context, id string) error
-	// ReactivateManualMember restores a deprovisioned manual member's
-	// Google/UniFi access (see /members/{id}/reactivate).
-	ReactivateManualMember(ctx context.Context, id string) error
-	// DeleteManualMember permanently removes a manual member's row, without
-	// touching Google/UniFi (see /members/{id}/delete).
-	DeleteManualMember(ctx context.Context, id string) error
-	// ResendWelcome resets a member's Google password and re-sends the welcome
-	// email on demand (any managed_by — see /members/{id}/resend-welcome).
-	ResendWelcome(ctx context.Context, id string) error
+	Status() reconcile.Status
+	// Do runs one engine mutation, serialized against reconcile passes and
+	// every other Do call. Returns a nil member for ops that produce no row.
+	Do(ctx context.Context, op reconcile.Op) (*domain.Member, error)
 	// Diagnose runs the read-only connectivity probes for the Diagnostics page
 	// (see /diagnostics).
 	Diagnose(ctx context.Context) []domain.Check
 }
+
+var _ Reconciler = (*reconcile.Runner)(nil)
 
 // Server serves the dashboard.
 type Server struct {

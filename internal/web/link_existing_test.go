@@ -165,7 +165,7 @@ func TestHandleLinkExistingSubmit_ValidationError(t *testing.T) {
 }
 
 func TestHandleLinkExistingSubmit_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{linkExistingErr: reconcile.ErrLinkBusy}
+	fr := &fakeReconciler{linkExistingErr: reconcile.ErrBusy}
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	manual := seedManualMember(t, st, domain.StatusMemberActive)

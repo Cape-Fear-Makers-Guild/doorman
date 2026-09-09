@@ -70,12 +70,12 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 		s.renderStatus(w, r, http.StatusBadRequest, s.DependentFormPage(fv))
 		return
 	}
-	dependent, err := s.reconciler.CreateFamilyDependent(r.Context(), reconcile.DependentOptions{
+	dependent, err := s.reconciler.Do(r.Context(), reconcile.ProvisionDependent(reconcile.DependentOptions{
 		SponsorID: sv.Member.ID, First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
 		WithGoogle: fv.WithGoogle, WithUnifi: fv.WithUnifi,
-	})
+	}))
 	if err != nil {
-		if errors.Is(err, reconcile.ErrLinkBusy) {
+		if errors.Is(err, reconcile.ErrBusy) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}

@@ -77,7 +77,7 @@ func postForm(t *testing.T, tsURL, path string, form url.Values) (int, string) {
 
 func TestHandleLinks_RendersBothTiers(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -95,7 +95,7 @@ func TestHandleLinks_RendersBothTiers(t *testing.T) {
 
 func TestHandleLinks_FlagsCanceledWixCandidateForDeactivation(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 
 	now := time.Now()
@@ -130,7 +130,7 @@ func TestHandleLinks_FlagsCanceledWixCandidateForDeactivation(t *testing.T) {
 // no "will deactivate"/"will reactivate" badge since nothing is pending.
 func TestHandleLinks_CanceledAndAlreadySuspendedIsANoopLink(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 
 	now := time.Now()
@@ -167,7 +167,7 @@ func TestHandleLinks_CanceledAndAlreadySuspendedIsANoopLink(t *testing.T) {
 // active.
 func TestHandleLinks_DeactivatedUnifiCandidateNeedsNoApply(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(false)
+	fr.linkApply.Store(false)
 	ts, st := newTestServerWith(t, fr)
 
 	now := time.Now()
@@ -201,7 +201,7 @@ func TestHandleLinks_DeactivatedUnifiCandidateNeedsNoApply(t *testing.T) {
 func TestHandleLinks_HidesAlreadyLinkedEntries(t *testing.T) {
 	ctx := context.Background()
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -226,7 +226,7 @@ func TestHandleLinks_HidesAlreadyLinkedEntries(t *testing.T) {
 
 func TestHandleLinkApply_ForwardsTheProposal(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -252,7 +252,7 @@ func TestHandleLinkApply_ForwardsTheProposal(t *testing.T) {
 
 func TestHandleLinkApply_NameMatchCarriesTheEmailFix(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -314,7 +314,7 @@ func TestHandleLinkApply_ForbiddenWithoutReconciler(t *testing.T) {
 
 func TestHandleLinkApply_RejectsStaleAndMissingIDs(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -334,7 +334,7 @@ func TestHandleLinkApply_RejectsStaleAndMissingIDs(t *testing.T) {
 // request rather than apply promptly, so it's refused with a reason instead.
 func TestHandleLinkApply_RefusedWhileAPassRuns(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	fr.running.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
@@ -351,7 +351,7 @@ func TestHandleLinkApply_RefusedWhileAPassRuns(t *testing.T) {
 
 func TestHandleLinkApplyBulk_AppliesEveryValidSelection(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -386,7 +386,7 @@ func TestHandleLinkApplyBulk_AppliesEveryValidSelection(t *testing.T) {
 // one is reported rather than silently dropped.
 func TestHandleLinkApplyBulk_ContinuesPastAStaleID(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -435,7 +435,7 @@ func TestHandleLinkApplyBulk_SkipsNameMatchWithoutApplyMode(t *testing.T) {
 // reported per-candidate too, rather than failing the whole request.
 func TestHandleLinkApplyBulk_ReportsEngineErrorsPerCandidate(t *testing.T) {
 	fr := &fakeReconciler{linkErr: errors.New("unifi: connection refused")}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -465,7 +465,7 @@ func TestHandleLinkApplyBulk_ForbiddenWithoutReconciler(t *testing.T) {
 
 func TestHandleLinkApplyBulk_RefusedWhileAPassRuns(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	fr.running.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
@@ -482,7 +482,7 @@ func TestHandleLinkApplyBulk_RefusedWhileAPassRuns(t *testing.T) {
 
 func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedLinkable(t, st)
 
@@ -534,7 +534,7 @@ func familyCandidateIDFor(t *testing.T, st *store.Memory) string {
 
 func TestHandleLinks_RendersFamilyTier(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedFamilyMatch(t, st)
 
@@ -551,7 +551,7 @@ func TestHandleLinks_RendersFamilyTier(t *testing.T) {
 
 func TestHandleLinkApply_ConfirmsFamilyCandidate(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	sponsorID := seedFamilyMatch(t, st)
 	id := familyCandidateIDFor(t, st)
@@ -572,7 +572,7 @@ func TestHandleLinkApply_ConfirmsFamilyCandidate(t *testing.T) {
 
 func TestHandleLinkApply_StaleFamilyCandidateRejected(t *testing.T) {
 	fr := &fakeReconciler{}
-	fr.apply.Store(true)
+	fr.linkApply.Store(true)
 	ts, st := newTestServerWith(t, fr)
 	seedFamilyMatch(t, st)
 

@@ -17,9 +17,10 @@ import (
 // but the process is running read-only.
 var ErrLinkNeedsApply = errors.New("this link corrects the UniFi user's email, which needs apply mode (LINKS_APPLY=true or RECONCILE_APPLY=true)")
 
-// ErrLinkBusy is returned when a reconcile pass is in flight: the link would have
-// to wait out a pass that can run far longer than the request asking for it.
-var ErrLinkBusy = errors.New("a reconcile pass is running — try again once it finishes")
+// ErrBusy is returned by Runner.Do/Trigger when another operation (a reconcile
+// pass, or any other Do) already holds the runner's lock, rather than making
+// the caller wait out something that can run far longer than its own request.
+var ErrBusy = errors.New("another operation is in progress — try again in a moment")
 
 // LinkAccounts adopts pre-existing Google and/or UniFi accounts into the member
 // row for a Wix member, so later passes see them as already provisioned instead

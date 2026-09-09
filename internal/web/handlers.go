@@ -14,6 +14,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
+	"github.com/cfmakers/doorman/internal/reconcile"
 )
 
 // diagnosticsProbeTimeout bounds each Diagnose call so a hung upstream can't
@@ -218,11 +219,14 @@ func (s *Server) planData(r *http.Request) (planView, error) {
 		return planView{}, err
 	}
 	pv := planView{
-		Recent:       runs,
-		HasRunner:    s.reconciler != nil,
-		ApplyEnabled: s.reconciler != nil && s.reconciler.ApplyEnabled(),
-		Running:      s.reconciler != nil && s.reconciler.Running(),
-		Statuses:     statuses,
+		Recent:    runs,
+		HasRunner: s.reconciler != nil,
+		Statuses:  statuses,
+	}
+	if s.reconciler != nil {
+		status := s.reconciler.Status()
+		pv.ApplyEnabled = status.ApplyEnabled
+		pv.Running = status.Running
 	}
 	if len(runs) > 0 {
 		pv.LatestRun = &runs[0]
@@ -388,9 +392,9 @@ func (s *Server) linksData(r *http.Request) (linksView, error) {
 	if err != nil {
 		return linksView{}, err
 	}
-	lv := linksView{
-		HasRunner:    s.reconciler != nil,
-		ApplyEnabled: s.reconciler != nil && s.reconciler.LinkApplyEnabled(),
+	lv := linksView{HasRunner: s.reconciler != nil}
+	if s.reconciler != nil {
+		lv.ApplyEnabled = s.reconciler.Status().LinkApplyEnabled
 	}
 	for _, c := range candidates {
 		if c.Tier == link.TierEmail {
@@ -452,24 +456,33 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that proposal is no longer current — reload the page", http.StatusConflict)
 		return
 	}
+	status := s.reconciler.Status()
 	// A pass in flight holds the runner's lock for its whole duration, which can
 	// outlast this request — say so rather than hanging on to it.
-	if s.reconciler.Running() {
-		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
+	if status.Running {
+		http.Error(w, reconcile.ErrBusy.Error(), http.StatusConflict)
 		return
 	}
 	if found != nil {
-		if found.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
+		if found.EmailFix != nil && !status.LinkApplyEnabled {
 			http.Error(w, "this link edits the UniFi user's email, which needs apply mode", http.StatusForbidden)
 			return
 		}
-		if err := s.reconciler.Link(r.Context(), found.Request()); err != nil {
+		if _, err := s.reconciler.Do(r.Context(), reconcile.LinkAccounts(found.Request())); err != nil {
+			if errors.Is(err, reconcile.ErrBusy) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		s.recordAudit(r, "link.apply", found.Wix.ExternalID, linkCandidateDetail(found))
 	} else {
-		if err := s.reconciler.LinkFamily(r.Context(), foundFamily.Request()); err != nil {
+		if _, err := s.reconciler.Do(r.Context(), reconcile.LinkFamily(foundFamily.Request())); err != nil {
+			if errors.Is(err, reconcile.ErrBusy) {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -513,8 +526,9 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 	}
 	// Same rationale as the single-apply handler: a pass holds the lock for its
 	// whole duration, which can easily outlast this request.
-	if s.reconciler.Running() {
-		http.Error(w, "a reconcile pass is running — try again once it finishes", http.StatusConflict)
+	status := s.reconciler.Status()
+	if status.Running {
+		http.Error(w, reconcile.ErrBusy.Error(), http.StatusConflict)
 		return
 	}
 
@@ -536,13 +550,13 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 	staleCount := 0
 	for _, id := range ids {
 		if c, ok := byID[id]; ok {
-			if c.EmailFix != nil && !s.reconciler.LinkApplyEnabled() {
+			if c.EmailFix != nil && !status.LinkApplyEnabled {
 				result.Failed = append(result.Failed, linkFailure{
 					Label: c.Wix.Label, Reason: "edits the UniFi user's email, which needs apply mode",
 				})
 				continue
 			}
-			if err := s.reconciler.Link(r.Context(), c.Request()); err != nil {
+			if _, err := s.reconciler.Do(r.Context(), reconcile.LinkAccounts(c.Request())); err != nil {
 				result.Failed = append(result.Failed, linkFailure{Label: c.Wix.Label, Reason: err.Error()})
 				continue
 			}
@@ -551,7 +565,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if fc, ok := byFamilyID[id]; ok {
-			if err := s.reconciler.LinkFamily(r.Context(), fc.Request()); err != nil {
+			if _, err := s.reconciler.Do(r.Context(), reconcile.LinkFamily(fc.Request())); err != nil {
 				result.Failed = append(result.Failed, linkFailure{Label: fc.SponsorName, Reason: err.Error()})
 				continue
 			}

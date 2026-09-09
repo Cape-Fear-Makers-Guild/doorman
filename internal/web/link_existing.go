@@ -77,9 +77,9 @@ func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request
 		s.renderStatus(w, r, http.StatusBadRequest, s.LinkExistingFormPage(fv))
 		return
 	}
-	dependent, err := s.reconciler.LinkExistingDependent(r.Context(), sv.Member.ID, fv.SelectedID)
+	dependent, err := s.reconciler.Do(r.Context(), reconcile.LinkExistingDependent(sv.Member.ID, fv.SelectedID))
 	if err != nil {
-		if errors.Is(err, reconcile.ErrLinkBusy) {
+		if errors.Is(err, reconcile.ErrBusy) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}

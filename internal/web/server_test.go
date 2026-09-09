@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,27 +19,30 @@ import (
 	"github.com/cfmakers/doorman/internal/store"
 )
 
-// fakeReconciler records Trigger/Link calls and reports settable Running and
-// apply states.
+// fakeReconciler records Do/Trigger calls and reports settable Running/apply
+// states. Do dispatches on op.Kind, recording into the matching slice and
+// returning the matching injected error/result — one pair per Reconciler
+// write, mirroring the shape of reconcile.Op's constructors.
 type fakeReconciler struct {
 	mu          sync.Mutex
 	triggers    []bool
+	running     atomic.Bool
+	apply       atomic.Bool
+	linkApply   atomic.Bool
+	triggerNoop bool // when true, Trigger reports it started nothing (a pass was already in flight)
+
 	links       []domain.LinkRequest
 	linkErr     error
 	familyLinks []domain.FamilyLinkRequest
 	familyErr   error
-	running     atomic.Bool
-	apply       atomic.Bool
-	triggerNoop bool // when true, Trigger reports it started nothing (a pass was already in flight)
 
-	// manual member calls/errors — one slice/err pair per Reconciler method,
-	// mirroring the links/linkErr pattern above.
+	// manual/family member calls/errors — one slice/err pair per op kind.
 	creates         []reconcile.ManualOptions
 	createErr       error
-	createResult    *domain.Member // returned by CreateManualMember on success; a fresh Member with an ID if nil
+	createResult    *domain.Member // returned by ProvisionManual on success; a fresh Member with an ID if nil
 	dependents      []reconcile.DependentOptions
 	dependentErr    error
-	dependentResult *domain.Member // returned by CreateFamilyDependent on success; a fresh Member with an ID if nil
+	dependentResult *domain.Member // returned by ProvisionDependent on success; a fresh Member with an ID if nil
 	linkExisting    []linkExistingCall
 	linkExistingErr error
 	linkExistingRes *domain.Member // returned by LinkExistingDependent on success; a fresh Member with an ID if nil
@@ -66,30 +70,77 @@ type linkExistingCall struct {
 	MemberID  string
 }
 
-func (f *fakeReconciler) CreateManualMember(_ context.Context, opt reconcile.ManualOptions) (*domain.Member, error) {
+// Do dispatches on op.Kind. Each case records the call before checking its
+// injected error, so a test can tell "the handler rejected it" (nothing
+// recorded) from "it reached the runner and failed" (recorded, then errored).
+func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.createErr != nil {
-		return nil, f.createErr
+	switch op.Kind {
+	case reconcile.OpLinkAccounts:
+		req := op.Args.(domain.LinkRequest)
+		f.links = append(f.links, req)
+		return nil, f.linkErr
+	case reconcile.OpLinkFamily:
+		req := op.Args.(domain.FamilyLinkRequest)
+		f.familyLinks = append(f.familyLinks, req)
+		return nil, f.familyErr
+	case reconcile.OpLinkExistingDependent:
+		args := op.Args.(reconcile.LinkExistingArgs)
+		f.linkExisting = append(f.linkExisting, linkExistingCall{SponsorID: args.SponsorID, MemberID: args.MemberID})
+		if f.linkExistingErr != nil {
+			return nil, f.linkExistingErr
+		}
+		if f.linkExistingRes != nil {
+			return f.linkExistingRes, nil
+		}
+		return &domain.Member{ID: args.MemberID, SponsorID: args.SponsorID, ManagedBy: domain.ManagedByFamily}, nil
+	case reconcile.OpProvisionManual:
+		opt := op.Args.(reconcile.ManualOptions)
+		f.creates = append(f.creates, opt)
+		if f.createErr != nil {
+			return nil, f.createErr
+		}
+		if f.createResult != nil {
+			return f.createResult, nil
+		}
+		return &domain.Member{ID: "new-member-id", FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
+	case reconcile.OpProvisionDependent:
+		opt := op.Args.(reconcile.DependentOptions)
+		f.dependents = append(f.dependents, opt)
+		if f.dependentErr != nil {
+			return nil, f.dependentErr
+		}
+		if f.dependentResult != nil {
+			return f.dependentResult, nil
+		}
+		return &domain.Member{ID: "new-dependent-id", FirstName: opt.First, LastName: opt.Last, SponsorID: opt.SponsorID, PersonalEmail: opt.PersonalEmail}, nil
+	case reconcile.OpUpdateManual:
+		args := op.Args.(reconcile.UpdateManualArgs)
+		f.updates = append(f.updates, manualUpdateCall{ID: args.ID, Opt: args.Opt})
+		if f.updateErr != nil {
+			return nil, f.updateErr
+		}
+		return &domain.Member{ID: args.ID, FirstName: args.Opt.First, LastName: args.Opt.Last, PersonalEmail: args.Opt.PersonalEmail}, nil
+	case reconcile.OpDeprovisionManual:
+		id := op.Args.(string)
+		f.deprovisions = append(f.deprovisions, id)
+		return nil, f.deprovErr
+	case reconcile.OpReactivateManual:
+		id := op.Args.(string)
+		f.reactivates = append(f.reactivates, id)
+		return nil, f.reactivErr
+	case reconcile.OpDeleteManual:
+		id := op.Args.(string)
+		f.deletes = append(f.deletes, id)
+		return nil, f.deleteErr
+	case reconcile.OpResendWelcome:
+		id := op.Args.(string)
+		f.resends = append(f.resends, id)
+		return nil, f.resendErr
+	default:
+		panic(fmt.Sprintf("fakeReconciler.Do: unhandled op kind %q", op.Kind))
 	}
-	f.creates = append(f.creates, opt)
-	if f.createResult != nil {
-		return f.createResult, nil
-	}
-	return &domain.Member{ID: "new-member-id", FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
-}
-
-func (f *fakeReconciler) CreateFamilyDependent(_ context.Context, opt reconcile.DependentOptions) (*domain.Member, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.dependentErr != nil {
-		return nil, f.dependentErr
-	}
-	f.dependents = append(f.dependents, opt)
-	if f.dependentResult != nil {
-		return f.dependentResult, nil
-	}
-	return &domain.Member{ID: "new-dependent-id", FirstName: opt.First, LastName: opt.Last, SponsorID: opt.SponsorID, PersonalEmail: opt.PersonalEmail}, nil
 }
 
 func (f *fakeReconciler) dependentCalls() []reconcile.DependentOptions {
@@ -98,73 +149,10 @@ func (f *fakeReconciler) dependentCalls() []reconcile.DependentOptions {
 	return append([]reconcile.DependentOptions(nil), f.dependents...)
 }
 
-func (f *fakeReconciler) LinkExistingDependent(_ context.Context, sponsorID, memberID string) (*domain.Member, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.linkExistingErr != nil {
-		return nil, f.linkExistingErr
-	}
-	f.linkExisting = append(f.linkExisting, linkExistingCall{SponsorID: sponsorID, MemberID: memberID})
-	if f.linkExistingRes != nil {
-		return f.linkExistingRes, nil
-	}
-	return &domain.Member{ID: memberID, SponsorID: sponsorID, ManagedBy: domain.ManagedByFamily}, nil
-}
-
 func (f *fakeReconciler) linkExistingCalls() []linkExistingCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]linkExistingCall(nil), f.linkExisting...)
-}
-
-func (f *fakeReconciler) UpdateManualMember(_ context.Context, id string, opt reconcile.ManualUpdateOptions) (*domain.Member, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.updateErr != nil {
-		return nil, f.updateErr
-	}
-	f.updates = append(f.updates, manualUpdateCall{ID: id, Opt: opt})
-	return &domain.Member{ID: id, FirstName: opt.First, LastName: opt.Last, PersonalEmail: opt.PersonalEmail}, nil
-}
-
-func (f *fakeReconciler) DeprovisionManualMember(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.deprovErr != nil {
-		return f.deprovErr
-	}
-	f.deprovisions = append(f.deprovisions, id)
-	return nil
-}
-
-func (f *fakeReconciler) ReactivateManualMember(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.reactivErr != nil {
-		return f.reactivErr
-	}
-	f.reactivates = append(f.reactivates, id)
-	return nil
-}
-
-func (f *fakeReconciler) DeleteManualMember(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.deleteErr != nil {
-		return f.deleteErr
-	}
-	f.deletes = append(f.deletes, id)
-	return nil
-}
-
-func (f *fakeReconciler) ResendWelcome(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.resendErr != nil {
-		return f.resendErr
-	}
-	f.resends = append(f.resends, id)
-	return nil
 }
 
 func (f *fakeReconciler) createCalls() []reconcile.ManualOptions {
@@ -179,18 +167,28 @@ func (f *fakeReconciler) updateCalls() []manualUpdateCall {
 	return append([]manualUpdateCall(nil), f.updates...)
 }
 
-func (f *fakeReconciler) ApplyEnabled() bool { return f.apply.Load() }
-
-func (f *fakeReconciler) LinkApplyEnabled() bool { return f.apply.Load() }
-
-func (f *fakeReconciler) Link(_ context.Context, req domain.LinkRequest) error {
+func (f *fakeReconciler) deprovisionCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.linkErr != nil {
-		return f.linkErr
-	}
-	f.links = append(f.links, req)
-	return nil
+	return append([]string(nil), f.deprovisions...)
+}
+
+func (f *fakeReconciler) reactivateCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.reactivates...)
+}
+
+func (f *fakeReconciler) deleteCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deletes...)
+}
+
+func (f *fakeReconciler) resendCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.resends...)
 }
 
 func (f *fakeReconciler) linkCalls() []domain.LinkRequest {
@@ -199,20 +197,18 @@ func (f *fakeReconciler) linkCalls() []domain.LinkRequest {
 	return append([]domain.LinkRequest(nil), f.links...)
 }
 
-func (f *fakeReconciler) LinkFamily(_ context.Context, req domain.FamilyLinkRequest) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.familyErr != nil {
-		return f.familyErr
-	}
-	f.familyLinks = append(f.familyLinks, req)
-	return nil
-}
-
 func (f *fakeReconciler) familyLinkCalls() []domain.FamilyLinkRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]domain.FamilyLinkRequest(nil), f.familyLinks...)
+}
+
+func (f *fakeReconciler) Status() reconcile.Status {
+	return reconcile.Status{
+		Running:          f.running.Load(),
+		ApplyEnabled:     f.apply.Load(),
+		LinkApplyEnabled: f.linkApply.Load(),
+	}
 }
 
 func (f *fakeReconciler) Diagnose(_ context.Context) []domain.Check {
@@ -226,7 +222,6 @@ func (f *fakeReconciler) Trigger(apply bool) bool {
 	f.triggers = append(f.triggers, apply)
 	return !f.triggerNoop
 }
-func (f *fakeReconciler) Running() bool { return f.running.Load() }
 func (f *fakeReconciler) calls() []bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

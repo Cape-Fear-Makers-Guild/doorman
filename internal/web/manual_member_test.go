@@ -140,7 +140,7 @@ func TestHandleCreateManualMember_ValidationError(t *testing.T) {
 }
 
 func TestHandleCreateManualMember_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{createErr: reconcile.ErrLinkBusy}
+	fr := &fakeReconciler{createErr: reconcile.ErrBusy}
 	ts, st := newTestServerWith(t, fr)
 
 	status, _ := postForm(t, ts.URL, "/members/new", url.Values{"first": {"Jane"}, "last": {"Doe"}})
@@ -240,7 +240,7 @@ func TestHandleDeprovisionManualMember_LeavesRowInPlace(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	if calls := fr.deprovisions; len(calls) != 1 || calls[0] != m.ID {
+	if calls := fr.deprovisionCalls(); len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("deprovisions = %v, want [%s]", calls, m.ID)
 	}
 	// Deprovision doesn't touch the store row itself in this fake — that's the
@@ -261,7 +261,7 @@ func TestHandleReactivateManualMember(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	if calls := fr.reactivates; len(calls) != 1 || calls[0] != m.ID {
+	if calls := fr.reactivateCalls(); len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("reactivates = %v, want [%s]", calls, m.ID)
 	}
 	assertOneAudit(t, st, "member.reactivate", m.ID, "admin")
@@ -285,7 +285,7 @@ func TestHandleDeleteManualMember_RemovesRowAndRedirectsToList(t *testing.T) {
 	if !strings.Contains(resp.Request.URL.Path, "/members") || resp.Request.URL.Path == "/members/"+m.ID {
 		t.Errorf("expected redirect to /members, landed on %s", resp.Request.URL.Path)
 	}
-	if calls := fr.deletes; len(calls) != 1 || calls[0] != m.ID {
+	if calls := fr.deleteCalls(); len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("deletes = %v, want [%s]", calls, m.ID)
 	}
 	// DeleteManualMember is a fake here (doesn't touch st), but the handler must
@@ -303,7 +303,7 @@ func TestHandleDeleteManualMember_WorksForFamilyMember(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	if calls := fr.deletes; len(calls) != 1 || calls[0] != dep.ID {
+	if calls := fr.deleteCalls(); len(calls) != 1 || calls[0] != dep.ID {
 		t.Errorf("deletes = %v, want [%s]", calls, dep.ID)
 	}
 	assertOneAudit(t, st, "member.delete", dep.ID, "admin")
@@ -332,7 +332,7 @@ func TestHandleResendWelcomeManualMember(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
+	if calls := fr.resendCalls(); len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("resends = %v, want [%s]", calls, m.ID)
 	}
 	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
@@ -348,7 +348,7 @@ func TestHandleResendWelcomeMember_WorksForWixMember(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
-	if calls := fr.resends; len(calls) != 1 || calls[0] != m.ID {
+	if calls := fr.resendCalls(); len(calls) != 1 || calls[0] != m.ID {
 		t.Errorf("resends = %v, want [%s]", calls, m.ID)
 	}
 	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
@@ -378,7 +378,7 @@ func TestHandleManualMemberActions_RejectNonManual(t *testing.T) {
 }
 
 func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{deprovErr: reconcile.ErrLinkBusy}
+	fr := &fakeReconciler{deprovErr: reconcile.ErrBusy}
 	ts, st := newTestServerWith(t, fr)
 	m := seedManualMember(t, st, domain.StatusMemberActive)
 
@@ -390,7 +390,7 @@ func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
 }
 
 func TestHandleResendWelcomeManualMember_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{resendErr: reconcile.ErrLinkBusy}
+	fr := &fakeReconciler{resendErr: reconcile.ErrBusy}
 	ts, st := newTestServerWith(t, fr)
 	m := seedManualMember(t, st, domain.StatusMemberActive)
 
