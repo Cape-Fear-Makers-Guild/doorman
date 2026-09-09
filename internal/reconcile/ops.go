@@ -28,8 +28,11 @@ const (
 
 // Op is one engine mutation, described well enough to assert on and deferred
 // so the Runner decides when it runs (see Runner.Do). Kind and Args exist for
-// tests, audit detail and logging; run does the work. An op that produces no
-// row (e.g. delete, deprovision) returns a nil member.
+// tests, audit detail and logging; run does the work. Only LinkAccounts,
+// LinkFamily and ResendWelcome return a nil member — every other op returns
+// the row it acted on (DeleteManual returns it as it was, since the row no
+// longer exists in the store by the time run returns), so a caller can build
+// an audit label without a lookup of its own.
 type Op struct {
 	Kind OpKind
 	Args any
@@ -111,7 +114,7 @@ func UpdateManual(id string, opt ManualUpdateOptions) Op {
 func DeprovisionManual(id string) Op {
 	return Op{Kind: OpDeprovisionManual, Args: id,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
-			return nil, e.DeprovisionManual(ctx, id)
+			return e.DeprovisionManual(ctx, id)
 		}}
 }
 
@@ -120,7 +123,7 @@ func DeprovisionManual(id string) Op {
 func ReactivateManual(id string) Op {
 	return Op{Kind: OpReactivateManual, Args: id,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
-			return nil, e.ReactivateManual(ctx, id)
+			return e.ReactivateManual(ctx, id)
 		}}
 }
 
@@ -129,7 +132,7 @@ func ReactivateManual(id string) Op {
 func DeleteManual(id string) Op {
 	return Op{Kind: OpDeleteManual, Args: id,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
-			return nil, e.DeleteManual(ctx, id)
+			return e.DeleteManual(ctx, id)
 		}}
 }
 

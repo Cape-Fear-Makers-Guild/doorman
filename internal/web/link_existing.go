@@ -96,6 +96,9 @@ func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request
 // dependent — manual members, plus Wix-managed members who aren't currently
 // entitled and don't already have a sponsor fallback (e.g. someone who joined
 // individually and then canceled) — sorted by name for the form's dropdown.
+// Eligibility by managed_by (manual or Wix, not family — the same rule
+// LinkExistingDependent enforces) is domain.MutateBecomeDependent; everything
+// else here is candidate selection, not permission.
 // Currently-entitled Wix members are left off: linking is for people who need
 // the fallback, not a belt-and-suspenders on an active subscription.
 // "Currently entitled" is read from the cached snapshot's WixEntitled (the
@@ -104,11 +107,7 @@ func (s *Server) handleLinkExistingSubmit(w http.ResponseWriter, r *http.Request
 // no snapshot yet, or briefly Active-but-unentitled between reconcile passes.
 func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidate, error) {
 	ctx := r.Context()
-	manual, err := s.store.ListByManagedBy(ctx, domain.ManagedByManual)
-	if err != nil {
-		return nil, err
-	}
-	wix, err := s.store.ListByManagedBy(ctx, domain.ManagedByWix)
+	all, err := s.store.ListAll(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -116,14 +115,20 @@ func (s *Server) linkExistingCandidates(r *http.Request) ([]linkExistingCandidat
 	if err != nil {
 		return nil, err
 	}
-	out := make([]linkExistingCandidate, 0, len(manual)+len(wix))
-	for _, m := range manual {
-		out = append(out, linkExistingCandidate{
-			ID:   m.ID,
-			Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
-		})
-	}
-	for _, m := range wix {
+	out := make([]linkExistingCandidate, 0, len(all))
+	for _, m := range all {
+		if !domain.Allows(m, domain.MutateBecomeDependent) {
+			continue
+		}
+		if m.ManagedBy == domain.ManagedByManual {
+			out = append(out, linkExistingCandidate{
+				ID:   m.ID,
+				Name: strings.TrimSpace(m.FirstName + " " + m.LastName),
+			})
+			continue
+		}
+		// Wix-managed: skip a member who already has a sponsor fallback, and
+		// skip one who's currently entitled — see doc comment above.
 		if m.SponsorID != "" {
 			continue
 		}

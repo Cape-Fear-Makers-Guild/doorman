@@ -217,14 +217,12 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	if err := domain.CanSponsor(sponsor); err != nil {
 		return nil, fmt.Errorf("link family: %w", err)
 	}
-	// Manual or Wix rows only: a family dependent already rides on a different
-	// sponsor, and re-linking it here is out of scope.
 	row, err := e.lookupByID(ctx, memberID)
 	if err != nil {
 		return nil, fmt.Errorf("link family: %w", err)
 	}
-	if row.ManagedBy != domain.ManagedByManual && row.ManagedBy != domain.ManagedByWix {
-		return nil, fmt.Errorf("link family: member %s is already a family dependent", memberID)
+	if err := domain.Allow(row, domain.MutateBecomeDependent); err != nil {
+		return nil, fmt.Errorf("link family: %w", err)
 	}
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {

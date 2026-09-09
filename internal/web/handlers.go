@@ -423,7 +423,7 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 // than applied against different accounts than the operator saw.
 func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 	if s.reconciler == nil {
-		http.Error(w, "this dashboard is read-only: it doesn't own the state database", http.StatusForbidden)
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
 	id := strings.TrimSpace(r.FormValue("candidate_id"))
@@ -503,7 +503,7 @@ func (s *Server) handleLinkApply(w http.ResponseWriter, r *http.Request) {
 // re-rendered list can show which selections landed.
 func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 	if s.reconciler == nil {
-		http.Error(w, "this dashboard is read-only: it doesn't own the state database", http.StatusForbidden)
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
 		return
 	}
 	if err := r.ParseForm(); err != nil {

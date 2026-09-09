@@ -451,22 +451,14 @@ func (s *Server) MemberPage(v memberView) templ.Component {
 
 // memberActions renders the member detail page's write actions, only when
 // this process can write (v.CanWrite) — the dashboard-only (no credentials)
-// build never shows them. Resend-welcome applies to any managed_by (resetting
-// a password and re-sending an email doesn't touch status or the entitlement
-// diff, so it's safe for a Wix-managed member too) and only shows when a
-// Google account exists to reset. Edit and Delete are offered for manual AND
-// family rows — both are locally-created with a name/email to edit, and
-// nothing else offers a way to remove one. Deprovision/Reactivate stay
-// manual-only, unlike Edit/Delete: a family row's active/suspended status is
-// already driven automatically every reconcile pass by its sponsor's
-// entitlement (see the cascade in reconcile.Engine.ReconcileOnce), so a
-// manual click here would just get overridden by the next pass. Wix rows get
-// none of these: Wix status is driven by the entitlement diff, and Wix rows
-// have no local name/email to edit. Deprovision and Reactivate are mutually
-// exclusive by current status; Delete is always offered, since it's
-// independent of whether Google/UniFi access exists. Wix-managed members
-// additionally get Add family member, provisioning a brand-new dependent
-// sponsored by this member (see reconcile.Engine.ProvisionDependent).
+// build never shows them. Which actions a given row offers is decided by
+// domain.Allow (see its doc comment for the managed_by matrix this used to
+// spell out here); this template just asks it, one Mutation per action.
+// Deprovision and Reactivate are additionally mutually exclusive by current
+// status (Member.Status, not a permission the row lacks); Resend welcome
+// additionally requires v.Status.GoogleExists (a snapshot fact, not a
+// permission either) — an account has to exist before its password can be
+// reset.
 //
 // These are plain HTML forms (full-page POST + redirect), not htmx: unlike
 // the Links page's in-place swaps, each action here ends by navigating to a
@@ -495,12 +487,12 @@ func memberActions(v memberView) templ.Component {
 			templ_7745c5c3_Var23 = templ.NopComponent
 		}
 		ctx = templ.ClearChildren(ctx)
-		if v.CanWrite && (v.Status.GoogleExists || v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByWix || v.Member.ManagedBy == domain.ManagedByFamily) {
+		if v.CanWrite {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<div class=\"actions-bar\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if v.Member.ManagedBy == domain.ManagedByWix {
+			if domain.Allows(v.Member, domain.MutateSponsor) {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "<a href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -508,7 +500,7 @@ func memberActions(v memberView) templ.Component {
 				var templ_7745c5c3_Var24 templ.SafeURL
 				templ_7745c5c3_Var24, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/new-dependent"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 122, Col: 69}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 114, Col: 69}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var24))
 				if templ_7745c5c3_Err != nil {
@@ -521,7 +513,7 @@ func memberActions(v memberView) templ.Component {
 				var templ_7745c5c3_Var25 templ.SafeURL
 				templ_7745c5c3_Var25, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/link-existing"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 125, Col: 69}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 117, Col: 69}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var25))
 				if templ_7745c5c3_Err != nil {
@@ -532,7 +524,7 @@ func memberActions(v memberView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByFamily {
+			if domain.Allows(v.Member, domain.MutateEdit) {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "<a href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -540,7 +532,7 @@ func memberActions(v memberView) templ.Component {
 				var templ_7745c5c3_Var26 templ.SafeURL
 				templ_7745c5c3_Var26, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/edit"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 130, Col: 60}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 122, Col: 60}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var26))
 				if templ_7745c5c3_Err != nil {
@@ -551,7 +543,7 @@ func memberActions(v memberView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			if v.Status.GoogleExists {
+			if v.Status.GoogleExists && domain.Allows(v.Member, domain.MutateResendWelcome) {
 				templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_Buffer, templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), resendWelcomeConfirm(v.Member.FirstName+" "+v.Member.LastName)))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -563,7 +555,7 @@ func memberActions(v memberView) templ.Component {
 				var templ_7745c5c3_Var27 templ.SafeURL
 				templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/resend-welcome"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 135, Col: 89}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 127, Col: 89}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
 				if templ_7745c5c3_Err != nil {
@@ -583,7 +575,7 @@ func memberActions(v memberView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual {
+			if domain.Allows(v.Member, domain.MutateDeprovision) {
 				if v.Member.Status == domain.StatusMemberActive {
 					templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_Buffer, templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deprovisionConfirm(v.Member.FirstName+" "+v.Member.LastName)))
 					if templ_7745c5c3_Err != nil {
@@ -596,7 +588,7 @@ func memberActions(v memberView) templ.Component {
 					var templ_7745c5c3_Var29 templ.SafeURL
 					templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/deprovision"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 141, Col: 87}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 133, Col: 87}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var29))
 					if templ_7745c5c3_Err != nil {
@@ -627,7 +619,7 @@ func memberActions(v memberView) templ.Component {
 					var templ_7745c5c3_Var31 templ.SafeURL
 					templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/reactivate"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 145, Col: 86}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 137, Col: 86}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
 					if templ_7745c5c3_Err != nil {
@@ -648,7 +640,7 @@ func memberActions(v memberView) templ.Component {
 					}
 				}
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByFamily {
+			if domain.Allows(v.Member, domain.MutateDelete) {
 				templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_Buffer, templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deleteConfirm(v.Member.FirstName+" "+v.Member.LastName)))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -660,7 +652,7 @@ func memberActions(v memberView) templ.Component {
 				var templ_7745c5c3_Var33 templ.SafeURL
 				templ_7745c5c3_Var33, templ_7745c5c3_Err = templ.JoinURLErrs(templ.URL("/members/" + v.Member.ID + "/delete"))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 151, Col: 81}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/member.templ`, Line: 143, Col: 81}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var33))
 				if templ_7745c5c3_Err != nil {

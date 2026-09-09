@@ -88,11 +88,11 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 	http.Redirect(w, r, "/members/"+sv.Member.ID, http.StatusSeeOther)
 }
 
-// lookupSponsor resolves a path {id} to a memberView and validates it's
-// ManagedByWix (the only kind of member allowed to sponsor a dependent — the
-// same rule LinkFamily enforces at the engine level). Writes the appropriate
-// 404/403/500 response itself and returns ok=false when the caller should
-// stop, mirroring lookupManualMember's shape for the manual-member routes.
+// lookupSponsor resolves a path {id} to a memberView and validates that it
+// may sponsor a dependent (domain.MutateSponsor — only a Wix-managed member,
+// the same rule LinkFamily enforces at the engine level). Writes the
+// appropriate 404/403/500 response itself and returns ok=false when the
+// caller should stop.
 func (s *Server) lookupSponsor(w http.ResponseWriter, r *http.Request, id string) (sv memberView, ok bool) {
 	v, err := s.lookupMemberView(r, id)
 	if errors.Is(err, errMemberNotFound) {
@@ -103,8 +103,8 @@ func (s *Server) lookupSponsor(w http.ResponseWriter, r *http.Request, id string
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return memberView{}, false
 	}
-	if domain.CanSponsor(v.Member) != nil {
-		http.Error(w, "only a Wix-managed member can sponsor a family dependent", http.StatusForbidden)
+	if err := domain.Allow(v.Member, domain.MutateSponsor); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
 		return memberView{}, false
 	}
 	return v, true

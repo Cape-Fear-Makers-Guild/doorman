@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -108,7 +109,7 @@ func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
 	eng, dir, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
-	if err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
+	if _, err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("DeprovisionManual: %v", err)
 	}
 	if len(dir.suspended) != 1 || dir.suspended[0] != m.GoogleEmail {
@@ -129,11 +130,11 @@ func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
 func TestReactivateManual_RestoresAccess(t *testing.T) {
 	eng, dir, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
-	if err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
+	if _, err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := eng.ReactivateManual(context.Background(), m.ID); err != nil {
+	if _, err := eng.ReactivateManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("ReactivateManual: %v", err)
 	}
 	if len(dir.reactivd) != 1 || dir.reactivd[0] != m.GoogleEmail {
@@ -155,8 +156,12 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 	eng, dir, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
-	if err := eng.DeleteManual(context.Background(), m.ID); err != nil {
+	deleted, err := eng.DeleteManual(context.Background(), m.ID)
+	if err != nil {
 		t.Fatalf("DeleteManual: %v", err)
+	}
+	if deleted == nil || deleted.ID != m.ID {
+		t.Errorf("DeleteManual returned %+v, want the row it removed (id %s)", deleted, m.ID)
 	}
 	if len(dir.suspended) != 0 {
 		t.Errorf("dir.suspended = %v, want none — delete must not touch Google", dir.suspended)
@@ -164,8 +169,8 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 	if len(door.deactivated) != 0 {
 		t.Errorf("door.deactivated = %v, want none — delete must not touch UniFi", door.deactivated)
 	}
-	if _, err := st.GetByID(context.Background(), m.ID); err == nil {
-		t.Error("expected row to be gone after delete")
+	if _, err := st.GetByID(context.Background(), m.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("GetByID after delete = %v, want ErrNotFound", err)
 	}
 }
 
@@ -180,7 +185,7 @@ func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := eng.DeleteManual(context.Background(), dep.ID); err != nil {
+	if _, err := eng.DeleteManual(context.Background(), dep.ID); err != nil {
 		t.Fatalf("DeleteManual on family row: %v", err)
 	}
 	if len(dir.suspended) != 0 || len(door.deactivated) != 0 {
@@ -202,10 +207,10 @@ func TestDeprovisionReactivate_RejectFamilyMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := eng.DeprovisionManual(context.Background(), dep.ID); err == nil {
+	if _, err := eng.DeprovisionManual(context.Background(), dep.ID); err == nil {
 		t.Error("expected error deprovisioning a family row — its status is driven by the sponsor cascade instead")
 	}
-	if err := eng.ReactivateManual(context.Background(), dep.ID); err == nil {
+	if _, err := eng.ReactivateManual(context.Background(), dep.ID); err == nil {
 		t.Error("expected error reactivating a family row — its status is driven by the sponsor cascade instead")
 	}
 }
@@ -216,13 +221,13 @@ func TestDeprovisionReactivateDelete_RejectNonManual(t *testing.T) {
 	if err := st.Upsert(context.Background(), row); err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.DeprovisionManual(context.Background(), row.ID); err == nil {
+	if _, err := eng.DeprovisionManual(context.Background(), row.ID); err == nil {
 		t.Error("expected error deprovisioning a non-manual row")
 	}
-	if err := eng.ReactivateManual(context.Background(), row.ID); err == nil {
+	if _, err := eng.ReactivateManual(context.Background(), row.ID); err == nil {
 		t.Error("expected error reactivating a non-manual row")
 	}
-	if err := eng.DeleteManual(context.Background(), row.ID); err == nil {
+	if _, err := eng.DeleteManual(context.Background(), row.ID); err == nil {
 		t.Error("expected error deleting a non-manual row")
 	}
 }
@@ -270,13 +275,13 @@ func TestManualOps_UnknownID(t *testing.T) {
 	if _, err := eng.UpdateManual(context.Background(), "nope", ManualUpdateOptions{First: "A", Last: "B"}); err == nil {
 		t.Error("expected error for unknown id")
 	}
-	if err := eng.DeprovisionManual(context.Background(), "nope"); err == nil {
+	if _, err := eng.DeprovisionManual(context.Background(), "nope"); err == nil {
 		t.Error("expected error for unknown id")
 	}
-	if err := eng.ReactivateManual(context.Background(), "nope"); err == nil {
+	if _, err := eng.ReactivateManual(context.Background(), "nope"); err == nil {
 		t.Error("expected error for unknown id")
 	}
-	if err := eng.DeleteManual(context.Background(), "nope"); err == nil {
+	if _, err := eng.DeleteManual(context.Background(), "nope"); err == nil {
 		t.Error("expected error for unknown id")
 	}
 	if err := eng.ResendWelcome(context.Background(), "nope"); err == nil {

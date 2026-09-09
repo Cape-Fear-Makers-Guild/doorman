@@ -125,15 +125,24 @@ func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member,
 	case reconcile.OpDeprovisionManual:
 		id := op.Args.(string)
 		f.deprovisions = append(f.deprovisions, id)
-		return nil, f.deprovErr
+		if f.deprovErr != nil {
+			return nil, f.deprovErr
+		}
+		return &domain.Member{ID: id}, nil
 	case reconcile.OpReactivateManual:
 		id := op.Args.(string)
 		f.reactivates = append(f.reactivates, id)
-		return nil, f.reactivErr
+		if f.reactivErr != nil {
+			return nil, f.reactivErr
+		}
+		return &domain.Member{ID: id}, nil
 	case reconcile.OpDeleteManual:
 		id := op.Args.(string)
 		f.deletes = append(f.deletes, id)
-		return nil, f.deleteErr
+		if f.deleteErr != nil {
+			return nil, f.deleteErr
+		}
+		return &domain.Member{ID: id}, nil
 	case reconcile.OpResendWelcome:
 		id := op.Args.(string)
 		f.resends = append(f.resends, id)

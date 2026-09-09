@@ -5,6 +5,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -185,7 +186,11 @@ func TestHandleUpdateManualMember_Success(t *testing.T) {
 }
 
 func TestHandleEditMemberForm_RejectsNonManual(t *testing.T) {
-	fr := &fakeReconciler{}
+	// The GET form still pre-checks against the real store (see
+	// handleEditMemberForm), so a Wix row 403s before any op runs. POST no
+	// longer pre-checks — reconcile.Engine.UpdateManual enforces the rule via
+	// domain.Allow — so the fake stands in for that rejection here.
+	fr := &fakeReconciler{updateErr: fmt.Errorf("%w: member is not manually or family managed", domain.ErrNotAllowed)}
 	ts, st := newTestServerWith(t, fr)
 	m := seedWixMember(t, st)
 
@@ -310,7 +315,10 @@ func TestHandleDeleteManualMember_WorksForFamilyMember(t *testing.T) {
 }
 
 func TestHandleDeprovisionReactivateManualMember_RejectFamilyMember(t *testing.T) {
-	fr := &fakeReconciler{}
+	// Neither op is pre-checked in web anymore — reconcile.Engine enforces the
+	// manual-only rule via domain.Allow — so the fake stands in for it here.
+	notAllowed := fmt.Errorf("%w: member is not manually managed", domain.ErrNotAllowed)
+	fr := &fakeReconciler{deprovErr: notAllowed, reactivErr: notAllowed}
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	dep := seedFamilyMember(t, st, sponsor.ID, domain.StatusMemberActive)
@@ -365,7 +373,10 @@ func TestHandleResendWelcomeMember_UnknownID(t *testing.T) {
 }
 
 func TestHandleManualMemberActions_RejectNonManual(t *testing.T) {
-	fr := &fakeReconciler{}
+	// None of these are pre-checked in web anymore — reconcile.Engine enforces
+	// the managed_by rule via domain.Allow — so the fake stands in for it here.
+	notAllowed := fmt.Errorf("%w: member is not manually managed", domain.ErrNotAllowed)
+	fr := &fakeReconciler{deprovErr: notAllowed, reactivErr: notAllowed, deleteErr: notAllowed}
 	ts, st := newTestServerWith(t, fr)
 	m := seedWixMember(t, st)
 

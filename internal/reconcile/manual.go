@@ -90,7 +90,7 @@ func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOp
 	if opt.First == "" || opt.Last == "" {
 		return nil, fmt.Errorf("first and last name are required")
 	}
-	row, err := e.lookupEditable(ctx, id)
+	row, err := e.lookupAllowed(ctx, id, domain.MutateEdit)
 	if err != nil {
 		return nil, err
 	}
@@ -105,41 +105,47 @@ func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOp
 
 // DeprovisionManual suspends a manual member's Google account and removes
 // UniFi door access, but leaves the member row in the store (status becomes
-// suspended).
-func (e *Engine) DeprovisionManual(ctx context.Context, id string) error {
-	row, err := e.lookupManual(ctx, id)
+// suspended). It returns the row for the caller's audit trail.
+func (e *Engine) DeprovisionManual(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupAllowed(ctx, id, domain.MutateDeprovision)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !e.deprovision(ctx, row, &Summary{}) {
-		return fmt.Errorf("deprovision %s failed (see logs)", row.GoogleEmail)
+		return nil, fmt.Errorf("deprovision %s failed (see logs)", row.GoogleEmail)
 	}
-	return nil
+	return row, nil
 }
 
 // ReactivateManual restores a deprovisioned manual member's Google account
-// and UniFi door access, without touching the store row otherwise.
-func (e *Engine) ReactivateManual(ctx context.Context, id string) error {
-	row, err := e.lookupManual(ctx, id)
+// and UniFi door access, without touching the store row otherwise. It
+// returns the row for the caller's audit trail.
+func (e *Engine) ReactivateManual(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupAllowed(ctx, id, domain.MutateReactivate)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !e.reactivate(ctx, row, &Summary{}) {
-		return fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
+		return nil, fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
 	}
-	return nil
+	return row, nil
 }
 
 // DeleteManual permanently removes a manual- or family-managed member's row
 // from the store. It does NOT touch Google or UniFi — a still-active
 // member's accounts are left behind by design; deprovision first if those
-// should be removed too.
-func (e *Engine) DeleteManual(ctx context.Context, id string) error {
-	row, err := e.lookupEditable(ctx, id)
+// should be removed too. It returns the row as it was, so the caller can name
+// what it deleted in the audit trail — the row no longer exists in the store
+// by the time this returns.
+func (e *Engine) DeleteManual(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupAllowed(ctx, id, domain.MutateDelete)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return e.store.Delete(ctx, row.ID)
+	if err := e.store.Delete(ctx, row.ID); err != nil {
+		return nil, err
+	}
+	return row, nil
 }
 
 // lookupByID fetches a member by internal ID, wrapping store.ErrNotFound in a
@@ -147,7 +153,7 @@ func (e *Engine) DeleteManual(ctx context.Context, id string) error {
 func (e *Engine) lookupByID(ctx context.Context, id string) (*domain.Member, error) {
 	row, err := e.store.GetByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, fmt.Errorf("no member with id %s", id)
+		return nil, fmt.Errorf("no member with id %s: %w", id, store.ErrNotFound)
 	}
 	if err != nil {
 		return nil, err
@@ -155,31 +161,16 @@ func (e *Engine) lookupByID(ctx context.Context, id string) (*domain.Member, err
 	return row, nil
 }
 
-// lookupManual fetches a member by internal ID and rejects it if not
-// managed_by=manual, so edit/deprovision/reactivate/delete can't be used
-// against a Wix or family row.
-func (e *Engine) lookupManual(ctx context.Context, id string) (*domain.Member, error) {
+// lookupAllowed fetches a member by internal ID and rejects it unless mut is
+// permitted against its managed_by (see domain.Allow) — the single place
+// edit/delete/deprovision/reactivate enforce that rule.
+func (e *Engine) lookupAllowed(ctx context.Context, id string, mut domain.Mutation) (*domain.Member, error) {
 	row, err := e.lookupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if row.ManagedBy != domain.ManagedByManual {
-		return nil, fmt.Errorf("member %s is not manually managed", id)
-	}
-	return row, nil
-}
-
-// lookupEditable fetches a member by internal ID and rejects it unless it's
-// manual- or family-managed, so edit/delete can be used on either kind of
-// locally-created row (a Wix row has no local name/email to edit, and its
-// lifecycle is driven by the entitlement diff instead).
-func (e *Engine) lookupEditable(ctx context.Context, id string) (*domain.Member, error) {
-	row, err := e.lookupByID(ctx, id)
-	if err != nil {
+	if err := domain.Allow(row, mut); err != nil {
 		return nil, err
-	}
-	if row.ManagedBy != domain.ManagedByManual && row.ManagedBy != domain.ManagedByFamily {
-		return nil, fmt.Errorf("member %s is not manually or family managed", id)
 	}
 	return row, nil
 }

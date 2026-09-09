@@ -92,22 +92,14 @@ templ (s *Server) MemberPage(v memberView) {
 
 // memberActions renders the member detail page's write actions, only when
 // this process can write (v.CanWrite) — the dashboard-only (no credentials)
-// build never shows them. Resend-welcome applies to any managed_by (resetting
-// a password and re-sending an email doesn't touch status or the entitlement
-// diff, so it's safe for a Wix-managed member too) and only shows when a
-// Google account exists to reset. Edit and Delete are offered for manual AND
-// family rows — both are locally-created with a name/email to edit, and
-// nothing else offers a way to remove one. Deprovision/Reactivate stay
-// manual-only, unlike Edit/Delete: a family row's active/suspended status is
-// already driven automatically every reconcile pass by its sponsor's
-// entitlement (see the cascade in reconcile.Engine.ReconcileOnce), so a
-// manual click here would just get overridden by the next pass. Wix rows get
-// none of these: Wix status is driven by the entitlement diff, and Wix rows
-// have no local name/email to edit. Deprovision and Reactivate are mutually
-// exclusive by current status; Delete is always offered, since it's
-// independent of whether Google/UniFi access exists. Wix-managed members
-// additionally get Add family member, provisioning a brand-new dependent
-// sponsored by this member (see reconcile.Engine.ProvisionDependent).
+// build never shows them. Which actions a given row offers is decided by
+// domain.Allow (see its doc comment for the managed_by matrix this used to
+// spell out here); this template just asks it, one Mutation per action.
+// Deprovision and Reactivate are additionally mutually exclusive by current
+// status (Member.Status, not a permission the row lacks); Resend welcome
+// additionally requires v.Status.GoogleExists (a snapshot fact, not a
+// permission either) — an account has to exist before its password can be
+// reset.
 //
 // These are plain HTML forms (full-page POST + redirect), not htmx: unlike
 // the Links page's in-place swaps, each action here ends by navigating to a
@@ -116,9 +108,9 @@ templ (s *Server) MemberPage(v memberView) {
 // confirm dialog is wired via a shared onsubmit handler (confirmManualAction,
 // below) rather than htmx's hx-confirm, since these aren't htmx requests.
 templ memberActions(v memberView) {
-	if v.CanWrite && (v.Status.GoogleExists || v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByWix || v.Member.ManagedBy == domain.ManagedByFamily) {
+	if v.CanWrite {
 		<div class="actions-bar">
-			if v.Member.ManagedBy == domain.ManagedByWix {
+			if domain.Allows(v.Member, domain.MutateSponsor) {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/new-dependent") }>
 					<button type="button" class="primary">Add family member</button>
 				</a>
@@ -126,17 +118,17 @@ templ memberActions(v memberView) {
 					<button type="button">Link existing member</button>
 				</a>
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByFamily {
+			if domain.Allows(v.Member, domain.MutateEdit) {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/edit") }>
 					<button type="button">Edit</button>
 				</a>
 			}
-			if v.Status.GoogleExists {
+			if v.Status.GoogleExists && domain.Allows(v.Member, domain.MutateResendWelcome) {
 				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/resend-welcome") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), resendWelcomeConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
 					<button type="submit">Resend welcome email</button>
 				</form>
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual {
+			if domain.Allows(v.Member, domain.MutateDeprovision) {
 				if v.Member.Status == domain.StatusMemberActive {
 					<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/deprovision") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deprovisionConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
 						<button type="submit">Deprovision</button>
@@ -147,7 +139,7 @@ templ memberActions(v memberView) {
 					</form>
 				}
 			}
-			if v.Member.ManagedBy == domain.ManagedByManual || v.Member.ManagedBy == domain.ManagedByFamily {
+			if domain.Allows(v.Member, domain.MutateDelete) {
 				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/delete") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deleteConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
 					<button type="submit" class="danger">Delete</button>
 				</form>
