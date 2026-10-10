@@ -531,11 +531,13 @@ func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, 
 
 // reactivate brings a suspended member back. Returns true on success.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary) bool {
-	if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
-		return e.dir.Reactivate(ctx, row.GoogleEmail)
-	}); err != nil {
-		e.recordErr(sum, "reactivate google failed", err, "email", row.GoogleEmail)
-		return false
+	if row.GoogleEmail != "" {
+		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
+			return e.dir.Reactivate(ctx, row.GoogleEmail)
+		}); err != nil {
+			e.recordErr(sum, "reactivate google failed", err, "email", row.GoogleEmail)
+			return false
+		}
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
@@ -554,11 +556,13 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 
 // deprovision suspends (never deletes — PLAN §7) a member across both systems.
 func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summary) bool {
-	if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
-		return e.dir.SuspendUser(ctx, row.GoogleEmail)
-	}); err != nil {
-		e.recordErr(sum, "suspend google failed", err, "email", row.GoogleEmail)
-		return false
+	if row.GoogleEmail != "" {
+		if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
+			return e.dir.SuspendUser(ctx, row.GoogleEmail)
+		}); err != nil {
+			e.recordErr(sum, "suspend google failed", err, "email", row.GoogleEmail)
+			return false
+		}
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {

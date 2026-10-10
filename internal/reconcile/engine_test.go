@@ -307,6 +307,63 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 	}
 }
 
+// A dependent/linked member with no Google account (GoogleEmail == "" is a
+// supported state — see domain.Member.GoogleEmail) must not have the Google
+// Directory API called on deprovision: an empty email key renders as
+// "/admin/directory/v1/users/" and 404s against the real API.
+func TestReconcile_DeprovisionSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-gone", UnifiUserID: "uid-gone",
+		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberActive, WelcomeSent: true,
+	})
+	w := &fakeWix{orders: nil} // nobody entitled
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 1 {
+		t.Errorf("suspended = %d, want 1", sum.Suspended)
+	}
+	if len(dir.suspended) != 0 {
+		t.Errorf("google suspend calls = %v, want none for a Google-less member", dir.suspended)
+	}
+	if len(door.deactivated) != 1 {
+		t.Errorf("expected unifi deactivate")
+	}
+}
+
+// Same guard on the reactivate path.
+func TestReconcile_ReactivateSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
+	ctx := context.Background()
+	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	st.Upsert(ctx, &domain.Member{
+		WixMemberID: "wix-1", UnifiUserID: "uid-1",
+		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
+		Status: domain.StatusMemberSuspended, WelcomeSent: true,
+	})
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	eng := newTestEngine(w, dir, mail, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Reactivated != 1 {
+		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
+	}
+	if len(dir.reactivd) != 0 {
+		t.Errorf("google reactivate calls = %v, want none for a Google-less member", dir.reactivd)
+	}
+	if len(door.reactivated) != 1 {
+		t.Errorf("expected unifi reactivation")
+	}
+}
+
 func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 	ctx := context.Background()
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
