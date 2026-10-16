@@ -127,3 +127,109 @@ func TestUpdateUserEmailSendsOnlyTheEmail(t *testing.T) {
 		t.Errorf("body = %v, want just user_email=jane@example.com", gotBody)
 	}
 }
+
+func TestRegisterUserSendsFullFieldSet(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		fmt.Fprint(w, `{"code":"SUCCESS","data":{"id":"new-id"}}`)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", false)
+	id, err := c.RegisterUser(context.Background(), NewUser{
+		FirstName: "Jane", LastName: "Doe", Email: "jane@example.com",
+		EmployeeNumber: "42", OnboardTime: 1689150139,
+	})
+	if err != nil {
+		t.Fatalf("RegisterUser: %v", err)
+	}
+	if id != "new-id" {
+		t.Errorf("id = %q, want new-id", id)
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/v1/developer/users" {
+		t.Errorf("got %s %s, want POST /api/v1/developer/users", gotMethod, gotPath)
+	}
+	want := map[string]any{
+		"first_name": "Jane", "last_name": "Doe", "user_email": "jane@example.com",
+		"employee_number": "42", "onboard_time": float64(1689150139),
+	}
+	if fmt.Sprint(gotBody) != fmt.Sprint(want) {
+		t.Errorf("body = %v, want %v", gotBody, want)
+	}
+}
+
+func TestRegisterUserOmitsEmptyOptionalFields(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		fmt.Fprint(w, `{"code":"SUCCESS","data":{"id":"x"}}`)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", false)
+	if _, err := c.RegisterUser(context.Background(), NewUser{FirstName: "A", LastName: "B"}); err != nil {
+		t.Fatalf("RegisterUser: %v", err)
+	}
+	if len(gotBody) != 2 {
+		t.Errorf("body = %v, want only first_name and last_name", gotBody)
+	}
+}
+
+func TestAssignPIN(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		fmt.Fprint(w, `{"code":"SUCCESS","msg":"success"}`)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", false)
+	if err := c.AssignPIN(context.Background(), "abc", "012345"); err != nil {
+		t.Fatalf("AssignPIN: %v", err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/api/v1/developer/users/abc/pin_codes" {
+		t.Errorf("got %s %s, want PUT /api/v1/developer/users/abc/pin_codes", gotMethod, gotPath)
+	}
+	// Sent as a string so leading zeros survive.
+	if len(gotBody) != 1 || gotBody["pin_code"] != "012345" {
+		t.Errorf("body = %v, want just pin_code=012345", gotBody)
+	}
+}
+
+func TestUserDecodesMigrationFields(t *testing.T) {
+	raw := `{"id":"u1","employee_number":"7","onboard_time":1689047588,"phone":"555",
+		"nfc_cards":[{"id":"100001","token":"d278","type":"ua_card"}]}`
+	var u User
+	if err := json.Unmarshal([]byte(raw), &u); err != nil {
+		t.Fatal(err)
+	}
+	if u.EmployeeNumber != "7" || u.OnboardTime != 1689047588 || u.Phone != "555" {
+		t.Errorf("got %+v", u)
+	}
+	if len(u.NFCCards) != 1 || u.NFCCards[0].ID != "100001" || u.NFCCards[0].Token != "d278" || u.NFCCards[0].Type != "ua_card" {
+		t.Errorf("nfc = %+v", u.NFCCards)
+	}
+}
+
+func TestGetAccessPolicy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/developer/access_policies/p1" {
+			t.Errorf("got %s %s", r.Method, r.URL.Path)
+		}
+		fmt.Fprint(w, `{"code":"SUCCESS","data":{"id":"p1","name":"Members"}}`)
+	}))
+	defer srv.Close()
+
+	p, err := New(srv.URL, "tok", false).GetAccessPolicy(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("GetAccessPolicy: %v", err)
+	}
+	if p.ID != "p1" || p.Name != "Members" {
+		t.Errorf("got %+v", p)
+	}
+}

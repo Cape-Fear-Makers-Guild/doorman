@@ -304,6 +304,12 @@ UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... go run ./cmd/un
 # entitlement against door access.
 UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... \
   [WIX_API_KEY=... WIX_SITE_ID=...] go run ./cmd/unifi-audit
+
+# Copy active door users from the old building's controller to the new one, via a
+# CSV (export on one network, import on the other). Dry run unless -apply.
+OLD_UNIFI_BASE_URL=... OLD_UNIFI_BEARER_TOKEN=... go run ./cmd/unifi-migrate export -out users.csv
+NEW_UNIFI_BASE_URL=... NEW_UNIFI_BEARER_TOKEN=... NEW_UNIFI_BASE_ACCESS_POLICY_ID=... \
+  go run ./cmd/unifi-migrate import -in users.csv [-apply]
 ```
 
 All binaries exit non-zero on any API error.
@@ -325,6 +331,11 @@ door access (entitled members with no door user, unentitled members who can stil
 open doors, door users with no membership). See
 [cmd/unifi-audit/README.md](cmd/unifi-audit/README.md).
 
+`unifi-migrate` is a one-off for the building move. PINs, NFC cards, Touch Passes,
+and face/fingerprint enrollment can't be read back through the API. The exported
+CSV has a `pin` column for PINs you already know, and the tool writes an NFC re-tap
+worklist. See [cmd/unifi-migrate/README.md](cmd/unifi-migrate/README.md).
+
 ## UniFi Access setup
 
 Generate the API token in the UniFi Access settings UI at
@@ -342,7 +353,9 @@ deactivates/reactivates users as entitlement changes. Its token needs:
 
 Doorman never creates or modifies policies — Access Policy View is only needed to
 resolve policy names and reference the base policy by id. PIN management is
-intentionally manual and never touched by the API client.
+intentionally manual: the reconciler never touches PINs. (The one-off
+[`unifi-migrate`](cmd/unifi-migrate/README.md) tool can set operator-supplied PINs
+when moving users to a new controller.)
 
 `UNIFI_BASE_ACCESS_POLICY_ID` is the policy's opaque id, not its display name. List
 policies (id + name) with:
