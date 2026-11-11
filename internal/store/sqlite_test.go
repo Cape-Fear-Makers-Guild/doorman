@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -479,5 +480,73 @@ func TestSQLite_RecordAndListAuditEntries(t *testing.T) {
 
 	if got, err := s.ListAuditEntries(ctx, 1); err != nil || len(got) != 1 {
 		t.Errorf("ListAuditEntries limit=1 = %+v, %v; want 1 entry", got, err)
+	}
+}
+
+func TestSQLite_SetUnifiUserID(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	m := &domain.Member{
+		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1",
+		UnifiUserID: "uid-old", FirstName: "Jane", LastName: "Smith", PersonalEmail: "jane@personal.com",
+		PlanName: "Maker", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+	}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetUnifiUserID(ctx, m.ID, "uid-new"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetByID(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UnifiUserID != "uid-new" {
+		t.Errorf("UnifiUserID = %q, want uid-new", got.UnifiUserID)
+	}
+	// Every other column is untouched.
+	want := *m
+	want.UnifiUserID = "uid-new"
+	want.CreatedAt, want.UpdatedAt = got.CreatedAt, got.UpdatedAt
+	if !reflect.DeepEqual(*got, want) {
+		t.Errorf("row = %+v, want %+v", *got, want)
+	}
+
+	if err := s.SetUnifiUserID(ctx, "no-such-id", "uid-x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown id: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestSQLite_BackupTo(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	m := &domain.Member{GoogleEmail: "a@cfmakers.com", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "backup.db")
+	if err := s.BackupTo(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := fi.Mode().Perm(); mode != 0o600 {
+		t.Errorf("mode = %o, want 600", mode)
+	}
+	b, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if _, err := b.GetByID(ctx, m.ID); err != nil {
+		t.Errorf("backup is missing the row: %v", err)
+	}
+
+	if err := s.BackupTo(ctx, path); err == nil {
+		t.Error("backing up over an existing file should fail")
 	}
 }

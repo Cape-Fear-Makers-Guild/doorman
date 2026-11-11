@@ -9,6 +9,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -195,6 +196,34 @@ func (s *SQLite) SetStatus(ctx context.Context, id, status string) error {
 		`UPDATE members SET status = ?, updated_at = ? WHERE id = ?`,
 		status, time.Now().UTC().Format(time.RFC3339), id)
 	return err
+}
+
+func (s *SQLite) SetUnifiUserID(ctx context.Context, id, unifiUserID string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE members SET unifi_user_id = ?, updated_at = ? WHERE id = ?`,
+		unifiUserID, time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("set unifi_user_id for %s: %w", id, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// BackupTo writes a consistent copy of the whole database to path, which must
+// not exist yet, readable only by the owner. It uses VACUUM INTO rather than a
+// file copy: in WAL mode committed pages can still sit in the -wal file.
+func (s *SQLite) BackupTo(ctx context.Context, path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("backup %s: already exists", path)
+	}
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		return fmt.Errorf("backup to %s: %w", path, err)
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func (s *SQLite) MarkWelcomeSent(ctx context.Context, id string) error {

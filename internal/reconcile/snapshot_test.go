@@ -319,6 +319,92 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 	}
 }
 
+// TestSnapshot_StaleUnifiID covers a stored UnifiUserID the controller doesn't
+// know (e.g. after moving to a new controller, which assigns new ids): it's
+// flagged stale_unifi_id for every status and ManagedBy, but never when the
+// UniFi listing itself failed — an outage leaves the list empty, which would
+// otherwise flag everyone.
+func TestSnapshot_StaleUnifiID(t *testing.T) {
+	tests := []struct {
+		name      string
+		users     []unifi.User
+		listErr   error
+		wantStale map[string]bool // google email -> stale_unifi_id expected
+	}{
+		{
+			name:  "ids not on the controller are flagged",
+			users: []unifi.User{{ID: "uid-present", Email: "present@personal.com", Status: unifi.StatusActive}},
+			wantStale: map[string]bool{
+				"stale@cfmakers.com": true, "suspended@cfmakers.com": true,
+				"present@cfmakers.com": false, "empty@cfmakers.com": false,
+			},
+		},
+		{
+			name:  "healthy controller with zero users flags every stored id",
+			users: nil,
+			wantStale: map[string]bool{
+				"stale@cfmakers.com": true, "suspended@cfmakers.com": true,
+				"present@cfmakers.com": true, "empty@cfmakers.com": false,
+			},
+		},
+		{
+			name:    "failed listing flags nothing",
+			listErr: &unifi.APIError{Op: "ListUsers", Status: 403},
+			wantStale: map[string]bool{
+				"stale@cfmakers.com": false, "suspended@cfmakers.com": false,
+				"present@cfmakers.com": false, "empty@cfmakers.com": false,
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := store.NewMemory()
+			for _, m := range []*domain.Member{
+				{WixMemberID: "wix-1", GoogleEmail: "stale@cfmakers.com", UnifiUserID: "uid-old",
+					ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true},
+				{GoogleEmail: "suspended@cfmakers.com", UnifiUserID: "uid-old-2",
+					ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended, WelcomeSent: true},
+				{GoogleEmail: "present@cfmakers.com", UnifiUserID: "uid-present",
+					ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true},
+				{GoogleEmail: "empty@cfmakers.com",
+					ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true},
+			} {
+				st.Upsert(ctx, m)
+			}
+			dir := newFakeDir()
+			door := &fakeDoor{unifiUsers: tc.users, listErr: tc.listErr}
+			w := &fakeWix{
+				orders:  []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+				members: map[string]wix.Member{"wix-1": {ID: "wix-1", LoginEmail: "stale@personal.com"}},
+			}
+			eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+
+			// Read-only: the point is the snapshot, not what a sync would do.
+			if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			statuses, err := st.ListMemberStatus(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for email, want := range tc.wantStale {
+				row, err := st.GetByEmail(ctx, email)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := statuses[row.ID]
+				if containsStr(got.Problems, "stale_unifi_id") != want {
+					t.Errorf("%s: stale_unifi_id = %v, want %v (problems %v)", email, !want, want, got.Problems)
+				}
+				if email == "empty@cfmakers.com" && !containsStr(got.Problems, "missing_unifi_account") {
+					t.Errorf("%s: want missing_unifi_account, got %v", email, got.Problems)
+				}
+			}
+		})
+	}
+}
+
 // TestSnapshot_FlagsCanceledUnlinkedWixMember covers the case a CF Makers
 // admin needs to catch: someone whose UniFi door access is still live but
 // whose Wix subscription was actually canceled (grace period elapsed) and

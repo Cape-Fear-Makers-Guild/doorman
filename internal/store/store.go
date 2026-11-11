@@ -45,6 +45,10 @@ type Store interface {
 	ListByManagedBy(ctx context.Context, managedBy string) ([]*domain.Member, error)
 	// SetStatus updates only the status (and UpdatedAt) for a row.
 	SetStatus(ctx context.Context, id, status string) error
+	// SetUnifiUserID updates only the UniFi user id (and UpdatedAt) for a row,
+	// returning ErrNotFound if no row has that id. Used to remap ids after a
+	// move to a new UniFi controller (cmd/relink-unifi).
+	SetUnifiUserID(ctx context.Context, id, unifiUserID string) error
 	// MarkWelcomeSent flags the welcome email as delivered.
 	MarkWelcomeSent(ctx context.Context, id string) error
 	// ListWelcomePending returns active rows whose welcome email has not been sent,

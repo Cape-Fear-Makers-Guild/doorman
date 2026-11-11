@@ -54,6 +54,7 @@ var problemLabelText = map[string]string{
 	"no_email":                 "No email (UniFi)",
 	"no_name":                  "No name (UniFi)",
 	"missing_unifi_account":    "Missing UniFi account",
+	"stale_unifi_id":           "Stale UniFi id (not on controller)",
 	"missing_google_account":   "Missing Google account",
 	"google_suspended_drift":   "Google suspended (member active)",
 	"unifi_inactive_drift":     "UniFi deactivated (member active)",

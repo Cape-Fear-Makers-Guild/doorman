@@ -32,8 +32,11 @@ type nameFix struct {
 // failed, the entitled, active rows whose UniFi door user has drifted inactive
 // (used by ReconcileOnce to plan reactivating them), and Wix-managed rows
 // whose stored name disagrees with their current Wix contact name (used by
-// ReconcileOnce to plan/apply an ActionUpdateName).
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix) {
+// ReconcileOnce to plan/apply an ActionUpdateName). unifiOK reports whether
+// unifiUsers is a successful listing of the controller; only then is a stored
+// UnifiUserID missing from it flagged stale_unifi_id (a failed listing leaves
+// unifiUsers empty, which would otherwise flag every member).
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
@@ -207,6 +210,11 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				for _, p := range unifiProblems[uu.ID] {
 					problems = append(problems, p.Code())
 				}
+			} else if unifiOK {
+				// A stored id the controller doesn't know — e.g. after moving
+				// to a new controller, which assigns every user a new id. Any
+				// status or ManagedBy: deprovision/reactivate fail on it too.
+				problems = append(problems, "stale_unifi_id")
 			}
 		} else if row.Status == domain.StatusMemberActive {
 			problems = append(problems, "missing_unifi_account")

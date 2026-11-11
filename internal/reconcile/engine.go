@@ -274,7 +274,10 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	if err != nil {
 		e.recordErr(&sum, "list unifi users failed", err)
 	}
-	byWixID, driftFixes, nameFixes := e.snapshot(ctx, orders, unifiUsers, &sum)
+	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
+	// nothing about whether stored ids are still on the controller.
+	unifiOK := err == nil
+	byWixID, driftFixes, nameFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left

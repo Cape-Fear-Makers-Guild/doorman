@@ -236,6 +236,34 @@ func seed(dbPath, fixturePath string) error {
 		SnapshotAt:   now,
 	})
 
+	// A member whose stored UniFi id isn't on the controller (e.g. after the move
+	// to a new controller, which assigns new ids) — shows stale_unifi_id.
+	stale := &domain.Member{
+		WixMemberID:   "wix-stale",
+		GoogleEmail:   "obrandt@" + orgDomain,
+		GoogleUserID:  "gid-owen",
+		UnifiUserID:   "uid-old-controller-owen",
+		FirstName:     "Owen",
+		LastName:      "Brandt",
+		PersonalEmail: "owen.brandt@gmail.com",
+		PlanName:      "Maker Membership",
+		ManagedBy:     domain.ManagedByWix,
+		Status:        domain.StatusMemberActive,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, stale); err != nil {
+		return fmt.Errorf("upsert stale-unifi member: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID:       stale.ID,
+		WixOrderStatus: "ACTIVE",
+		WixPlanName:    stale.PlanName,
+		WixEntitled:    true,
+		GoogleExists:   true,
+		Problems:       []string{"stale_unifi_id"},
+		SnapshotAt:     now,
+	})
+
 	// A family-plan dependent (issue #57) whose access rides on Alice Nguyen's
 	// entitled plan: active because the sponsor is active, no Wix order of its
 	// own. Alice's own order is the "ending soon" demo above (CANCELED, 5 days
