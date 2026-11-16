@@ -100,8 +100,11 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		return nil, err
 	}
 
+	gsvc.Log = a.log
 	wc := wix.New(a.cfg.WixAPIKey, a.cfg.WixSiteID)
+	wc.Log = a.log
 	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, a.cfg.UnifiTLSInsecure)
+	uc.Log = a.log
 
 	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{
 		WorkspaceDomain:     a.cfg.WorkspaceDomain,

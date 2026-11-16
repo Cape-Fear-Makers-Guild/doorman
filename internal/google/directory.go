@@ -105,8 +105,13 @@ func (s *Services) LookupUserID(ctx context.Context, email string) (string, erro
 func (s *Services) ListUsers(ctx context.Context) ([]*admin.User, error) {
 	var users []*admin.User
 	call := s.Directory.Users.List().Customer("my_customer").MaxResults(500).Context(ctx)
+	pages := 0
 	if err := call.Pages(ctx, func(page *admin.Users) error {
 		users = append(users, page.Users...)
+		pages++
+		if s.Log != nil {
+			s.Log.Debug("google users page", "page", pages, "received", len(page.Users), "total_so_far", len(users))
+		}
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list users: %w", err)

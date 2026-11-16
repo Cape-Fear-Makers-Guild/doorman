@@ -83,6 +83,11 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		googleIdent[email] = gi
 	}
 
+	e.log.Debug("google users fetched", "users", len(googleUsers),
+		"suspended", countIf(googleUsers, func(u *admin.User) bool { return u.Suspended }))
+	e.log.Debug("wix members resolved", "members", len(wixMembers),
+		"entitled", countIf(wixMembers, func(m audit.WixMember) bool { return m.Entitled }))
+
 	byUnifiID := make(map[string]unifi.User, len(unifiUsers))
 	for _, u := range unifiUsers {
 		byUnifiID[u.ID] = u
@@ -275,6 +280,17 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			FirstName: u.FirstName, LastName: u.LastName, SnapshotAt: now,
 		})
 	}
+
+	probCounts := make(map[string]int)
+	for _, st := range statuses {
+		for _, p := range st.Problems {
+			probCounts[p]++
+		}
+	}
+	e.log.Debug("snapshot built", "members", len(statuses), "members_with_problems",
+		countIf(statuses, func(st domain.MemberStatus) bool { return len(st.Problems) > 0 }),
+		"problems", probCounts, "drift_fixes", len(driftFixes), "name_fixes", len(nameFixes),
+		"unmatched", countBy(unmatched, func(u domain.UnmatchedEntry) string { return u.Source + "/" + u.Problem }))
 
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		e.recordErr(sum, "snapshot: save failed", err)

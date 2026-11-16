@@ -9,6 +9,7 @@ package google
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"golang.org/x/oauth2/google"
@@ -24,6 +25,8 @@ type Services struct {
 	Gmail     *gmail.Service
 	// impersonate is the admin/sender account; used as the Gmail "me" identity.
 	impersonate string
+	// Log receives debug-level paging detail. Nil discards it.
+	Log *slog.Logger
 }
 
 // NewServices builds impersonated Directory + Gmail clients from a service-account

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
 )
@@ -121,12 +122,26 @@ func (r *Runner) Status() Status {
 // request that asked for it. Returns a nil member for ops that produce no row.
 func (r *Runner) Do(ctx context.Context, op Op) (*domain.Member, error) {
 	if !r.mu.TryLock() {
+		r.log.Debug("dashboard mutation rejected: reconcile in flight", "op", op.Kind)
 		return nil, ErrBusy
 	}
 	r.busy.Store(true)
 	defer r.busy.Store(false)
 	defer r.mu.Unlock()
-	return op.run(ctx, r.engine, r.linksApply)
+	start := time.Now()
+	m, err := op.run(ctx, r.engine, r.linksApply)
+	if err != nil {
+		// Op errors otherwise only reach the HTTP response; log them so a failed
+		// dashboard action leaves a trace in the service log.
+		r.log.Error("dashboard mutation failed", "op", op.Kind, "duration", time.Since(start).String(), "err", err)
+		return m, err
+	}
+	attrs := []any{"op", op.Kind, "duration", time.Since(start).String()}
+	if m != nil {
+		attrs = append(attrs, "member_id", m.ID)
+	}
+	r.log.Debug("dashboard mutation ok", attrs...)
+	return m, nil
 }
 
 // Diagnose runs the read-only connectivity probes for the Diagnostics page. It

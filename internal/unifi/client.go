@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -41,6 +42,8 @@ type HTTPClient struct {
 	baseURL string
 	token   string
 	http    *http.Client
+	// Log receives debug-level paging detail. Nil discards it.
+	Log *slog.Logger
 }
 
 // New builds a UniFi client. If tlsInsecure is true, server-cert verification is
@@ -215,6 +218,9 @@ func (c *HTTPClient) ListUsers(ctx context.Context) ([]User, error) {
 			return nil, err
 		}
 		all = append(all, batch...)
+		if c.Log != nil {
+			c.Log.Debug("unifi users page", "page", page, "received", len(batch), "total_so_far", len(all))
+		}
 		if len(batch) < pageSize {
 			return all, nil
 		}

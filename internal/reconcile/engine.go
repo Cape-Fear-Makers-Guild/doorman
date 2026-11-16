@@ -200,6 +200,11 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	now := e.opt.Now()
 	idx := IndexOrders(orders, now)
 	sum.Entitled = idx.EntitledBuyerCount()
+	e.logOrderAnomalies(orders)
+	e.log.Debug("reconcile start", "apply", apply, "wix_orders", len(orders),
+		"wix_orders_by_status", countBy(orders, func(o domain.Order) string { return string(o.Status) }),
+		"wix_entitled_buyers", sum.Entitled,
+		"wix_open_ended_orders", countIf(orders, func(o domain.Order) bool { return o.EndDate == nil }))
 
 	planByBuyer := planNameByBuyer(orders)
 
@@ -242,6 +247,10 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	}
 	look := LookupIn(byID)
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
+	e.log.Debug("local members loaded", "members", len(all),
+		"by_status", countBy(all, func(m *domain.Member) string { return string(m.Status) }),
+		"by_managed_by", countBy(all, func(m *domain.Member) string { return m.ManagedBy }),
+		"by_status_and_managed_by", countBy(all, func(m *domain.Member) string { return string(m.Status) + "/" + m.ManagedBy }))
 
 	// Mass-suspension guard: count what this pass would suspend before doing
 	// any of it. A bad Wix read (empty or truncated list, unknown status enum)
@@ -257,6 +266,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		}
 	}
 	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual)
+	e.log.Debug("suspend guard evaluated", "wix_orders", len(orders), "active_non_manual", activeNonManual,
+		"planned_suspensions", plannedSuspends, "floor", e.opt.MaxSuspendPerPass,
+		"fraction", e.opt.MaxSuspendFraction, "withheld", blockReason != "", "reason", blockReason)
 	if blockReason != "" {
 		e.recordErr(&sum, "suspensions withheld by safety guard", errors.New(blockReason))
 	}
@@ -273,6 +285,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if ent.Source == SourceSponsor {
 				reason = "sponsor entitled again; reactivate"
 			}
+			e.log.Debug("decision: reactivate", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionReactivate, row, reason))
 			if apply {
 				if e.reactivate(ctx, row, &sum) {
@@ -287,6 +300,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if blockReason != "" {
 				reason += " (WITHHELD: " + blockReason + ")"
 			}
+			e.log.Debug("decision: suspend", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy,
+				"withheld", blockReason != ""}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionDeprovision, row, reason))
 			if applySuspend {
 				if e.deprovision(ctx, row, &sum) {
@@ -298,6 +313,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// provisioning finishes. Gated on SourceOwn: a dependent or
 			// sponsor-fallback row with no UniFi user is a missing_unifi_account
 			// problem for the operator to link, not something auto-provisioned.
+			e.log.Debug("decision: complete unifi", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, "active but missing UniFi door user"))
 			if apply {
 				e.completeUnifi(ctx, row, &sum)
@@ -330,6 +346,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	if err != nil {
 		e.recordErr(&sum, "list unifi users failed", err)
 	}
+	e.log.Debug("unifi users fetched", "ok", err == nil, "users", len(unifiUsers),
+		"by_status", countBy(unifiUsers, func(u unifi.User) string { return u.Status }))
 	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
 	// nothing about whether stored ids are still on the controller.
 	unifiOK := err == nil
@@ -383,6 +401,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	}
 
 	sum.Duration = e.opt.Now().Sub(start)
+	e.log.Debug("plan built", "actions", len(plan),
+		"by_type", countBy(plan, func(a domain.PlannedAction) string { return string(a.Type) }),
+		"withheld", blockReason != "", "errors", sum.Errors)
 	e.log.Info("reconcile complete",
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
@@ -491,6 +512,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		e.recordErr(sum, "persist new member failed", err, "email", email)
 		return false
 	}
+	e.log.Debug("member provisioned in google", "member_id", row.ID, "wix_member_id", wixID, "google_user_id", googleID)
 
 	// UniFi side; recoverable next cycle if it fails (row already exists).
 	e.completeUnifi(ctx, row, sum)
@@ -569,10 +591,13 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 		e.recordErr(sum, "assign unifi policy failed", err, "email", row.GoogleEmail)
 		// fall through to persist the id so we don't recreate the user next cycle
 	}
+	e.log.Debug("unifi policy assigned", "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
+		return
 	}
+	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID)
 }
 
 // sendWelcome sends the welcome email and marks it sent on success.
@@ -585,6 +610,7 @@ func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, 
 		e.log.Error("mark welcome sent failed", "email", row.GoogleEmail, "err", err)
 		return false
 	}
+	e.log.Debug("welcome email sent", "member_id", row.ID)
 	return true
 }
 
@@ -610,6 +636,7 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 		e.recordErr(sum, "set status active failed", err, "email", row.GoogleEmail)
 		return false
 	}
+	e.log.Debug("member reactivated", "member_id", row.ID, "google", row.GoogleEmail != "", "unifi", row.UnifiUserID != "")
 	return true
 }
 
@@ -635,6 +662,7 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summa
 		e.recordErr(sum, "set status suspended failed", err, "email", row.GoogleEmail)
 		return false
 	}
+	e.log.Debug("member suspended", "member_id", row.ID, "google", row.GoogleEmail != "", "unifi", row.UnifiUserID != "")
 	return true
 }
 
@@ -647,6 +675,7 @@ func (e *Engine) resendWelcome(ctx context.Context, row *domain.Member, sum *Sum
 		e.recordErr(sum, "reset password for welcome retry failed", err, "email", row.GoogleEmail)
 		return false
 	}
+	e.log.Debug("google password reset for welcome retry", "member_id", row.ID)
 	return e.sendWelcome(ctx, row, row.GoogleEmail, fresh)
 }
 
@@ -660,4 +689,87 @@ func planNameByBuyer(orders []domain.Order) map[string]string {
 		}
 	}
 	return out
+}
+
+// countBy tallies items by key, for debug logging of per-state counts. slog
+// prints the map with sorted keys, so lines are stable and greppable.
+func countBy[T any](items []T, key func(T) string) map[string]int {
+	m := make(map[string]int)
+	for _, it := range items {
+		m[key(it)]++
+	}
+	return m
+}
+
+func countIf[T any](items []T, pred func(T) bool) int {
+	n := 0
+	for _, it := range items {
+		if pred(it) {
+			n++
+		}
+	}
+	return n
+}
+
+// entitlementAttrs explains why Resolve decided what it did: which side (own
+// order or sponsor) entitles the member and the order status/end date behind
+// each. Used by the per-member decision lines.
+func entitlementAttrs(ent Entitlement, now time.Time) []any {
+	a := []any{"entitled", ent.Entitled, "entitled_source", ent.Source, "has_own_order", ent.HasOwn}
+	if ent.HasOwn {
+		a = append(a, "own_status", string(ent.Own.Status), "own_entitled", ent.Own.Entitled, "own_end", fmtEnd(ent.Own.EndDate, now))
+	}
+	if ent.Sponsor != nil {
+		a = append(a, "sponsor_id", ent.Sponsor.ID)
+	}
+	if ent.HasSponsorOrder {
+		a = append(a, "sponsor_status", string(ent.SponsorOrder.Status),
+			"sponsor_entitled", ent.SponsorOrder.Entitled, "sponsor_end", fmtEnd(ent.SponsorOrder.EndDate, now))
+	}
+	if ent.SponsorMissing {
+		a = append(a, "sponsor_missing", true)
+	}
+	return a
+}
+
+func fmtEnd(t *time.Time, now time.Time) string {
+	if t == nil {
+		return "open-ended"
+	}
+	return t.Format("2006-01-02") + fmt.Sprintf(" (%+.1fd)", t.Sub(now).Hours()/24)
+}
+
+// logOrderAnomalies flags Wix orders that could silently skew entitlement: an
+// unrecognized status (a Wix enum change would read as "not entitled" and
+// trigger suspensions) or no buyer id (it can never match a member).
+func (e *Engine) logOrderAnomalies(orders []domain.Order) {
+	known := map[domain.OrderStatus]bool{
+		domain.StatusActive: true, domain.StatusCanceled: true, domain.StatusPaused: true,
+		domain.StatusEnded: true, domain.StatusPending: true,
+	}
+	var unknown, noBuyer []string
+	for _, o := range orders {
+		if !known[o.Status] {
+			unknown = append(unknown, o.ID+":"+string(o.Status))
+		}
+		if o.BuyerMemberID == "" {
+			noBuyer = append(noBuyer, o.ID)
+		}
+	}
+	if len(unknown) > 0 {
+		e.log.Warn("wix orders with unrecognized status; they will not entitle anyone",
+			"count", len(unknown), "orders", capIDs(unknown))
+	}
+	if len(noBuyer) > 0 {
+		e.log.Debug("wix orders with no buyer member id", "count", len(noBuyer), "orders", capIDs(noBuyer))
+	}
+}
+
+// capIDs bounds a logged id list so a pathological read can't flood the log.
+func capIDs(ids []string) []string {
+	const max = 20
+	if len(ids) > max {
+		return append(ids[:max:max], fmt.Sprintf("…and %d more", len(ids)-max))
+	}
+	return ids
 }

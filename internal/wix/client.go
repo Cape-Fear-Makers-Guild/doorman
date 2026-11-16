@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,6 +43,14 @@ type HTTPClient struct {
 	http       *http.Client
 	// Verbose prints each outgoing request URL (never credentials) to stderr.
 	Verbose bool
+	// Log receives debug-level paging detail. Nil discards it.
+	Log *slog.Logger
+}
+
+func (c *HTTPClient) debug(msg string, args ...any) {
+	if c.Log != nil {
+		c.Log.Debug(msg, args...)
+	}
 }
 
 // New returns a Wix client. apiKey and siteID are sent on every request and must
@@ -103,6 +112,7 @@ func (c *HTTPClient) ListEntitlementOrders(ctx context.Context) ([]domain.Order,
 	var all []domain.Order
 	seen := make(map[string]struct{})
 	offset := 0
+	pages := 0
 	for {
 		q := url.Values{}
 		for _, s := range orderStatuses {
@@ -126,6 +136,10 @@ func (c *HTTPClient) ListEntitlementOrders(ctx context.Context) ([]domain.Order,
 			fmt.Fprintf(os.Stderr, "  paging: count=%d offset=%d total=%d hasNext=%v\n",
 				m.Count, offset, m.Total, m.HasNext)
 		}
+		pages++
+		c.debug("wix orders page", "page", pages, "offset", offset, "received", len(page.Orders),
+			"count", page.PagingMetadata.Count, "total", page.PagingMetadata.Total,
+			"has_next", page.PagingMetadata.HasNext, "too_many_to_count", page.PagingMetadata.TooManyToCount)
 		offset += len(page.Orders)
 		if !page.PagingMetadata.HasNext || len(page.Orders) == 0 {
 			// Wix says there is nothing more, but if it also reported a total
@@ -139,6 +153,7 @@ func (c *HTTPClient) ListEntitlementOrders(ctx context.Context) ([]domain.Order,
 			break
 		}
 	}
+	c.debug("wix orders listed", "pages", pages, "received", offset, "unique_orders", len(all))
 	return all, nil
 }
 

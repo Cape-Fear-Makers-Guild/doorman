@@ -34,9 +34,11 @@ func retry[T any](ctx context.Context, log *slog.Logger, op string, fn func() (T
 	var last error
 	var zero T
 	delay := retryBase
+	start := time.Now()
 	for attempt := 1; attempt <= retryAttempts; attempt++ {
 		v, err := fn()
 		if err == nil {
+			log.Debug("external call ok", "op", op, "attempts", attempt, "duration", time.Since(start).String())
 			return v, nil
 		}
 		last = err
@@ -45,6 +47,7 @@ func retry[T any](ctx context.Context, log *slog.Logger, op string, fn func() (T
 			break
 		}
 		if attempt == retryAttempts {
+			log.Debug("giving up after max attempts", "op", op, "attempts", attempt)
 			break
 		}
 		log.Debug("retrying", "op", op, "attempt", attempt, "err", err)
@@ -57,6 +60,12 @@ func retry[T any](ctx context.Context, log *slog.Logger, op string, fn func() (T
 			delay = retryCap
 		}
 	}
+	// Callers record the failure at ERROR (recordErr) or return it to a request
+	// handler (logged by Runner.Do); this line adds the op's timing and HTTP
+	// status for retrospective debugging.
+	status, _ := httpStatus(last)
+	log.Debug("external call failed", "op", op, "http_status", status,
+		"duration", time.Since(start).String(), "err", last)
 	return zero, last
 }
 
