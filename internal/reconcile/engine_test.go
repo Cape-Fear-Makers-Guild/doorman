@@ -119,6 +119,32 @@ type fakeDoor struct {
 	usersByEmail map[string]string // email -> id returned by FindUserByEmail (adoption path)
 	getUserErr   error             // if set, GetUser returns it (Diagnose tests)
 	listErr      error             // if set, ListUsers returns it (snapshot tests)
+	policyErr    error             // if set, GetAccessPolicy returns it
+	policyName   string            // name returned by GetAccessPolicy
+	policyChecks int               // number of GetAccessPolicy calls
+	assignErr    error             // if set, AssignPolicy returns it without recording
+	ensured      [][]string        // policy ids sent by each EnsurePolicy call (the union)
+	ensureErr    error             // if set, EnsurePolicy returns it
+}
+
+func (f *fakeDoor) GetAccessPolicy(_ context.Context, id string) (unifi.AccessPolicy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.policyChecks++
+	if f.policyErr != nil {
+		return unifi.AccessPolicy{}, f.policyErr
+	}
+	return unifi.AccessPolicy{ID: id, Name: f.policyName}, nil
+}
+
+func (f *fakeDoor) EnsurePolicy(_ context.Context, u unifi.User, policyID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ensureErr != nil {
+		return f.ensureErr
+	}
+	f.ensured = append(f.ensured, unifi.UnionPolicyIDs(u, policyID))
+	return nil
 }
 
 func (f *fakeDoor) UpdateUserEmail(_ context.Context, id, email string) error {
@@ -151,6 +177,9 @@ func (f *fakeDoor) FindUserByEmail(_ context.Context, email string) (string, boo
 func (f *fakeDoor) AssignPolicy(_ context.Context, _, policyID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.assignErr != nil {
+		return f.assignErr
+	}
 	f.policies = append(f.policies, policyID)
 	return nil
 }

@@ -5,6 +5,7 @@ package unifi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,16 @@ func TestUserIsActive(t *testing.T) {
 	deactivated := User{Status: StatusDeactivated}
 	if deactivated.IsActive() {
 		t.Error("DEACTIVATED user should not be active")
+	}
+}
+
+func TestUnionPolicyIDs(t *testing.T) {
+	u := User{AccessPolicyIDs: []string{"a", "b"}, AccessPolicies: []AccessPolicy{{ID: "b"}, {ID: "c"}}}
+	got := strings.Join(UnionPolicyIDs(u, "base"), ",")
+	if got != "a,b,c,base" {
+		t.Errorf("union = %q, want a,b,c,base", got)
+	}
+	if got := strings.Join(UnionPolicyIDs(User{AccessPolicyIDs: []string{"base"}}, "base"), ","); got != "base" {
+		t.Errorf("already-present union = %q, want base", got)
 	}
 }

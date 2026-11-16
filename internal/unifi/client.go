@@ -157,6 +157,38 @@ func (c *HTTPClient) AssignPolicy(ctx context.Context, userID, policyID string) 
 		policyRequest{AccessPolicyIDs: []string{policyID}}, nil)
 }
 
+// EnsurePolicy gives user policyID in addition to whatever policies it already
+// has. The access_policies endpoint is a PUT of the full id list, so sending
+// just [policyID] (as AssignPolicy does for a brand-new user) could strip
+// existing policies; this sends the union instead. user must be a fresh read.
+func (c *HTTPClient) EnsurePolicy(ctx context.Context, user User, policyID string) error {
+	ids := UnionPolicyIDs(user, policyID)
+	return c.do(ctx, "EnsurePolicy", http.MethodPut,
+		"/api/v1/developer/users/"+user.ID+"/access_policies",
+		policyRequest{AccessPolicyIDs: ids}, nil)
+}
+
+// UnionPolicyIDs returns user's current policy ids (from either the id list or
+// the expanded policies) plus extra, deduplicated, existing ones first.
+func UnionPolicyIDs(user User, extra string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, id := range user.AccessPolicyIDs {
+		add(id)
+	}
+	for _, p := range user.AccessPolicies {
+		add(p.ID)
+	}
+	add(extra)
+	return out
+}
+
 func (c *HTTPClient) Deactivate(ctx context.Context, userID string) error {
 	return c.do(ctx, "Deactivate", http.MethodPut,
 		"/api/v1/developer/users/"+userID,

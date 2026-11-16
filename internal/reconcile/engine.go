@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/audit"
@@ -56,6 +57,12 @@ type Mailer interface {
 type DoorAccess interface {
 	CreateUser(ctx context.Context, first, last, email string) (string, error)
 	AssignPolicy(ctx context.Context, userID, policyID string) error
+	// EnsurePolicy adds policyID to user's existing access policies without
+	// removing any others; used to repair members who lack the base policy.
+	EnsurePolicy(ctx context.Context, user unifi.User, policyID string) error
+	// GetAccessPolicy fetches one policy; used to validate the configured base
+	// policy id before anything depends on it.
+	GetAccessPolicy(ctx context.Context, policyID string) (unifi.AccessPolicy, error)
 	Deactivate(ctx context.Context, userID string) error
 	Reactivate(ctx context.Context, userID string) error
 	// FindUserByEmail returns the id of a door user by email and whether one was
@@ -124,6 +131,9 @@ type Engine struct {
 	store store.Store
 	log   *slog.Logger
 	opt   Options
+
+	policyMu sync.Mutex
+	policy   policyState // last definitive base-policy validation (see policy.go)
 }
 
 // New builds an Engine. A nil logger defaults to slog.Default; a nil clock defaults
@@ -208,6 +218,16 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 
 	planByBuyer := planNameByBuyer(orders)
 
+	// Validate the base policy once per pass (ignoring the cache) before any
+	// mutation that depends on it. An invalid id withholds only the actions that
+	// create or repair door users; suspend/reactivate/drift/name/welcome don't
+	// depend on the policy and still run.
+	policyErr := e.revalidatePolicy(ctx)
+	if policyErr != nil {
+		e.recordErr(&sum, "unifi base access policy invalid; UniFi-dependent actions withheld", policyErr,
+			"policy_id", e.opt.BaseAccessPolicyID)
+	}
+
 	// 1. provision anyone entitled with no row yet. Everyone who already has a
 	// row (however entitled) is decided below, in the unified walk.
 	for _, wixID := range idx.EntitledIDs() {
@@ -216,11 +236,15 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		case errors.Is(err, store.ErrNotFound):
 			// Label is enriched with the resolved Wix name after the snapshot; the
 			// plan name is a sensible fallback if resolution fails.
+			reason := "entitled Wix member with no account yet"
+			if policyErr != nil {
+				reason += policyWithheld
+			}
 			plan = append(plan, domain.PlannedAction{
 				Type: domain.ActionProvision, WixMemberID: wixID, Label: planByBuyer[wixID],
-				Reason: "entitled Wix member with no account yet",
+				Reason: reason,
 			})
-			if apply {
+			if apply && policyErr == nil {
 				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
 					sum.Provisioned++
 				}
@@ -314,8 +338,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// sponsor-fallback row with no UniFi user is a missing_unifi_account
 			// problem for the operator to link, not something auto-provisioned.
 			e.log.Debug("decision: complete unifi", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
-			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, "active but missing UniFi door user"))
-			if apply {
+			reason := "active but missing UniFi door user"
+			if policyErr != nil {
+				reason += policyWithheld
+			}
+			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, reason))
+			if apply && policyErr == nil {
 				e.completeUnifi(ctx, row, &sum)
 			}
 		}
@@ -351,7 +379,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
 	// nothing about whether stored ids are still on the controller.
 	unifiOK := err == nil
-	byWixID, driftFixes, nameFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, &sum)
+	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
@@ -368,6 +396,27 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "email", row.GoogleEmail)
 			} else {
 				sum.Reactivated++
+			}
+		}
+	}
+
+	// 5b. repair members whose door user lacks the base access policy (a failed
+	// AssignPolicy at create time, or a policy changed on the controller). The
+	// policy is added alongside whatever else the user already has.
+	for _, fix := range policyFixes {
+		reason := "active but UniFi door user lacks the base access policy"
+		if policyErr != nil {
+			reason += policyWithheld
+		}
+		plan = append(plan, planAction(domain.ActionFixUnifiPolicy, fix.row, reason))
+		if apply && policyErr == nil {
+			if err := retryErr(ctx, e.log, "unifi.EnsurePolicy", func() error {
+				return e.door.EnsurePolicy(ctx, fix.user, e.opt.BaseAccessPolicyID)
+			}); err != nil {
+				e.recordErr(&sum, "assign missing unifi policy failed", err, "email", fix.row.GoogleEmail,
+					"member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID, "policy_id", e.opt.BaseAccessPolicyID)
+			} else {
+				e.log.Debug("member policy repaired", "member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID)
 			}
 		}
 	}
@@ -473,6 +522,12 @@ func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, wel
 // after the Google account exists so a later crash leaves a recoverable state.
 // Returns true on success.
 func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) bool {
+	// Before the first side effect: a bad policy id would otherwise leave an
+	// orphan Google account and a door user with no access.
+	if err := e.requirePolicy(ctx); err != nil {
+		e.recordErr(sum, "provision withheld", err, "wix_member_id", wixID)
+		return false
+	}
 	wm, err := retry(ctx, e.log, "wix.GetMember", func() (wix.Member, error) {
 		return e.wix.GetMember(ctx, wixID)
 	})
@@ -582,16 +637,23 @@ func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string)
 // the UniFi user is simply created with no email — better to surface that as a
 // "no email" finding than to paper over it with the org address.
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
+	if err := e.requirePolicy(ctx); err != nil {
+		e.recordErr(sum, "create unifi user withheld", err, "email", row.GoogleEmail)
+		return
+	}
 	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	if err != nil {
 		e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
 		return
 	}
 	if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
-		e.recordErr(sum, "assign unifi policy failed", err, "email", row.GoogleEmail)
-		// fall through to persist the id so we don't recreate the user next cycle
+		e.recordErr(sum, "assign unifi policy failed; member has no door access until repaired", err,
+			"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
+		// Fall through and persist the id so we don't recreate the door user next
+		// cycle; the fix_unifi_policy repair step assigns the policy later.
+	} else {
+		e.log.Debug("unifi policy assigned", "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
 	}
-	e.log.Debug("unifi policy assigned", "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)

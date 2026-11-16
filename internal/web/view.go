@@ -154,10 +154,10 @@ func linkExistingConfirm(fv linkExistingFormView) string {
 // the most recent pass and its pending actions, a short history of recent passes,
 // and the runner state that decides whether the trigger buttons show.
 type planView struct {
-	LatestRun *domain.ReconcileRun           // nil until at least one pass has run
-	Actions   []domain.PlannedAction         // actions recorded for LatestRun
-	Recent    []domain.ReconcileRun          // recent passes, newest first (for the history table)
-	HasRunner bool                           // reconcile credentials present → show trigger buttons
+	LatestRun *domain.ReconcileRun   // nil until at least one pass has run
+	Actions   []domain.PlannedAction // actions recorded for LatestRun
+	Recent    []domain.ReconcileRun  // recent passes, newest first (for the history table)
+	HasRunner bool                   // reconcile credentials present → show trigger buttons
 	// ApplyEnabled reports whether the periodic loop itself applies (sync mode).
 	// It does NOT gate the "Run full reconcile" button — a human can trigger a
 	// full, mutating pass from this page even when the loop is passive (check
@@ -365,6 +365,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionReactivate, "Reactivate member"},
 	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
+	{domain.ActionFixUnifiPolicy, "Assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "Update name from Wix"},
 	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
 	{domain.ActionResendWelcome, "Resend welcome email"},

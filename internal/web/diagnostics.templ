@@ -10,8 +10,9 @@ templ (s *Server) DiagnosticsPage(dv diagnosticsView) {
 		<h1>Diagnostics</h1>
 		<p class="muted">
 			Read-only connectivity probes against Wix, Google Directory, and UniFi
-			Access — useful for confirming credentials and network access are working
-			without waiting for a full reconcile pass.
+			Access, plus a check that the configured UniFi base access policy exists —
+			useful for confirming credentials and network access are working without
+			waiting for a full reconcile pass.
 		</p>
 		@DiagnosticsResults(dv)
 	}

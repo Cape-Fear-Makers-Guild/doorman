@@ -509,6 +509,7 @@ func seed(dbPath, fixturePath string) error {
 		{Type: domain.ActionProvision, WixMemberID: "wix-tara", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Reason: "entitled Wix member with no account yet"},
 		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
 		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
+		{Type: domain.ActionFixUnifiPolicy, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "active but UniFi door user lacks the base access policy"},
 		{Type: domain.ActionUpdateName, MemberID: noName.ID, Label: "Nadia Torres", Email: noName.PersonalEmail, Reason: `name changed in Wix: "(no name)" → "Nadia Torres"`},
 		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
 		{Type: domain.ActionDeprovision, MemberID: "seed-felix", Label: "Felix Ito", Email: "fito@" + orgDomain, Reason: "no longer entitled; suspend"},

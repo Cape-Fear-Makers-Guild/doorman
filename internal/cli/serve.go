@@ -5,12 +5,15 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/config"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/web"
 	"github.com/spf13/cobra"
@@ -59,6 +62,23 @@ func (a *app) serveCmd() *cobra.Command {
 				d, err = a.buildWithStore(ctx, st)
 				if err != nil {
 					return err
+				}
+
+				// A wrong UNIFI_BASE_ACCESS_POLICY_ID creates door users with no
+				// access, so refuse to mutate anything on it. Only a definitive
+				// "no such policy" counts; a flaky controller is left to the
+				// per-pass check.
+				if _, perr := d.engine.ValidateBasePolicy(ctx); perr != nil {
+					switch {
+					case errors.Is(perr, reconcile.ErrPolicyInvalid) && a.cfg.Mode == config.ModeSync:
+						return fmt.Errorf("UNIFI_BASE_ACCESS_POLICY_ID %q is not a valid UniFi access policy: %w",
+							a.cfg.UnifiBaseAccessPolicyID, perr)
+					case errors.Is(perr, reconcile.ErrPolicyInvalid):
+						a.log.Error("UNIFI_BASE_ACCESS_POLICY_ID is not a valid UniFi access policy; new members would get no door access",
+							"policy_id", a.cfg.UnifiBaseAccessPolicyID, "err", perr)
+					default:
+						a.log.Warn("could not validate UNIFI_BASE_ACCESS_POLICY_ID at startup", "err", perr)
+					}
 				}
 			}
 

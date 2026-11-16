@@ -22,6 +22,14 @@ type nameFix struct {
 	firstName, lastName string
 }
 
+// policyFix is an active, door-entitled member whose live UniFi user lacks the
+// base access policy. The user is carried so the repair can add the policy
+// without dropping any the user already has.
+type policyFix struct {
+	row  *domain.Member
+	user unifi.User
+}
+
 // snapshot rebuilds the cached cross-system status the web dashboard reads:
 // per-member live status (member_status) and entries with no correlating member
 // row at all (unmatched_entries). It makes no mutating calls to Wix, Google, or
@@ -36,17 +44,18 @@ type nameFix struct {
 // unifiUsers is a successful listing of the controller; only then is a stored
 // UnifiUserID missing from it flagged stale_unifi_id (a failed listing leaves
 // unifiUsers empty, which would otherwise flag every member).
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix) {
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
+	var policyFixes []policyFix
 
 	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
 		return IsEntitled(o, now)
 	})
 	if err != nil {
 		e.recordErr(sum, "snapshot: resolve wix members failed", err)
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -62,7 +71,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	})
 	if err != nil {
 		e.recordErr(sum, "snapshot: list google users failed", err)
-		return byWixID, nil, nil
+		return byWixID, nil, nil, nil
 	}
 	// googleIdentity carries what an orphan entry needs to be linkable: the
 	// immutable Directory id and the split name.
@@ -103,7 +112,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	members, err := e.store.ListAll(ctx)
 	if err != nil {
 		e.recordErr(sum, "snapshot: list members failed", err)
-		return byWixID, nil, nil
+		return byWixID, nil, nil, nil
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -202,6 +211,15 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				st.UnifiHasNFC = uu.HasNFC()
 				st.UnifiHasTouchPass = uu.HasTouchPass()
 				st.UnifiHasPolicy = e.opt.BaseAccessPolicyID == "" || uu.HasPolicy(e.opt.BaseAccessPolicyID)
+				// Repair a missing base policy only for a member meant to have door
+				// access; an unentitled active row is about to be suspended, so
+				// don't fix what is being revoked. A deactivated user is handled by
+				// the drift fix first.
+				if e.opt.BaseAccessPolicyID != "" && row.Status == domain.StatusMemberActive &&
+					uu.Status == unifi.StatusActive && !uu.HasPolicy(e.opt.BaseAccessPolicyID) &&
+					(st.WixEntitled || row.ManagedBy == domain.ManagedByManual) {
+					policyFixes = append(policyFixes, policyFix{row: row, user: uu})
+				}
 				if row.Status == domain.StatusMemberActive && uu.Status != unifi.StatusActive {
 					problems = append(problems, "unifi_inactive_drift")
 					// Only entitled members get their door access restored
@@ -289,11 +307,11 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	}
 	e.log.Debug("snapshot built", "members", len(statuses), "members_with_problems",
 		countIf(statuses, func(st domain.MemberStatus) bool { return len(st.Problems) > 0 }),
-		"problems", probCounts, "drift_fixes", len(driftFixes), "name_fixes", len(nameFixes),
+		"problems", probCounts, "drift_fixes", len(driftFixes), "name_fixes", len(nameFixes), "policy_fixes", len(policyFixes),
 		"unmatched", countBy(unmatched, func(u domain.UnmatchedEntry) string { return u.Source + "/" + u.Problem }))
 
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		e.recordErr(sum, "snapshot: save failed", err)
 	}
-	return byWixID, driftFixes, nameFixes
+	return byWixID, driftFixes, nameFixes, policyFixes
 }

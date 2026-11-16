@@ -267,7 +267,7 @@ All config comes from the environment; required values are validated at startup.
 | `WORKSPACE_DOMAIN` | ✅ | e.g. `cfmakers.com` |
 | `UNIFI_BASE_URL` | ✅ | `https://<console-ip>:12445` |
 | `UNIFI_BEARER_TOKEN` | ✅ | UniFi Access API token |
-| `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create |
+| `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create. Validated against the controller at startup and every pass: sync mode refuses to start on an invalid id, and while it is invalid no door users are created or repaired |
 | `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
 | `UNIFI_CONSOLE_URL` | – | the human-facing UniFi Access console, e.g. `https://unifi.ui.com/consoles/<console-id>` — distinct from `UNIFI_BASE_URL`'s API endpoint. Powers the member detail page's "open in UniFi Access" link; omitted entirely if unset. |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |

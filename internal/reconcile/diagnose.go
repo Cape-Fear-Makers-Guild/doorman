@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/unifi"
@@ -13,17 +14,27 @@ import (
 // Diagnose runs the read-only connectivity probes formerly behind `doorman doctor`.
 func (e *Engine) Diagnose(ctx context.Context) []domain.Check {
 	return []domain.Check{
-		diagnoseCheck("Wix", func() error {
+		diagnoseCheck("Wix", func() (string, error) {
 			_, err := e.wix.ListEntitlementOrders(ctx)
-			return err
+			return "", err
 		}),
-		diagnoseCheck("Google Directory", func() error {
+		diagnoseCheck("Google Directory", func() (string, error) {
 			// a benign existence check exercises auth + the directory scope
 			_, err := e.dir.UserExists(ctx, "doctor-noexist@"+e.opt.WorkspaceDomain)
-			return err
+			return "", err
 		}),
-		diagnoseCheck("UniFi Access", func() error {
-			return e.pingUnifi(ctx)
+		diagnoseCheck("UniFi Access", func() (string, error) {
+			return "", e.pingUnifi(ctx)
+		}),
+		diagnoseCheck("UniFi base access policy", func() (string, error) {
+			name, err := e.ValidateBasePolicy(ctx)
+			if err != nil {
+				return "", err
+			}
+			if name == "" {
+				return fmt.Sprintf("Base access policy (%s)", e.opt.BaseAccessPolicyID), nil
+			}
+			return fmt.Sprintf("Base access policy %q (%s)", name, e.opt.BaseAccessPolicyID), nil
 		}),
 	}
 }
@@ -39,10 +50,15 @@ func (e *Engine) pingUnifi(ctx context.Context) error {
 	return err
 }
 
-// diagnoseCheck runs one probe and turns its error (if any) into a domain.Check.
-func diagnoseCheck(name string, fn func() error) domain.Check {
-	if err := fn(); err != nil {
+// diagnoseCheck runs one probe and turns its result into a domain.Check. A probe
+// returns its own OK detail; an empty one defaults to "reachable".
+func diagnoseCheck(name string, fn func() (string, error)) domain.Check {
+	detail, err := fn()
+	if err != nil {
 		return domain.Check{Name: name, OK: false, Detail: err.Error()}
 	}
-	return domain.Check{Name: name, OK: true, Detail: "reachable"}
+	if detail == "" {
+		detail = "reachable"
+	}
+	return domain.Check{Name: name, OK: true, Detail: detail}
 }

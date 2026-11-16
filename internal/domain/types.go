@@ -212,6 +212,8 @@ const (
 	ActionResendWelcome = "resend_welcome"
 	ActionFixUnifiDrift = "fix_unifi_drift"
 	ActionUpdateName    = "update_name"
+	// ActionFixUnifiPolicy adds the base access policy to a door user lacking it.
+	ActionFixUnifiPolicy = "fix_unifi_policy"
 )
 
 // PlannedAction is one intended mutation computed during a reconcile pass. On a

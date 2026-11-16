@@ -31,6 +31,12 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 		return nil, fmt.Errorf("first and last name are required")
 	}
 
+	if opt.WithUnifi {
+		if err := e.requirePolicy(ctx); err != nil {
+			return nil, err
+		}
+	}
+
 	email, err := PickUsername(ctx, opt.First, opt.Last, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {
 		return nil, err

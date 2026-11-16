@@ -77,6 +77,12 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 		LookupOne(sponsor), IndexOrders(orders, now), now, 0)
 	sponsorEntitled := ent.Entitled
 
+	if opt.WithUnifi {
+		if err := e.requirePolicy(ctx); err != nil {
+			return nil, err
+		}
+	}
+
 	email, err := PickUsername(ctx, opt.First, opt.Last, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {
 		return nil, err
