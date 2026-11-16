@@ -140,3 +140,16 @@ func equalSlice(a, b []string) bool {
 	}
 	return true
 }
+
+// Wix saying hasNext=false while total exceeds what we received means the list
+// is truncated; returning it would read as "everyone else lapsed".
+func TestListEntitlementOrders_TruncatedTotalIsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"orders":[{"id":"o1","status":"ACTIVE","buyer":{"memberId":"m1"}}],
+			"pagingMetadata":{"count":1,"total":50,"hasNext":false}}`))
+	}))
+	defer srv.Close()
+	if _, err := newTestClient(srv).ListEntitlementOrders(context.Background()); err == nil {
+		t.Fatal("expected truncation error")
+	}
+}

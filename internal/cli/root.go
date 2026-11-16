@@ -108,6 +108,7 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		BaseAccessPolicyID:  a.cfg.UnifiBaseAccessPolicyID,
 		WorkspaceAdminEmail: a.cfg.GoogleImpersonate,
 		EndingSoonDays:      a.cfg.WebEndingSoonDays,
+		MaxSuspendPerPass:   a.cfg.MaxSuspendPerPass,
 	})
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 

@@ -128,6 +128,14 @@ func (c *HTTPClient) ListEntitlementOrders(ctx context.Context) ([]domain.Order,
 		}
 		offset += len(page.Orders)
 		if !page.PagingMetadata.HasNext || len(page.Orders) == 0 {
+			// Wix says there is nothing more, but if it also reported a total
+			// larger than what we received the list is truncated. Callers treat
+			// absence from this list as "no longer entitled", so fail loudly
+			// instead of returning a partial list.
+			m := page.PagingMetadata
+			if !m.TooManyToCount && m.Total > offset {
+				return nil, fmt.Errorf("wix ListOrders: truncated result: received %d orders but total is %d", offset, m.Total)
+			}
 			break
 		}
 	}

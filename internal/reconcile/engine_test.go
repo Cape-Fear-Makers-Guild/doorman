@@ -292,7 +292,7 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: nil} // nobody entitled
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -323,7 +323,7 @@ func TestReconcile_DeprovisionSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: nil} // nobody entitled
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -687,5 +687,71 @@ func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
 	}
 	if len(runs) != 1 || len(runs[0].ErrorMessages) != 1 || runs[0].ErrorMessages[0] != sum.ErrorMessages[0] {
 		t.Errorf("persisted run ErrorMessages = %v, want %v", runs[0].ErrorMessages, sum.ErrorMessages)
+	}
+}
+
+func seedActiveWix(t *testing.T, st store.Store, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("wix-%d", i)
+		if err := st.Upsert(context.Background(), &domain.Member{
+			WixMemberID: id, GoogleEmail: id + "@cfmakers.com", UnifiUserID: "uid-" + id,
+			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An empty Wix order list (bad token, outage returning 200 []) must never
+// suspend everyone.
+func TestReconcile_EmptyWixListWithholdsSuspensions(t *testing.T) {
+	ctx := context.Background()
+	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
+	seedActiveWix(t, st, 3)
+	eng := newTestEngine(&fakeWix{}, dir, &fakeMail{}, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 0 || len(dir.suspended) != 0 || len(door.deactivated) != 0 {
+		t.Errorf("suspended despite empty Wix list: sum=%d google=%v unifi=%v", sum.Suspended, dir.suspended, door.deactivated)
+	}
+	if sum.Errors == 0 || !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "withheld") {
+		t.Errorf("expected a recorded 'withheld' error, got %v", sum.ErrorMessages)
+	}
+}
+
+// A truncated-but-nonempty list that would suspend most members trips the
+// ratio cap; a handful of genuine lapses still go through.
+func TestReconcile_SuspendCap(t *testing.T) {
+	ctx := context.Background()
+
+	// 40 active, 1 entitled -> 39 planned, well over max(5, 10%) = 5.
+	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
+	seedActiveWix(t, st, 40)
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-0"}}}
+	sum, err := newTestEngine(w, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 0 || len(dir.suspended) != 0 {
+		t.Errorf("over-cap pass suspended %d", sum.Suspended)
+	}
+
+	// 40 active, 36 entitled -> 4 planned, under the floor of 5: applied.
+	dir, door, st = newFakeDir(), &fakeDoor{}, store.NewMemory()
+	seedActiveWix(t, st, 40)
+	var orders []domain.Order
+	for i := 0; i < 36; i++ {
+		orders = append(orders, domain.Order{Status: domain.StatusActive, BuyerMemberID: fmt.Sprintf("wix-%d", i)})
+	}
+	sum, err = newTestEngine(&fakeWix{orders: orders}, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 4 {
+		t.Errorf("under-cap suspended = %d, want 4", sum.Suspended)
 	}
 }

@@ -68,7 +68,7 @@ func TestReconcile_FamilyDependentSuspendsWhenSponsorLosesEntitlement(t *testing
 		t.Fatalf("upsert dependent: %v", err)
 	}
 
-	w := &fakeWix{orders: nil} // sponsor no longer entitled
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // sponsor no longer entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -99,7 +99,7 @@ func TestReconcile_FamilyDependentSuspendsWhenSponsorMissing(t *testing.T) {
 		t.Fatalf("upsert dependent: %v", err)
 	}
 
-	eng := newTestEngine(&fakeWix{}, dir, mail, door, st)
+	eng := newTestEngine(&fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}}, dir, mail, door, st)
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestReconcile_WixMemberWithSponsorFallbackSuspendsWhenBothLapse(t *testing.
 		t.Fatalf("upsert member: %v", err)
 	}
 
-	w := &fakeWix{orders: nil} // neither sponsor nor member has an entitled order
+	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // neither sponsor nor member has an entitled order
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)

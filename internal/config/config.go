@@ -63,6 +63,9 @@ type Config struct {
 	WebUsername       string
 	WebPassword       string
 	WebEndingSoonDays int
+	// MaxSuspendPerPass is the floor of the mass-suspension guard (see
+	// reconcile.Options.MaxSuspendPerPass). 0 means the engine default.
+	MaxSuspendPerPass int
 	// Mode is doorman serve's resolved run mode (see the Mode type). Only set by
 	// LoadForServe; zero value for every other command.
 	Mode Mode
@@ -223,6 +226,10 @@ func loadRaw() (*Config, []string) {
 		problems = append(problems, err.Error())
 	}
 	if c.WebEndingSoonDays, err = parseIntOr("WEB_ENDING_SOON_DAYS", 14); err != nil {
+		problems = append(problems, err.Error())
+	}
+
+	if c.MaxSuspendPerPass, err = parseIntOr("MAX_SUSPEND_PER_PASS", 5); err != nil {
 		problems = append(problems, err.Error())
 	}
 

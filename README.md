@@ -279,6 +279,7 @@ All config comes from the environment; required values are validated at startup.
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
 | `WEB_PASSWORD` | `serve` only | Basic Auth password for the dashboard |
 | `WEB_ENDING_SOON_DAYS` | – | days out a canceled-but-entitled Wix order is flagged "ending soon", default `14` |
+| `MAX_SUSPEND_PER_PASS` | – | mass-suspension guard floor, default `5`: a pass may suspend this many members (or 10% of active members, whichever is more); beyond that, or if Wix returns zero orders, suspensions are withheld and the pass records an error |
 
 The eight ✅ rows above are only required in `check`/`sync` mode (see
 [Run modes](#run-modes)); `viewer` mode (the default) ignores them entirely,

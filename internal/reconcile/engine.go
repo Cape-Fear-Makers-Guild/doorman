@@ -86,6 +86,33 @@ type Options struct {
 	// EndingSoonDays is how many days out a CANCELED-but-still-entitled Wix order
 	// is flagged as "ending soon" on the dashboard. Defaults to 14.
 	EndingSoonDays int
+	// MaxSuspendPerPass is the floor of the mass-suspension guard: a pass may
+	// always suspend up to this many members. Beyond it, suspensions are capped
+	// at MaxSuspendFraction of the active Wix-managed members. Defaults to 5.
+	MaxSuspendPerPass int
+	// MaxSuspendFraction is the largest share of active non-manual members a
+	// single pass may suspend (above the MaxSuspendPerPass floor). Defaults to 0.10.
+	MaxSuspendFraction float64
+}
+
+// suspendGuard decides whether a pass's planned suspensions look like real
+// lapses or like a bad Wix read (empty/truncated order list, schema change).
+// It returns a non-empty reason when suspensions must be withheld.
+func (e *Engine) suspendGuard(orderCount, planned, active int) string {
+	if planned == 0 {
+		return ""
+	}
+	if orderCount == 0 {
+		return fmt.Sprintf("Wix returned no orders but %d active members would be suspended", planned)
+	}
+	limit := e.opt.MaxSuspendPerPass
+	if f := int(float64(active) * e.opt.MaxSuspendFraction); f > limit {
+		limit = f
+	}
+	if planned > limit {
+		return fmt.Sprintf("%d suspensions planned exceeds the safety limit of %d (of %d active members)", planned, limit, active)
+	}
+	return ""
 }
 
 // Engine performs reconcile passes.
@@ -110,6 +137,12 @@ func New(w WixClient, dir Directory, mail Mailer, door DoorAccess, st store.Stor
 	}
 	if opt.EndingSoonDays <= 0 {
 		opt.EndingSoonDays = 14
+	}
+	if opt.MaxSuspendPerPass <= 0 {
+		opt.MaxSuspendPerPass = 5
+	}
+	if opt.MaxSuspendFraction <= 0 {
+		opt.MaxSuspendFraction = 0.10
 	}
 	return &Engine{wix: w, dir: dir, mail: mail, door: door, store: st, log: log, opt: opt}
 }
@@ -209,6 +242,26 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	}
 	look := LookupIn(byID)
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
+
+	// Mass-suspension guard: count what this pass would suspend before doing
+	// any of it. A bad Wix read (empty or truncated list, unknown status enum)
+	// looks like "everyone lapsed"; withhold suspensions rather than act on it.
+	var plannedSuspends, activeNonManual int
+	for _, row := range all {
+		if row.ManagedBy == domain.ManagedByManual || row.Status != domain.StatusMemberActive {
+			continue
+		}
+		activeNonManual++
+		if !Resolve(row, look, idx, now, endingSoon).Entitled {
+			plannedSuspends++
+		}
+	}
+	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual)
+	if blockReason != "" {
+		e.recordErr(&sum, "suspensions withheld by safety guard", errors.New(blockReason))
+	}
+	applySuspend := apply && blockReason == ""
+
 	for _, row := range all {
 		if row.ManagedBy == domain.ManagedByManual {
 			continue
@@ -231,8 +284,11 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if row.SponsorID != "" {
 				reason = "sponsor no longer entitled; suspend"
 			}
+			if blockReason != "" {
+				reason += " (WITHHELD: " + blockReason + ")"
+			}
 			plan = append(plan, planAction(domain.ActionDeprovision, row, reason))
-			if apply {
+			if applySuspend {
 				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
 				}
