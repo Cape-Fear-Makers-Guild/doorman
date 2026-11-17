@@ -11,12 +11,12 @@
 // top of the 13 fixture users (one member each) it adds a manual member with a
 // missing UniFi account, a few deliberate cross-system drift scenarios (Google
 // suspended while UniFi is still active, Wix unentitled while still active, a
-// Wix order ending soon), a few unmatched/orphan entries, two family-plan
-// dependents (issue #57 — one active because its sponsor is entitled, and
-// flagged wix_ending_soon because that sponsor's own order is the "ending
-// soon" demo below; the other flagged sponsor_missing because its sponsor no
-// longer exists), a family-match
-// Links-page candidate, and a handful of reconcile_runs history rows —
+// Wix order ending soon), a few unmatched/orphan entries, family-plan
+// dependents for the /families page (issue #57/#129 — a three-member family on
+// an entitled sponsor whose plan is ending soon, including a sponsor-fallback
+// member; a two-dependent family on an unentitled sponsor; a dependent whose
+// "sponsor" is a manual member and so can't sponsor; and an orphan whose
+// sponsor row no longer exists), a family-match Links-page candidate, and a handful of reconcile_runs history rows —
 // including read-only passes carrying a plan of pending actions (across every
 // action type) so the /plan page and its per-pass detail view render
 // meaningfully.
@@ -408,6 +408,70 @@ func seed(dbPath, fixturePath string) error {
 		UnifiStatus:     "INACTIVE",
 		SnapshotAt:      now,
 	})
+
+	// More families for the /families page (issue #129). Each helper call
+	// adds one dependent row plus its cached snapshot.
+	addDependent := func(m *domain.Member, ms domain.MemberStatus) error {
+		m.WelcomeSent = true
+		if err := st.Upsert(ctx, m); err != nil {
+			return fmt.Errorf("upsert %s %s: %w", m.FirstName, m.LastName, err)
+		}
+		ms.MemberID, ms.SnapshotAt = m.ID, now
+		statuses = append(statuses, ms)
+		return nil
+	}
+	// Alice Nguyen's family grows to three: a second family dependent, and
+	// Hana, who joined on her own Wix plan (now ended) and is linked to Alice
+	// as a sponsor fallback — still entitled via Alice for now.
+	if err := addDependent(&domain.Member{
+		SponsorID: aliceNguyenID, GoogleEmail: "mnguyen@" + orgDomain, GoogleUserID: "gid-milo",
+		UnifiUserID: "uid-milo", FirstName: "Milo", LastName: "Nguyen", PersonalEmail: "milo.nguyen@gmail.com",
+		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
+	}, domain.MemberStatus{
+		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
+		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true, UnifiHasPolicy: true,
+		Problems: []string{"wix_ending_soon"},
+	}); err != nil {
+		return err
+	}
+	if err := addDependent(&domain.Member{
+		SponsorID: aliceNguyenID, WixMemberID: "wix-hana", GoogleEmail: "hnguyen@" + orgDomain,
+		GoogleUserID: "gid-hana", UnifiUserID: "uid-hana", FirstName: "Hana", LastName: "Nguyen",
+		PersonalEmail: "hana.nguyen@example.com", PlanName: "Student Membership",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}, domain.MemberStatus{
+		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
+		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasNFC: true, UnifiHasPolicy: true,
+		Problems: []string{"wix_ending_soon"},
+	}); err != nil {
+		return err
+	}
+	// Sofia Marino (canceled, see above) sponsors two dependents who are
+	// therefore not entitled and already suspended.
+	for _, first := range []string{"Luca", "Rosa"} {
+		if err := addDependent(&domain.Member{
+			SponsorID: sofia.ID, GoogleEmail: strings.ToLower(first[:1]) + "marino@" + orgDomain,
+			GoogleUserID: "gid-" + strings.ToLower(first), FirstName: first, LastName: "Marino",
+			PersonalEmail: strings.ToLower(first) + ".marino@gmail.com",
+			ManagedBy:     domain.ManagedByFamily, Status: domain.StatusMemberSuspended,
+		}, domain.MemberStatus{
+			WixOrderStatus: "CANCELED", WixPlanName: sofia.PlanName,
+			GoogleExists: true, GoogleSuspended: true,
+		}); err != nil {
+			return err
+		}
+	}
+	// A dependent whose sponsor is Priya Shah, a manual member — she can't
+	// sponsor (domain.CanSponsor), so Ravi resolves to sponsor_missing.
+	if err := addDependent(&domain.Member{
+		SponsorID: manual.ID, GoogleEmail: "rshah@" + orgDomain, GoogleUserID: "gid-ravi",
+		FirstName: "Ravi", LastName: "Shah", PersonalEmail: "ravi.shah@gmail.com",
+		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberSuspended,
+	}, domain.MemberStatus{
+		GoogleExists: true, GoogleSuspended: true, Problems: []string{"sponsor_missing"},
+	}); err != nil {
+		return err
+	}
 
 	unmatched := []domain.UnmatchedEntry{
 		// A Google + UniFi orphan sharing Frank Mbeki's last name — the /links

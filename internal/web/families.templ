@@ -1,0 +1,136 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// FamiliesPage renders /families: each sponsor with the members whose
+// entitlement rides on them, plus orphaned dependents. Read-only; adding or
+// linking a family member stays on the sponsor's member detail page.
+templ (s *Server) FamiliesPage(fv familiesView) {
+	@s.layout("doorman — families", "families") {
+		<h1>Families</h1>
+		<p class="muted">
+			Each sponsor with the members whose access rides on their Wix plan. A
+			<strong>family</strong> dependent is covered only by the sponsor; a
+			<strong>fallback</strong> member has a Wix order of their own and loses
+			access only when both lapse. Each sync pass re-checks these.
+		</p>
+		<form
+			class="family-filter"
+			method="get"
+			action="/families"
+			hx-get="/families"
+			hx-trigger="input delay:250ms, submit"
+			hx-target="#families"
+			hx-select="#families"
+			hx-swap="outerHTML"
+			hx-push-url="true"
+		>
+			<input type="search" name="q" value={ fv.Query } placeholder="search name or email…"/>
+			<label class="family-toggle">
+				<input type="checkbox" name="problems" value="1" checked?={ fv.ProblemsOnly }/>
+				Only families with problems
+			</label>
+		</form>
+		@familiesResults(fv)
+	}
+}
+
+templ familiesResults(fv familiesView) {
+	<div id="families">
+		if fv.Filtered() {
+			<p class="muted">
+				Showing { strconv.Itoa(len(fv.Families)) } of { strconv.Itoa(fv.TotalFamilies) } families
+				and { strconv.Itoa(len(fv.Orphans)) } of { strconv.Itoa(fv.TotalOrphans) } orphaned dependents.
+			</p>
+		}
+		if len(fv.Orphans) > 0 {
+			<section id="orphans" class="family-card family-card-bad">
+				<div class="family-head">
+					<span class="family-title">Orphaned dependents ({ strconv.Itoa(len(fv.Orphans)) })</span>
+					@badge("bad", "sponsor missing")
+				</div>
+				<p class="muted family-note">
+					Their sponsor's member row no longer exists, so each sync pass treats
+					them as not entitled and keeps them suspended. To re-home one, use
+					<strong>Remove from family</strong> on their member page, then
+					<strong>Link existing member</strong> from the new sponsor's page.
+				</p>
+				<ul class="family-tree">
+					for _, o := range fv.Orphans {
+						@familyNode(familyMember{memberView: o, Fallback: o.Member.ManagedBy != domain.ManagedByFamily})
+					}
+				</ul>
+			</section>
+		}
+		for _, f := range fv.Families {
+			@familyCard(f)
+		}
+		if len(fv.Families) == 0 && len(fv.Orphans) == 0 {
+			if fv.Filtered() {
+				<p class="empty">no families match</p>
+			} else {
+				<p class="empty">no family-plan dependents yet</p>
+			}
+		}
+	</div>
+}
+
+templ familyCard(f familyView) {
+	<section id={ familyAnchor(f.Sponsor.Member.ID) } class={ "family-card", templ.KV("family-card-bad", len(f.Flags) > 0 && f.Flags[0].Class == "bad") }>
+		<div class="family-head">
+			<a class="family-title rowlink" href={ templ.URL("/members/" + f.Sponsor.Member.ID) }>{ memberName(f.Sponsor) }</a>
+			<span class="muted">
+				sponsor
+				if f.Sponsor.Status.WixPlanName != "" {
+					· { f.Sponsor.Status.WixPlanName }
+				}
+			</span>
+			<span class="family-badges">
+				@badge(wixBadge(f.Sponsor))
+				@badge(accessBadge(f.Sponsor.Member.Status))
+				for _, label := range problemLabels(f.Sponsor.Status.Problems) {
+					@badge("warn", label)
+				}
+			</span>
+		</div>
+		if f.Sponsor.Member.SponsorID != "" && f.Sponsor.SponsorExists {
+			<p class="muted family-note">
+				Also falls back on <a class="rowlink" href={ templ.URL(familyHref(f.Sponsor.Member.SponsorID, true)) }>{ f.Sponsor.SponsorName }</a>'s plan.
+			</p>
+		}
+		for _, fl := range f.Flags {
+			<p class={ "family-flag", "family-flag-" + fl.Class }>{ fl.Text }</p>
+		}
+		<ul class="family-tree">
+			for _, d := range f.Dependents {
+				@familyNode(d)
+			}
+		</ul>
+	</section>
+}
+
+templ familyNode(d familyMember) {
+	<li>
+		<a class="rowlink" href={ templ.URL("/members/" + d.Member.ID) }>{ memberName(d.memberView) }</a>
+		if d.Fallback {
+			@badge("muted", "fallback")
+		} else {
+			@badge("muted", "family")
+		}
+		@badge(wixBadge(d.memberView))
+		@badge(accessBadge(d.Member.Status))
+		for _, label := range problemLabels(d.Status.Problems) {
+			@badge("warn", label)
+		}
+		if d.SponsorsFamily {
+			<a class="rowlink family-sublink" href={ templ.URL("#" + familyAnchor(d.Member.ID)) }>sponsors a family ↓</a>
+		}
+	</li>
+}

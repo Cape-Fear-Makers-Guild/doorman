@@ -37,6 +37,7 @@ templ (s *Server) nav(active string) {
 		<nav class="nav-links">
 			@navLink("/", "Overview", active == "overview")
 			@navLink("/members", "Members", active == "members")
+			@navLink("/families", "Families", active == "families")
 			@navLink("/problems", "Problems", active == "problems")
 			@navLink("/links", "Links", active == "links")
 			@navLink("/plan", "Plan", active == "plan")
@@ -274,6 +275,36 @@ templ style() {
                  padding: var(--sp-4) var(--sp-5); margin-top: var(--sp-3); box-shadow: var(--shadow-sm); }
   .link-result-fail { margin-top: var(--sp-2); }
   .link-result-fail li { display: flex; align-items: center; gap: var(--sp-2); }
+
+  /* ---- Families (/families) ------------------------------------------- */
+  .family-filter { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+  .family-toggle { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4);
+                   font-size: .9rem; font-weight: 500; cursor: pointer; }
+  .family-toggle input { accent-color: var(--accent); cursor: pointer; }
+  .family-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+                 padding: var(--sp-4) var(--sp-5); margin-top: var(--sp-3); box-shadow: var(--shadow-sm);
+                 position: relative; overflow: hidden; scroll-margin-top: var(--sp-4); }
+  .family-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
+  .family-card-bad::before { background: var(--bad); }
+  .family-card:target { box-shadow: 0 0 0 3px var(--focus); }
+  .family-head { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; }
+  .family-title { font-weight: 650; font-size: 1.02rem; }
+  .family-badges { margin-left: auto; }
+  .family-note { margin: var(--sp-1) 0 0; font-size: .85rem; }
+  .family-flag { margin: var(--sp-2) 0 0; font-size: .85rem; font-weight: 600; }
+  .family-flag-bad { color: var(--bad); }
+  .family-flag-warn { color: var(--warn); }
+  /* Tree: a vertical rail from the sponsor with an elbow into each dependent. */
+  .family-tree { list-style: none; margin: var(--sp-3) 0 0; padding: 0 0 0 var(--sp-5); position: relative; }
+  .family-tree li { position: relative; margin: 0; padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); font-size: .9rem; }
+  .family-tree li::before { content: ""; position: absolute; left: 0; top: 0; height: 1.05rem;
+                            width: var(--sp-3); border-left: 2px solid var(--border-strong);
+                            border-bottom: 2px solid var(--border-strong); border-bottom-left-radius: var(--r-sm); }
+  .family-tree li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+                                            border-left: 2px solid var(--border-strong); }
+  .family-tree li > a.rowlink:first-child { margin-right: var(--sp-2); }
+  .family-sublink { font-size: .8rem; margin-left: var(--sp-2); }
+  a.tile-link { text-decoration: none; color: inherit; }
 
   /* ---- Style-guide page ------------------------------------------------ */
   .sg-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);

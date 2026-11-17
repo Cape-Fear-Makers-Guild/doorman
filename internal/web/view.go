@@ -25,6 +25,10 @@ type memberView struct {
 	// same condition the reconcile snapshot flags as the "sponsor_missing"
 	// problem (see internal/reconcile/snapshot.go).
 	SponsorName string
+	// SponsorExists is true when Member.SponsorID names a member row that
+	// still exists (valid sponsor or not) — distinguishing "sponsor row gone"
+	// (an orphan on /families) from a sponsor that merely has no name on file.
+	SponsorExists bool
 	// Dependents lists the family-managed members whose SponsorID points at
 	// this member, for the member detail page's "Dependents" section. Only
 	// ever populated for ManagedByWix rows; nil for everyone else, which is
@@ -148,6 +152,17 @@ func linkExistingConfirm(fv linkExistingFormView) string {
 	return fmt.Sprintf("Link %s as %s's family dependent? Their Google/UniFi access will be entitled by %s's "+
 		"membership whenever their own Wix subscription isn't active. This only updates doorman's own records.",
 		name, fv.SponsorName, fv.SponsorName)
+}
+
+// overviewView is everything the overview page and its polling panel need.
+type overviewView struct {
+	LastRun        *domain.ReconcileRun  // latest completed pass, nil if none yet
+	Runs           []domain.ReconcileRun // recent passes, newest first
+	ProblemCount   int
+	UnmatchedCount int
+	// OrphanCount is the number of dependents whose sponsor row no longer
+	// exists (the /families page's orphans section).
+	OrphanCount int
 }
 
 // planView is everything the /plan page (and its polling panel fragment) needs:

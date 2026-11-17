@@ -6,7 +6,7 @@
 // like" to a pull request without a reviewer needing to run the server
 // themselves.
 //
-// It hits the fixed routes (/, /members, /problems, /plan) plus detail pages
+// It hits the fixed routes (/, /members, /families, /problems, /plan) plus detail pages
 // discovered from those lists — one /members/{id}, one /plan/{runID} for a clean
 // pass, and (if one exists) another /plan/{runID} for a pass that recorded
 // errors — against an already-running doorman instance; see
@@ -79,6 +79,7 @@ func run() error {
 	pages := []page{
 		{"overview", "/"},
 		{"members", "/members"},
+		{"families", "/families"},
 		{"problems", "/problems"},
 		{"links", "/links"},
 		{"plan", "/plan"},

@@ -256,6 +256,35 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	return row, nil
 }
 
+// RemoveFromFamily detaches a member from its sponsor — the inverse of
+// LinkExistingDependent. Like it, it only changes doorman's own row and never
+// touches a Google/UniFi account:
+//
+//   - A family dependent becomes ManagedByManual with its current Status kept,
+//     so whoever had access keeps it (and whoever was suspended stays so)
+//     until an admin deprovisions, reactivates, or deletes it — sync passes
+//     leave manual rows alone.
+//   - A Wix-managed row with a sponsor fallback just loses the fallback; the
+//     next sync pass re-resolves it against its own Wix order alone, and
+//     suspends it then if that order isn't entitled.
+func (e *Engine) RemoveFromFamily(ctx context.Context, id string) (*domain.Member, error) {
+	row, err := e.lookupAllowed(ctx, id, domain.MutateLeaveFamily)
+	if err != nil {
+		return nil, fmt.Errorf("remove from family: %w", err)
+	}
+	formerSponsor := row.SponsorID
+	row.SponsorID = ""
+	if row.ManagedBy == domain.ManagedByFamily {
+		row.ManagedBy = domain.ManagedByManual
+	}
+	if err := e.store.Upsert(ctx, row); err != nil {
+		return nil, fmt.Errorf("remove from family: persist member: %w", err)
+	}
+	e.log.Info("removed member from family",
+		"member_id", row.ID, "former_sponsor_id", formerSponsor, "managed_by", row.ManagedBy, "status", row.Status)
+	return row, nil
+}
+
 // findFamilyRow looks for an existing dependent row this request should update
 // rather than duplicate: first by an identity (Google/UniFi user id) already
 // recorded against this sponsor, then — since the two sides of one dependent

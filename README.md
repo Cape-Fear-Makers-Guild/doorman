@@ -178,7 +178,12 @@ suspend/reactivate — Wix drives their status through the entitlement diff
 instead, and there's no local name/email to edit. Wix-managed members
 additionally get **Add family member**, which provisions a brand-new
 family-plan dependent tied to that member as sponsor (see
-[Family-plan dependents](#family-plan-dependents) below). Each action is
+[Family-plan dependents](#family-plan-dependents) below). Any member tied to a
+sponsor gets **Remove from family**, which clears the sponsor link: a family
+dependent becomes a manual member and keeps its current access until you
+deprovision or delete it, while a Wix member with a sponsor fallback falls
+back to its own Wix plan alone, and the next sync pass suspends it if that
+plan isn't active. Each action is
 behind a confirmation prompt describing exactly what it will do.
 
 ### Links page
@@ -266,6 +271,11 @@ on an entitled Wix sponsor's own member detail page to provision a brand-new
 dependent — someone who doesn't yet exist in Google/UniFi at all — directly. If
 the sponsor isn't currently entitled when a new dependent is added, the
 dependent is still created but starts suspended rather than briefly active.
+
+The dashboard's **Families** page (`/families`) shows every sponsor with the
+members whose access rides on them, flagging sponsors that aren't entitled (or
+can't sponsor at all) and listing orphaned dependents whose sponsor row is
+gone. It's read-only; filter it with `?q=` (name or email) and `?problems=1`.
 
 ### Trying the dashboard without credentials
 

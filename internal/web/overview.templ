@@ -10,22 +10,24 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-templ (s *Server) OverviewPage(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
+templ (s *Server) OverviewPage(ov overviewView) {
 	@s.layout("doorman — overview", "overview") {
 		<h1>Overview</h1>
-		@OverviewPanel(lastRun, runs, problemCount, unmatchedCount)
+		@OverviewPanel(ov)
 	}
 }
 
 // OverviewPanel is the auto-refreshing fragment: it re-fetches and swaps
 // itself in place every 30s, so it must carry its own hx-* attributes.
-templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int) {
+templ OverviewPanel(ov overviewView) {
+	{{ lastRun, runs := ov.LastRun, ov.Runs }}
 	<div id="overview-panel" hx-get="/overview/panel" hx-trigger="every 30s" hx-target="this" hx-swap="outerHTML">
 		if lastRun != nil {
 			<div class="tiles">
 				<div class="tile"><div class="n">{ strconv.Itoa(lastRun.Entitled) }</div><div class="l">entitled</div></div>
-				<div class="tile"><div class="n">{ strconv.Itoa(problemCount) }</div><div class="l">problems flagged</div></div>
-				<div class="tile"><div class="n">{ strconv.Itoa(unmatchedCount) }</div><div class="l">unmatched entries</div></div>
+				<div class="tile"><div class="n">{ strconv.Itoa(ov.ProblemCount) }</div><div class="l">problems flagged</div></div>
+				<div class="tile"><div class="n">{ strconv.Itoa(ov.UnmatchedCount) }</div><div class="l">unmatched entries</div></div>
+				<a class="tile tile-link" href="/families#orphans" title="Dependents whose sponsor no longer exists"><div class="n">{ strconv.Itoa(ov.OrphanCount) }</div><div class="l">orphaned dependents</div></a>
 				<div class="tile"><div class="n">{ strconv.Itoa(lastRun.Errors) }</div><div class="l">errors (last pass)</div></div>
 			</div>
 			<p class="muted">Last pass { ago(lastRun.StartedAt) } ago, took { lastRun.Duration.String() }{ dryRunSuffix(lastRun.DryRun) }.</p>

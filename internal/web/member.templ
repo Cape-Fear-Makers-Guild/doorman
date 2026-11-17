@@ -27,6 +27,7 @@ templ (s *Server) MemberPage(v memberView) {
 						} else {
 							@badge("bad", "missing")
 						}
+						<a class="rowlink family-sublink" href={ templ.URL(familyHref(v.Member.SponsorID, v.SponsorExists)) }>view family →</a>
 					</td>
 				</tr>
 			}
@@ -83,7 +84,10 @@ templ (s *Server) MemberPage(v memberView) {
 		}
 
 		if v.Member.ManagedBy == domain.ManagedByWix && len(v.Dependents) > 0 {
-			<h2>Dependents</h2>
+			<div class="group-head">
+				<h2>Dependents</h2>
+				<a class="rowlink" href={ templ.URL(familyHref(v.Member.ID, true)) }>view family →</a>
+			</div>
 			<ul>
 				for _, d := range v.Dependents {
 					<li>
@@ -144,6 +148,11 @@ templ memberActions(v memberView) {
 						<button type="submit" class="primary">Reactivate</button>
 					</form>
 				}
+			}
+			if domain.Allows(v.Member, domain.MutateLeaveFamily) {
+				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/remove-from-family") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), removeFromFamilyConfirm(v)) }>
+					<button type="submit">Remove from family</button>
+				</form>
 			}
 			if domain.Allows(v.Member, domain.MutateDelete) {
 				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/delete") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), deleteConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>

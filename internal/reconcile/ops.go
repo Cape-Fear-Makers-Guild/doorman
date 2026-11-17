@@ -17,6 +17,7 @@ const (
 	OpLinkAccounts          OpKind = "link_accounts"
 	OpLinkFamily            OpKind = "link_family"
 	OpLinkExistingDependent OpKind = "link_existing_dependent"
+	OpRemoveFromFamily      OpKind = "remove_from_family"
 	OpProvisionManual       OpKind = "provision_manual"
 	OpProvisionDependent    OpKind = "provision_dependent"
 	OpUpdateManual          OpKind = "update_manual"
@@ -79,6 +80,15 @@ func LinkExistingDependent(sponsorID, memberID string) Op {
 	return Op{Kind: OpLinkExistingDependent, Args: args,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
 			return e.LinkExistingDependent(ctx, sponsorID, memberID)
+		}}
+}
+
+// RemoveFromFamily detaches a member from its sponsor (see
+// Engine.RemoveFromFamily).
+func RemoveFromFamily(id string) Op {
+	return Op{Kind: OpRemoveFromFamily, Args: id,
+		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
+			return e.RemoveFromFamily(ctx, id)
 		}}
 }
 

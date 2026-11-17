@@ -44,6 +44,30 @@ func TestAllow(t *testing.T) {
 	}
 }
 
+// LeaveFamily keys on SponsorID as well as managed_by, so it's outside the
+// managed_by-only table above.
+func TestAllow_LeaveFamily(t *testing.T) {
+	for _, tc := range []struct {
+		managedBy, sponsorID string
+		ok                   bool
+	}{
+		{ManagedByFamily, "s1", true},
+		{ManagedByWix, "s1", true},
+		{ManagedByWix, "", false},
+		{ManagedByFamily, "", false},
+		{ManagedByManual, "s1", false}, // shouldn't exist, but isn't detachable
+		{ManagedByManual, "", false},
+	} {
+		err := Allow(&Member{ID: "m1", ManagedBy: tc.managedBy, SponsorID: tc.sponsorID}, MutateLeaveFamily)
+		if (err == nil) != tc.ok {
+			t.Errorf("Allow(managed_by=%s, sponsor=%q, leave_family) = %v, want ok=%v", tc.managedBy, tc.sponsorID, err, tc.ok)
+		}
+		if err != nil && !errors.Is(err, ErrNotAllowed) {
+			t.Errorf("error %v does not wrap ErrNotAllowed", err)
+		}
+	}
+}
+
 func TestAllow_NilMember(t *testing.T) {
 	if err := Allow(nil, MutateEdit); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("Allow(nil, MutateEdit) = %v, want ErrNotAllowed", err)

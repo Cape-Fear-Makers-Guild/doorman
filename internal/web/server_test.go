@@ -57,6 +57,8 @@ type fakeReconciler struct {
 	deleteErr       error
 	resends         []string
 	resendErr       error
+	removeFamily    []string
+	removeFamilyErr error
 	diagnoseChecks  []domain.Check
 	diagnoseCalls   atomic.Int32
 }
@@ -144,6 +146,13 @@ func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member,
 			return nil, f.deleteErr
 		}
 		return &domain.Member{ID: id}, nil
+	case reconcile.OpRemoveFromFamily:
+		id := op.Args.(string)
+		f.removeFamily = append(f.removeFamily, id)
+		if f.removeFamilyErr != nil {
+			return nil, f.removeFamilyErr
+		}
+		return &domain.Member{ID: id, FirstName: "Bo", LastName: "Adams", ManagedBy: domain.ManagedByManual}, nil
 	case reconcile.OpResendWelcome:
 		id := op.Args.(string)
 		f.resends = append(f.resends, id)
@@ -151,6 +160,12 @@ func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member,
 	default:
 		panic(fmt.Sprintf("fakeReconciler.Do: unhandled op kind %q", op.Kind))
 	}
+}
+
+func (f *fakeReconciler) removeFamilyCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removeFamily...)
 }
 
 func (f *fakeReconciler) dependentCalls() []reconcile.DependentOptions {
@@ -322,7 +337,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 		return resp
 	}
 
-	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/problems", "/links", "/plan", "/audit", "/styleguide"} {
+	for _, path := range []string{"/", "/members", "/members/" + member.ID, "/families", "/problems", "/links", "/plan", "/audit", "/styleguide"} {
 		resp := get(path)
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {

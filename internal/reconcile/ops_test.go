@@ -37,6 +37,7 @@ func TestOpConstructorsSetKindAndArgs(t *testing.T) {
 		{"ReactivateManual", ReactivateManual("member-1"), OpReactivateManual, "member-1"},
 		{"DeleteManual", DeleteManual("member-1"), OpDeleteManual, "member-1"},
 		{"ResendWelcome", ResendWelcome("member-1"), OpResendWelcome, "member-1"},
+		{"RemoveFromFamily", RemoveFromFamily("member-1"), OpRemoveFromFamily, "member-1"},
 	}
 
 	seen := make(map[OpKind]bool)

@@ -81,7 +81,7 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 		st, ok := statuses[m.ID]
 		v := memberView{Member: m, Status: st, HasStatus: ok, CanWrite: s.reconciler != nil}
 		if m.SponsorID != "" {
-			v.SponsorName = nameByID[m.SponsorID]
+			v.SponsorName, v.SponsorExists = nameByID[m.SponsorID]
 		}
 		if m.ManagedBy == domain.ManagedByWix {
 			for _, d := range dependentsBySponsor[m.ID] {
@@ -106,37 +106,47 @@ func (s *Server) memberViews(r *http.Request) ([]memberView, error) {
 
 // overviewData loads everything the overview page (and its auto-refreshing
 // panel fragment) needs.
-func (s *Server) overviewData(r *http.Request) (lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, problemCount, unmatchedCount int, err error) {
+func (s *Server) overviewData(r *http.Request) (overviewView, error) {
 	ctx := r.Context()
-	runs, err = s.store.ListReconcileRuns(ctx, 20)
+	runs, err := s.store.ListReconcileRuns(ctx, 20)
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return overviewView{}, err
 	}
 	statuses, err := s.store.ListMemberStatus(ctx)
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return overviewView{}, err
 	}
 	unmatched, err := s.store.ListUnmatched(ctx)
 	if err != nil {
-		return nil, nil, 0, 0, err
+		return overviewView{}, err
+	}
+	members, err := s.store.ListAll(ctx)
+	if err != nil {
+		return overviewView{}, err
 	}
 
-	for _, st := range statuses {
-		problemCount += len(st.Problems)
+	ov := overviewView{
+		// A failed pass recorded no counts, so the tiles describe the latest
+		// pass that completed; the panel calls out a failed latest pass
+		// separately.
+		LastRun:        domain.LatestCompleted(runs),
+		Runs:           runs,
+		UnmatchedCount: domain.CountUndismissed(unmatched),
+		OrphanCount:    orphanCount(members),
 	}
-	// A failed pass recorded no counts, so the tiles describe the latest pass
-	// that completed; the panel calls out a failed latest pass separately.
-	lastRun = domain.LatestCompleted(runs)
-	return lastRun, runs, problemCount, domain.CountUndismissed(unmatched), nil
+	for _, st := range statuses {
+		ov.ProblemCount += len(st.Problems)
+	}
+	return ov, nil
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
-	lastRun, runs, problemCount, unmatchedCount, err := s.overviewData(r)
+	ov, err := s.overviewData(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, s.OverviewPage(lastRun, runs, problemCount, unmatchedCount))
+	s.render(w, r, s.OverviewPage(ov))
 }
 
 // handleStyleGuide serves the living style guide — a static page rendering every
@@ -150,12 +160,12 @@ func (s *Server) handleStyleGuide(w http.ResponseWriter, r *http.Request) {
 // (see OverviewPanel's hx-trigger) to refresh the tiles and recent-run table
 // in place.
 func (s *Server) handleOverviewPanel(w http.ResponseWriter, r *http.Request) {
-	lastRun, runs, problemCount, unmatchedCount, err := s.overviewData(r)
+	ov, err := s.overviewData(r)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, OverviewPanel(lastRun, runs, problemCount, unmatchedCount))
+	s.render(w, r, OverviewPanel(ov))
 }
 
 func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {

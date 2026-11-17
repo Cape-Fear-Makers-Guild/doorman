@@ -34,6 +34,8 @@ const (
 	// MutateBecomeDependent is whether a member row may itself be converted
 	// into (or linked as) a family dependent of some other sponsor.
 	MutateBecomeDependent Mutation = "become_dependent"
+	// MutateLeaveFamily detaches a member from its sponsor (clears SponsorID).
+	MutateLeaveFamily Mutation = "leave_family"
 )
 
 // ErrNotAllowed is the sentinel every Allow rejection wraps, so a caller can
@@ -66,6 +68,10 @@ var ErrNotAllowed = errors.New("mutation not allowed for this member")
 //   - BecomeDependent (being linked under a sponsor) is offered for manual or
 //     Wix rows: a family dependent already rides on a different sponsor, and
 //     re-linking it here is out of scope.
+//   - LeaveFamily (detaching from a sponsor) is offered for any row that has
+//     a SponsorID: a family dependent becomes a manual member, and a Wix row
+//     with a sponsor fallback simply loses the fallback. Unlike the rest of
+//     the matrix, this keys on SponsorID rather than managed_by alone.
 func Allow(m *Member, mut Mutation) error {
 	if m == nil {
 		return fmt.Errorf("%w: no member", ErrNotAllowed)
@@ -84,6 +90,13 @@ func Allow(m *Member, mut Mutation) error {
 	case MutateSponsor:
 		if err := CanSponsor(m); err != nil {
 			return fmt.Errorf("%w: %s", ErrNotAllowed, err)
+		}
+	case MutateLeaveFamily:
+		if m.SponsorID == "" {
+			return fmt.Errorf("%w: member %s has no sponsor", ErrNotAllowed, m.ID)
+		}
+		if m.ManagedBy != ManagedByFamily && m.ManagedBy != ManagedByWix {
+			return fmt.Errorf("%w: member %s is not a family dependent or sponsor-fallback member", ErrNotAllowed, m.ID)
 		}
 	case MutateBecomeDependent:
 		if m.ManagedBy != ManagedByManual && m.ManagedBy != ManagedByWix {
