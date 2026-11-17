@@ -3,14 +3,18 @@
 
 package web
 
-import "strconv"
+import (
+	"strconv"
 
-templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memberProblemEntry, unmatchedGroups []unmatchedGroup) {
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+templ (s *Server) ProblemsPage(v problemsView) {
 	@s.layout("doorman — problems", "problems") {
 		<h1>Problems</h1>
 
 		<h2>Member issues</h2>
-		for _, g := range memberGroups {
+		for _, g := range v.MemberGroups {
 			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
 			<table class="sortable">
 				<thead>
@@ -26,23 +30,23 @@ templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memb
 				</tbody>
 			</table>
 		}
-		if len(memberGroups) == 0 {
+		if len(v.MemberGroups) == 0 {
 			<p class="empty">none</p>
 		}
 
-		<h2>No name on file ({ strconv.Itoa(len(noNameEntries)) })</h2>
+		<h2>No name on file ({ strconv.Itoa(len(v.NoNameEntries)) })</h2>
 		<p class="muted">
 			Members with no first or last name in Wix — usually a link-only member
 			(see the Links page) whose Wix contact was never given a name. Not
 			something a sync pass can fix; the name has to be added on Wix.
 		</p>
-		if len(noNameEntries) > 0 {
+		if len(v.NoNameEntries) > 0 {
 			<table class="sortable">
 				<thead>
 					<tr><th>Name</th><th>Email</th></tr>
 				</thead>
 				<tbody>
-					for _, e := range noNameEntries {
+					for _, e := range v.NoNameEntries {
 						<tr>
 							<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>(no name)</a></td>
 							<td>{ e.Email }</td>
@@ -60,11 +64,27 @@ templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memb
 			Several of these are often one person with accounts made outside doorman —
 			<a class="rowlink" href="/links">review proposed links →</a>
 		</p>
-		for _, g := range unmatchedGroups {
-			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+		for _, g := range v.UnmatchedGroups {
+			<div class="group-head">
+				<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+				if g.CanDismiss && len(g.Entries) > 1 {
+					<form class="inline" method="post" action="/problems/dismiss-all" onsubmit={ templ.JSFuncCall("confirmProblemAction", templ.JSExpression("event"), dismissAllConfirm(len(g.Entries))) }>
+						<input type="hidden" name="problem" value={ g.Code }/>
+						for _, e := range g.Entries {
+							<input type="hidden" name="external_id" value={ e.ExternalID }/>
+						}
+						<button type="submit" class="small">Dismiss all in this group</button>
+					</form>
+				}
+			</div>
 			<table class="sortable">
 				<thead>
-					<tr><th>Source</th><th>Name</th><th>Email</th><th>Detail</th></tr>
+					<tr>
+						<th>Source</th><th>Name</th><th>Email</th><th>Detail</th>
+						if g.CanDismiss {
+							<th></th>
+						}
+					</tr>
 				</thead>
 				<tbody>
 					for _, e := range g.Entries {
@@ -73,13 +93,71 @@ templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memb
 							<td>{ e.Label }</td>
 							<td>{ e.Email }</td>
 							<td>{ e.Detail }</td>
+							if g.CanDismiss {
+								<td class="row-action">
+									@unmatchedActionForm("/problems/dismiss", "Dismiss", e)
+								</td>
+							}
 						</tr>
 					}
 				</tbody>
 			</table>
 		}
-		if len(unmatchedGroups) == 0 {
+		if len(v.UnmatchedGroups) == 0 {
 			<p class="empty">none</p>
 		}
+
+		if len(v.Dismissed) > 0 {
+			<h2>Dismissed ({ strconv.Itoa(len(v.Dismissed)) })</h2>
+			<p class="muted">
+				Hidden from the groups above and from the Overview and Discord counts.
+				They still show up on the Links page. A dismissal clears itself when the
+				entry changes, for example when a canceled subscriber re-subscribes.
+			</p>
+			<table class="sortable">
+				<thead>
+					<tr>
+						<th>Problem</th><th>Name</th><th>Email</th><th>Detail</th>
+						if v.CanWrite {
+							<th></th>
+						}
+					</tr>
+				</thead>
+				<tbody>
+					for _, e := range v.Dismissed {
+						<tr>
+							<td>{ problemLabelText[e.Problem] }</td>
+							<td>{ e.Label }</td>
+							<td>{ e.Email }</td>
+							<td>{ e.Detail }</td>
+							if v.CanWrite {
+								<td class="row-action">
+									@unmatchedActionForm("/problems/restore", "Restore", e)
+								</td>
+							}
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+		if v.CanWrite {
+			<script>
+				function confirmProblemAction(event, message) {
+					if (!confirm(message)) event.preventDefault();
+				}
+			</script>
+		}
 	}
+}
+
+// unmatchedActionForm posts one entry's (source, external_id, problem) key to
+// a dismiss/restore endpoint. A plain form POST + redirect, like the member
+// detail page's actions.
+templ unmatchedActionForm(action, label string, e domain.UnmatchedEntry) {
+	<form class="inline" method="post" action={ templ.SafeURL(action) }>
+		<input type="hidden" name="source" value={ e.Source }/>
+		<input type="hidden" name="external_id" value={ e.ExternalID }/>
+		<input type="hidden" name="problem" value={ e.Problem }/>
+		<button type="submit" class="small">{ label }</button>
+	</form>
 }

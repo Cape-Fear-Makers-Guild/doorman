@@ -31,10 +31,17 @@ func TestStoreReporterSnapshot(t *testing.T) {
 			{MemberID: "m1", Problems: []string{"no_access_method"}},
 			{MemberID: "m2", Problems: []string{"missing_email", "google_unifi_drift"}},
 		},
-		[]domain.UnmatchedEntry{{Source: "google", Problem: "orphan_google_account"}},
+		[]domain.UnmatchedEntry{
+			{Source: "google", Problem: "orphan_google_account"},
+			// Dismissed on the Problems page, so it's left out of the count.
+			{Source: "wix", Problem: "wix_canceled_unlinked", ExternalID: "wix-old"},
+		},
 	)
 	if err != nil {
 		t.Fatalf("save snapshot: %v", err)
+	}
+	if err := st.DismissUnmatched(ctx, "wix", "wix-old", "wix_canceled_unlinked"); err != nil {
+		t.Fatalf("dismiss: %v", err)
 	}
 
 	// Two passes, with different action counts: /status must report the newest

@@ -37,6 +37,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/audit"
@@ -496,8 +497,23 @@ func seed(dbPath, fixturePath string) error {
 		{Source: "google", Problem: "orphan_account_suspended", Label: "Nadia Torres", Email: "nadia.torres@example.com",
 			ExternalID: "gid-nadia", FirstName: "Nadia", LastName: "Torres", SnapshotAt: now},
 	}
+	// Canceled subscribers from before the current door controller, with no
+	// Google/UniFi account left to link. The operator dismissed two of them,
+	// so the Problems page shows its Dismissed section.
+	for _, p := range []struct{ id, first, last string }{
+		{"wix-hal", "Hal", "Brennan"}, {"wix-june", "June", "Akers"}, {"wix-rosa", "Rosa", "Delgado"},
+	} {
+		unmatched = append(unmatched, domain.UnmatchedEntry{Source: "wix", Problem: "wix_canceled_unlinked",
+			Label: p.first + " " + p.last, Email: strings.ToLower(p.first+"."+p.last) + "@example.com",
+			Detail: "Maker Membership", ExternalID: p.id, FirstName: p.first, LastName: p.last, SnapshotAt: now})
+	}
 	if err := st.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		return fmt.Errorf("save snapshot: %w", err)
+	}
+	for _, id := range []string{"wix-june", "wix-rosa"} {
+		if err := st.DismissUnmatched(ctx, "wix", id, "wix_canceled_unlinked"); err != nil {
+			return fmt.Errorf("dismiss %s: %w", id, err)
+		}
 	}
 
 	// Recent passes. DryRun=true marks a read-only pass (plan recorded, nothing

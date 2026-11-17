@@ -213,6 +213,23 @@ already welcomed, since the member has a working password already. Applying a
 link needs the process that owns the state database; a credential-less viewer can
 see the proposals but not confirm them.
 
+### Dismissing canceled subscribers
+
+A canceled Wix subscriber with no member row is listed on the Problems page as
+"Canceled Wix subscriber, not linked". Those entries are rebuilt from Wix on every
+sync pass, so they can't be deleted. When one needs no action (for example, an
+old member whose accounts are long gone), **Dismiss** it, or use **Dismiss all
+in this group**. A dismissed entry is hidden from the Problems groups and from the
+Overview and Discord unmatched counts, but the Links page still matches against
+it. Dismissed entries are listed at the bottom of the Problems page with a
+**Restore** button.
+
+Dismissing changes nothing in Wix, Google, UniFi, or the members table, and is
+recorded in the audit log. Only this group can be dismissed: orphan Google and
+door accounts always stay visible. A dismissal is cleared automatically once its
+entry changes. If the person re-subscribes, the next sync pass provisions them as
+usual.
+
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
 HTTP Basic Auth) — a deliberately simple v1; see
 [#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned

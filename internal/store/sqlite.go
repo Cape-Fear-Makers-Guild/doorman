@@ -306,6 +306,19 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 		}
 	}
 
+	// Drop dismissals whose entry is gone or now has a different problem
+	// (e.g. a canceled subscriber re-subscribed). Done in this transaction so
+	// a pass that never reaches SaveSnapshot (e.g. a failed Wix read) leaves
+	// the dismissals alone.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM dismissed_entries WHERE NOT EXISTS (
+			SELECT 1 FROM unmatched_entries u
+			WHERE u.source = dismissed_entries.source
+			  AND u.external_id = dismissed_entries.external_id
+			  AND u.problem = dismissed_entries.problem)`); err != nil {
+		return fmt.Errorf("prune dismissed_entries: %w", err)
+	}
+
 	return tx.Commit()
 }
 
@@ -362,8 +375,12 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 
 func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT source, problem, label, email, detail, external_id, first_name, last_name, snapshot_at
-		 FROM unmatched_entries ORDER BY source, label`)
+		`SELECT u.source, u.problem, u.label, u.email, u.detail, u.external_id,
+		        u.first_name, u.last_name, u.snapshot_at, d.source IS NOT NULL
+		 FROM unmatched_entries u
+		 LEFT JOIN dismissed_entries d
+		   ON d.source = u.source AND d.external_id = u.external_id AND d.problem = u.problem
+		 ORDER BY u.source, u.label`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,14 +390,31 @@ func (s *SQLite) ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, er
 	for rows.Next() {
 		var u domain.UnmatchedEntry
 		var snapshotAt string
+		var dismissed int
 		if err := rows.Scan(&u.Source, &u.Problem, &u.Label, &u.Email, &u.Detail,
-			&u.ExternalID, &u.FirstName, &u.LastName, &snapshotAt); err != nil {
+			&u.ExternalID, &u.FirstName, &u.LastName, &snapshotAt, &dismissed); err != nil {
 			return nil, err
 		}
 		u.SnapshotAt, _ = time.Parse(time.RFC3339, snapshotAt)
+		u.Dismissed = dismissed != 0
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+func (s *SQLite) DismissUnmatched(ctx context.Context, source, externalID, problem string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO dismissed_entries (source, external_id, problem, dismissed_at)
+		VALUES (?,?,?,?) ON CONFLICT DO NOTHING`,
+		source, externalID, problem, time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+func (s *SQLite) RestoreUnmatched(ctx context.Context, source, externalID, problem string) error {
+	_, err := s.db.ExecContext(ctx,
+		`DELETE FROM dismissed_entries WHERE source = ? AND external_id = ? AND problem = ?`,
+		source, externalID, problem)
+	return err
 }
 
 // planActionRetentionRuns bounds worst-case growth of planned_actions: after a

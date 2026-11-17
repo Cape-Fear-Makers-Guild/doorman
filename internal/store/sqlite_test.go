@@ -608,3 +608,78 @@ func TestSQLite_ConnectionPragmas(t *testing.T) {
 		}
 	}
 }
+
+// TestDismissedEntries covers dismiss/restore and the SaveSnapshot pruning of
+// dismissals whose entry is gone or has a new problem code, for both stores.
+func TestDismissedEntries(t *testing.T) {
+	for name, s := range map[string]Store{"sqlite": newTestStore(t), "memory": NewMemory()} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			canceled := domain.UnmatchedEntry{Source: "wix", Problem: "wix_canceled_unlinked",
+				ExternalID: "wix-1", Label: "Old Member"}
+			other := domain.UnmatchedEntry{Source: "wix", Problem: "wix_canceled_unlinked",
+				ExternalID: "wix-2", Label: "Other Member"}
+			snapshot := func(entries ...domain.UnmatchedEntry) {
+				t.Helper()
+				if err := s.SaveSnapshot(ctx, nil, entries); err != nil {
+					t.Fatalf("SaveSnapshot: %v", err)
+				}
+			}
+			dismissed := func() map[string]bool {
+				t.Helper()
+				got, err := s.ListUnmatched(ctx)
+				if err != nil {
+					t.Fatalf("ListUnmatched: %v", err)
+				}
+				out := map[string]bool{}
+				for _, u := range got {
+					if u.Dismissed {
+						out[u.ExternalID] = true
+					}
+				}
+				return out
+			}
+
+			snapshot(canceled, other)
+			if err := s.DismissUnmatched(ctx, "wix", "wix-1", "wix_canceled_unlinked"); err != nil {
+				t.Fatalf("DismissUnmatched: %v", err)
+			}
+			if err := s.DismissUnmatched(ctx, "wix", "wix-1", "wix_canceled_unlinked"); err != nil {
+				t.Fatalf("DismissUnmatched twice: %v", err)
+			}
+			if got := dismissed(); !got["wix-1"] || got["wix-2"] {
+				t.Fatalf("dismissed = %v, want only wix-1", got)
+			}
+
+			// The next pass rebuilds the same entry: the dismissal survives.
+			snapshot(canceled, other)
+			if got := dismissed(); !got["wix-1"] {
+				t.Fatalf("dismissal lost on an unchanged snapshot: %v", got)
+			}
+
+			// Re-subscribed: same id, new problem. The dismissal doesn't match
+			// and is pruned, so a later cancellation shows up again.
+			resub := canceled
+			resub.Problem = "entitled_not_provisioned"
+			snapshot(resub, other)
+			if got := dismissed(); len(got) != 0 {
+				t.Fatalf("dismissed after re-subscribe = %v, want none", got)
+			}
+			snapshot(canceled, other)
+			if got := dismissed(); len(got) != 0 {
+				t.Fatalf("pruned dismissal came back: %v", got)
+			}
+
+			// Restore removes a dismissal.
+			if err := s.DismissUnmatched(ctx, "wix", "wix-2", "wix_canceled_unlinked"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RestoreUnmatched(ctx, "wix", "wix-2", "wix_canceled_unlinked"); err != nil {
+				t.Fatalf("RestoreUnmatched: %v", err)
+			}
+			if got := dismissed(); len(got) != 0 {
+				t.Fatalf("dismissed after restore = %v, want none", got)
+			}
+		})
+	}
+}

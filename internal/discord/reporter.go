@@ -159,7 +159,7 @@ func (r *StoreReporter) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("listing unmatched: %w", err)
 	}
-	s.Unmatched = len(unmatched)
+	s.Unmatched = domain.CountUndismissed(unmatched)
 
 	return s, nil
 }

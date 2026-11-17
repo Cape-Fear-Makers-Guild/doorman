@@ -139,6 +139,30 @@ type UnmatchedEntry struct {
 	FirstName  string
 	LastName   string
 	SnapshotAt time.Time
+	// Dismissed is set when an operator has dismissed this entry from the
+	// Problems page. Dismissed entries are left out of the Problems groups and
+	// the Overview/Discord counts but stay available to the Links page.
+	Dismissed bool
+}
+
+// CanDismissUnmatched reports whether an unmatched entry with this problem
+// code may be dismissed. Only canceled Wix subscribers qualify: they need no
+// action unless a Links candidate turns up. Orphan accounts (an active door
+// user nobody owns, most of all) must stay visible.
+func CanDismissUnmatched(problem string) bool {
+	return problem == "wix_canceled_unlinked"
+}
+
+// CountUndismissed counts the entries an operator hasn't dismissed — the
+// number the Overview tile and Discord /status report.
+func CountUndismissed(entries []UnmatchedEntry) int {
+	n := 0
+	for _, u := range entries {
+		if !u.Dismissed {
+			n++
+		}
+	}
+	return n
 }
 
 // Check is the result of one read-only connectivity probe run from the

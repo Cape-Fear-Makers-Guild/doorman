@@ -66,8 +66,17 @@ type Store interface {
 	// by member id. Members with no snapshot yet (e.g. just provisioned, before
 	// the next pass) are simply absent from the map.
 	ListMemberStatus(ctx context.Context) (map[string]domain.MemberStatus, error)
-	// ListUnmatched returns the latest cached orphan/unmatched entries.
+	// ListUnmatched returns the latest cached orphan/unmatched entries,
+	// including dismissed ones (with Dismissed set).
 	ListUnmatched(ctx context.Context) ([]domain.UnmatchedEntry, error)
+	// DismissUnmatched records a dismissal for the entry identified by
+	// (source, externalID, problem). Dismissing twice is not an error. The
+	// dismissal is pruned by the first SaveSnapshot that no longer contains
+	// a matching entry.
+	DismissUnmatched(ctx context.Context, source, externalID, problem string) error
+	// RestoreUnmatched removes a dismissal. Restoring an entry that isn't
+	// dismissed is not an error.
+	RestoreUnmatched(ctx context.Context, source, externalID, problem string) error
 
 	// SaveReconcileRun appends one reconcile-pass history row together with the
 	// pending actions that pass computed, atomically. The actions are stored

@@ -18,6 +18,7 @@ type Memory struct {
 	rows        map[string]*domain.Member // keyed by ID
 	statuses    map[string]domain.MemberStatus
 	unmatched   []domain.UnmatchedEntry
+	dismissed   map[dismissKey]bool
 	runs        []domain.ReconcileRun            // newest last; ID assigned on save
 	actions     map[int64][]domain.PlannedAction // keyed by run ID
 	nextRunID   int64
@@ -28,10 +29,19 @@ type Memory struct {
 // NewMemory returns an empty in-memory store.
 func NewMemory() *Memory {
 	return &Memory{
-		rows:     make(map[string]*domain.Member),
-		statuses: make(map[string]domain.MemberStatus),
-		actions:  make(map[int64][]domain.PlannedAction),
+		rows:      make(map[string]*domain.Member),
+		statuses:  make(map[string]domain.MemberStatus),
+		actions:   make(map[int64][]domain.PlannedAction),
+		dismissed: make(map[dismissKey]bool),
 	}
+}
+
+// dismissKey identifies a dismissed unmatched entry, matching the SQLite
+// dismissed_entries primary key.
+type dismissKey struct{ source, externalID, problem string }
+
+func keyOf(u domain.UnmatchedEntry) dismissKey {
+	return dismissKey{u.Source, u.ExternalID, u.Problem}
 }
 
 func (s *Memory) clone(m *domain.Member) *domain.Member {
@@ -181,6 +191,16 @@ func (s *Memory) SaveSnapshot(_ context.Context, statuses []domain.MemberStatus,
 		s.statuses[st.MemberID] = st
 	}
 	s.unmatched = append([]domain.UnmatchedEntry(nil), unmatched...)
+	current := make(map[dismissKey]bool, len(s.unmatched))
+	for i := range s.unmatched {
+		s.unmatched[i].Dismissed = false // derived on read, matching SQLite
+		current[keyOf(s.unmatched[i])] = true
+	}
+	for k := range s.dismissed {
+		if !current[k] {
+			delete(s.dismissed, k)
+		}
+	}
 	return nil
 }
 
@@ -197,7 +217,25 @@ func (s *Memory) ListMemberStatus(_ context.Context) (map[string]domain.MemberSt
 func (s *Memory) ListUnmatched(_ context.Context) ([]domain.UnmatchedEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]domain.UnmatchedEntry(nil), s.unmatched...), nil
+	out := append([]domain.UnmatchedEntry(nil), s.unmatched...)
+	for i := range out {
+		out[i].Dismissed = s.dismissed[keyOf(out[i])]
+	}
+	return out, nil
+}
+
+func (s *Memory) DismissUnmatched(_ context.Context, source, externalID, problem string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dismissed[dismissKey{source, externalID, problem}] = true
+	return nil
+}
+
+func (s *Memory) RestoreUnmatched(_ context.Context, source, externalID, problem string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.dismissed, dismissKey{source, externalID, problem})
+	return nil
 }
 
 func (s *Memory) SaveReconcileRun(_ context.Context, run domain.ReconcileRun, actions []domain.PlannedAction) error {

@@ -127,7 +127,7 @@ func (s *Server) overviewData(r *http.Request) (lastRun *domain.ReconcileRun, ru
 	// A failed pass recorded no counts, so the tiles describe the latest pass
 	// that completed; the panel calls out a failed latest pass separately.
 	lastRun = domain.LatestCompleted(runs)
-	return lastRun, runs, problemCount, len(unmatched), nil
+	return lastRun, runs, problemCount, domain.CountUndismissed(unmatched), nil
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
@@ -613,8 +613,23 @@ type problemGroup struct {
 }
 
 type unmatchedGroup struct {
+	Code    string
 	Label   string
 	Entries []domain.UnmatchedEntry
+	// CanDismiss is true when this process can write and the group's problem
+	// code may be dismissed (domain.CanDismissUnmatched).
+	CanDismiss bool
+}
+
+// problemsView is everything the /problems page renders.
+type problemsView struct {
+	MemberGroups    []problemGroup
+	NoNameEntries   []memberProblemEntry
+	UnmatchedGroups []unmatchedGroup
+	// Dismissed lists entries an operator dismissed, in unmatchedGroupOrder,
+	// with a Restore action when CanWrite.
+	Dismissed []domain.UnmatchedEntry
+	CanWrite  bool
 }
 
 // unmatchedGroupLabels fixes the display order and heading text for each
@@ -702,17 +717,31 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		noNameEntries = append(noNameEntries, memberProblemEntry{ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m)})
 	}
 
+	canWrite := s.reconciler != nil
 	unmatchedByCode := make(map[string][]domain.UnmatchedEntry)
+	dismissedByCode := make(map[string][]domain.UnmatchedEntry)
 	for _, u := range unmatched {
+		if u.Dismissed {
+			dismissedByCode[u.Problem] = append(dismissedByCode[u.Problem], u)
+			continue
+		}
 		if sponsored[u.ExternalID] {
 			continue
 		}
 		unmatchedByCode[u.Problem] = append(unmatchedByCode[u.Problem], u)
 	}
 	unmatchedGroups := make([]unmatchedGroup, 0, len(unmatchedGroupOrder))
+	var dismissed []domain.UnmatchedEntry
 	for _, g := range unmatchedGroupOrder {
-		unmatchedGroups = append(unmatchedGroups, unmatchedGroup{Label: g.label, Entries: unmatchedByCode[g.code]})
+		unmatchedGroups = append(unmatchedGroups, unmatchedGroup{
+			Code: g.code, Label: g.label, Entries: unmatchedByCode[g.code],
+			CanDismiss: canWrite && domain.CanDismissUnmatched(g.code),
+		})
+		dismissed = append(dismissed, dismissedByCode[g.code]...)
 	}
 
-	s.render(w, r, s.ProblemsPage(memberGroups, noNameEntries, unmatchedGroups))
+	s.render(w, r, s.ProblemsPage(problemsView{
+		MemberGroups: memberGroups, NoNameEntries: noNameEntries,
+		UnmatchedGroups: unmatchedGroups, Dismissed: dismissed, CanWrite: canWrite,
+	}))
 }
