@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo/doorman.svg" alt="Doorman logo: an open, lit doorway with a gear-shaped keyhole" width="160"></p>
+
 # Doorman
 
 Doorman keeps **CF Makers** membership in sync across systems. [Wix](https://www.wix.com)

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#1f5f6b"/>
+      <stop offset="1" stop-color="#0b2a33"/>
+    </radialGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe7a3"/>
+      <stop offset="1" stop-color="#ffb347"/>
+    </linearGradient>
+    <linearGradient id="door" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f4f1ea"/>
+      <stop offset="1" stop-color="#d9d3c4"/>
+    </linearGradient>
+    <linearGradient id="spill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffcf6b" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffcf6b" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- background (Discord crops to a circle; everything important sits inside r≈400) -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+
+  <!-- light spilling onto the floor -->
+  <path d="M352 800 L672 800 L800 930 L224 930 Z" fill="url(#spill)"/>
+
+  <!-- door frame -->
+  <path d="M322 810 V360 A190 190 0 0 1 702 360 V810 Z" fill="#0a1f26"/>
+  <!-- lit opening -->
+  <path d="M352 800 V368 A160 160 0 0 1 672 368 V800 Z" fill="url(#light)"/>
+
+  <!-- the door, swung partly open (hinged on the left) -->
+  <path d="M352 800 V368 C352 300 395 238 470 214 L560 250 V828 Z" fill="url(#door)"/>
+  <path d="M560 250 V828 L548 822 V256 Z" fill="#b9b19e"/>
+
+  <!-- gear handle with keyhole: the "makers" in Doorman -->
+  <g transform="translate(470 560)">
+    <g fill="#1f5f6b">
+      <circle r="46"/>
+      <g id="t"><rect x="-11" y="-62" width="22" height="22" rx="4"/></g>
+      <use href="#t" transform="rotate(45)"/>
+      <use href="#t" transform="rotate(90)"/>
+      <use href="#t" transform="rotate(135)"/>
+      <use href="#t" transform="rotate(180)"/>
+      <use href="#t" transform="rotate(225)"/>
+      <use href="#t" transform="rotate(270)"/>
+      <use href="#t" transform="rotate(315)"/>
+    </g>
+    <circle cy="-10" r="13" fill="#f4f1ea"/>
+    <path d="M-7 -4 L7 -4 L11 26 L-11 26 Z" fill="#f4f1ea"/>
+  </g>
+</svg>
