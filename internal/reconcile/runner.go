@@ -61,18 +61,38 @@ func (r *Runner) RunSync(ctx context.Context, apply bool) (Summary, error) {
 // cancelled when the triggering request returns, but it is tied to the process
 // lifecycle so shutdown can cancel it (via baseCtx) and Wait for it to unwind.
 func (r *Runner) Trigger(apply bool) bool {
+	_, started := r.Start(apply)
+	return started
+}
+
+// Outcome is how a triggered pass ended: its summary, or the error that
+// stopped it.
+type Outcome struct {
+	Summary Summary
+	Err     error
+}
+
+// Start is Trigger for a caller that wants to know when the pass ends (the
+// Discord bot edits its reply into a summary). If started, done receives
+// exactly one Outcome when the pass finishes. done is buffered, so the pass
+// never waits on a caller that has stopped listening. If not started, done is
+// nil.
+func (r *Runner) Start(apply bool) (done <-chan Outcome, started bool) {
 	if !r.mu.TryLock() {
-		return false
+		return nil, false
 	}
 	r.busy.Store(true)
+	ch := make(chan Outcome, 1)
 	go func() {
 		defer r.mu.Unlock()
 		defer r.busy.Store(false)
-		if _, err := r.engine.ReconcileOnce(r.baseCtx, apply); err != nil {
-			r.log.Error("triggered reconcile failed", "apply", apply, "err", err)
+		sum, err := r.engine.ReconcileOnce(r.baseCtx, apply)
+		if err != nil {
+			r.log.Error("triggered sync pass failed", "apply", apply, "err", err)
 		}
+		ch <- Outcome{Summary: sum, Err: err}
 	}()
-	return true
+	return ch, true
 }
 
 // Wait blocks until no reconcile pass is in flight, or waitCtx is done. Intended

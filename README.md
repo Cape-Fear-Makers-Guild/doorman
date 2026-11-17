@@ -3,7 +3,7 @@
 # Doorman
 
 Doorman keeps **CF Makers** membership in sync across systems. [Wix](https://www.wix.com)
-is the billing source of truth; Doorman reconciles who is *entitled* into
+is the billing source of truth; Doorman syncs who is *entitled* into
 **Google Workspace** (account create/suspend) and **UniFi Access** (door user
 create/deactivate + base policy), and emails each new member a one-time temp password.
 
@@ -13,13 +13,17 @@ optional [Discord bot](#discord-bot) adds the only substantial dependency,
 
 ## How it works
 
-Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent reconcile pass.
+Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent sync pass.
 A pass is **read-only by default**: it reads Wix, Google, and UniFi, refreshes the
 dashboard's cached cross-system status, and records the **plan** — the list of
-pending actions a full reconcile would take — but mutates nothing. It converges
+pending actions a full sync would take — but mutates nothing. It converges
 the downstream systems only when told to **apply** (`--mode=sync` on `serve` —
-see [Run modes](#run-modes); or the "Run full reconcile" button on the
+see [Run modes](#run-modes); or the "Run full sync" button on the
 dashboard).
+
+"Sync pass" is the user-facing name. The code calls the same thing a
+*reconcile* pass (the `reconcile` package, the `reconcile_runs` table,
+`RECONCILE_MODE`); the two names mean the same thing.
 
 Each pass:
 
@@ -42,7 +46,7 @@ welcome email only while `WELCOME_EMAIL` is on — see
 The plan of each pass is saved so it's visible in the web dashboard (see the
 **Plan** page), whether or not the pass applied it.
 
-> **Upgrading:** reconcile is now read-only unless you opt in. A deployment that
+> **Upgrading:** the periodic pass is now read-only unless you opt in. A deployment that
 > relied on automatic provisioning must run `doorman serve --mode=sync` (or set
 > `RECONCILE_MODE=sync`). This replaces the old `DRY_RUN`/`--dry-run` flag.
 
@@ -61,11 +65,11 @@ entitlement instead of having a Wix order of their own — see
 ## CLI
 
 ```
-doorman serve [--mode=viewer|check|sync]     # web dashboard (+ reconcile, in check/sync mode); default viewer
+doorman serve [--mode=viewer|check|sync]     # web dashboard (+ sync passes, in check/sync mode); default viewer
 ```
 
 `doorman serve` is the only command. Its mode (`--mode`/`RECONCILE_MODE`)
-decides whether it reconciles and how — read-only, mutating, or not at all;
+decides whether it syncs and how — read-only, mutating, or not at all;
 see [Run modes](#run-modes) below.
 
 The CLI has no member/account-mutating subcommands — those live on the web
@@ -80,11 +84,11 @@ allowed to do is an explicit, named **mode** — `--mode` (or `RECONCILE_MODE`)
 | Mode | Credentials | Flock | Periodic loop | Mutates externals |
 |---|---|---|---|---|
 | `viewer` | ignored | no | none | never |
-| `check` | required | yes | read-only pass | not automatically — a human can still trigger a full reconcile from the Plan page |
-| `sync` | required | yes | full reconcile | yes |
+| `check` | required | yes | read-only pass | not automatically — a human can still trigger a full sync from the Plan page |
+| `sync` | required | yes | full sync | yes |
 
 **The default, when `--mode`/`RECONCILE_MODE` is unset, is always `viewer`** —
-even if every Wix/Google/UniFi env var is set. Nothing about `serve` reconciles
+even if every Wix/Google/UniFi env var is set. Nothing about `serve` syncs
 unless you explicitly ask for `check` or `sync`. An explicit `check`/`sync`
 requires every one of the eight integration vars listed under
 [Configuration](#configuration); missing any of them is a startup error, not a
@@ -95,8 +99,8 @@ only way to enable its mutating periodic loop.
 
 ```sh
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve                   # viewer (default): dashboard only, no credentials needed
-WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve --mode=check       # dashboard + read-only reconcile loop (needs credentials)
-WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve --mode=sync        # dashboard + full reconcile loop (needs credentials)
+WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve --mode=check       # dashboard + read-only sync loop (needs credentials)
+WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve --mode=sync        # dashboard + full sync loop (needs credentials)
 ```
 
 ## Web dashboard
@@ -109,11 +113,11 @@ systems (e.g. suspended in Google but still active in UniFi), Wix members never
 provisioned, and orphaned Google/UniFi accounts with no matching member.
 
 The status pages only ever read from the local SQLite store; they never call Wix,
-Google, or UniFi themselves. That cross-system data is cached by the reconcile
+Google, or UniFi themselves. That cross-system data is cached by the sync
 engine's snapshot step, refreshed every pass. Two consequences:
 
 - `doorman serve`'s [run mode](#run-modes) decides whether it also runs the
-  periodic reconcile loop. In `check`/`sync` mode it runs in the same process
+  periodic sync loop. In `check`/`sync` mode it runs in the same process
   as the dashboard — the common case for a single-server deployment; `check`'s
   loop is read-only, `sync`'s converges Google/UniFi.
 - In `viewer` mode (the default) it serves **read-only**, ignoring any
@@ -122,7 +126,7 @@ engine's snapshot step, refreshed every pass. Two consequences:
   viewer with no third-party credentials at all, or to deliberately keep a
   dashboard passive. An explicit `check`/`sync` with only *some* of the
   integration vars set is a startup error rather than a silent partial
-  reconcile.
+  sync.
 - A `serve` process running in `check`/`sync` mode takes an exclusive `flock`
   on `$STATE_DB_PATH.lock` at startup, so at most one runs against a given
   database at a time. A second one fails fast at startup rather than racing
@@ -130,10 +134,10 @@ engine's snapshot step, refreshed every pass. Two consequences:
 
 ### Plan page
 
-In `check`/`sync` mode, the **Plan** page lets you drive reconcile from the
+In `check`/`sync` mode, the **Plan** page lets you drive sync passes from the
 browser: **Run read-only check** kicks off a read-only pass (reads every system,
 refreshes the dashboard, and records the pending actions — no mutations), and
-**Run full reconcile** (behind a confirmation prompt) applies them, creating/
+**Run full sync** (behind a confirmation prompt) applies them, creating/
 suspending real Google + UniFi accounts. A pass runs in the background and the
 page polls itself until it finishes. Each pass's plan is stored, so the page also
 shows a history of recent passes — read-only, applied, or otherwise — that you can
@@ -142,7 +146,7 @@ trigger buttons). In `viewer` mode the page still shows the last recorded plan,
 but the trigger buttons are hidden.
 
 Note the asymmetry in `check` mode: the periodic loop only ever runs read-only
-passes on its own, but **Run full reconcile** still performs a real, mutating
+passes on its own, but **Run full sync** still performs a real, mutating
 pass on demand — the mode governs the automatic loop, not a human manually
 clicking the button. This is deliberate, not a bug: anyone holding the
 dashboard password can already mutate members via the write actions described
@@ -154,7 +158,7 @@ out here (and on the page itself) so it isn't a surprise.
 The **Diagnostics** page runs read-only connectivity probes against Wix,
 Google Directory, and UniFi Access on demand — useful for confirming
 credentials and network access are working without waiting for a full
-reconcile pass. In viewer mode (no reconcile credentials) the page still
+sync pass. In viewer mode (no sync credentials) the page still
 renders but has no "Run checks" button, since there's nothing local to probe
 with.
 
@@ -182,7 +186,7 @@ behind a confirmation prompt describing exactly what it will do.
 Accounts made before doorman existed (or by hand since) have no member row
 pointing at them, so the same person can show up on the Problems page three times
 over — an entitled Wix member, an orphan Google account, and an orphan door user —
-and a reconcile pass would happily create duplicates alongside them.
+and a sync pass would happily create duplicates alongside them.
 
 The **Links** page proposes putting those back together. It pairs each unmatched,
 entitled Wix member with the Google and/or UniFi orphan that looks like the same
@@ -230,7 +234,7 @@ its own Wix order, and
 entitled(dependent) := entitled(sponsor)
 ```
 
-Every reconcile pass re-derives each dependent's entitlement from its sponsor's
+Every sync pass re-derives each dependent's entitlement from its sponsor's
 current Wix entitlement and reactivates/suspends it using the exact same
 Google/UniFi machinery as a direct member — deprovisioning logic doesn't fork in
 two places. A sponsor must itself be `managed_by=wix`; if a dependent's sponsor
@@ -266,14 +270,14 @@ WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
 
 `doorman serve` can also run a Discord bot, so the guild's private ops channel
 can ask Doorman how it's doing without anyone opening the dashboard, and hears
-about each reconcile pass that changes something or fails (see
+about each sync pass that changes something or fails (see
 [Pass reports](#pass-reports)). It's
 **opt-in**: set `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, and `DISCORD_CHANNEL_ID`
 together to get a bot, and leave them empty for none.
 
 A partial configuration starts **no** bot rather than one with half its access
 controls applied, and logs which settings are missing. It is never a reason for
-`serve` to fail: the dashboard and the reconcile loop are the job, and a chat
+`serve` to fail: the dashboard and the sync loop are the job, and a chat
 integration must not stand between the door system and starting up.
 
 The bot is a **gateway client** — it opens an outbound WebSocket to Discord and
@@ -282,17 +286,20 @@ same binary works from a laptop and from the on-prem box behind the shop's NAT.
 It identifies with **no intents at all**: it can answer slash commands and
 nothing else, and cannot read channel messages even by accident.
 
-Like the dashboard, it only ever reads the local SQLite store — it holds a
-read-only view of it (`discord.Store`, five list methods), so "the bot can't
-change member state" is enforced by the type rather than promised in a comment.
-It never calls Wix, Google, or UniFi itself.
+Like the dashboard, it reads the local SQLite store through a read-only view
+(`discord.Store`, five list methods), so `/doorman status` can't change member
+state: that's enforced by the type rather than promised in a comment. It never
+calls Wix, Google, or UniFi itself. Its one write capability is starting a
+sync pass (`/doorman check` and `/doorman sync`), through a separate, narrow
+`discord.Sync` handed to it in `cli/serve.go`: the same runner the dashboard's
+Plan page buttons use, plus the audit log.
 
 A Discord problem can't take the door system with it. A failed connection is
 retried with capped exponential backoff (2s up to 5m) rather than giving up —
 discordgo only auto-reconnects *after* one successful connect, so without that
 a network blip at boot, which is the normal case on a box that starts before
 its WAN link, would leave the bot dead until someone restarted the service. If
-the bot fails or panics anyway, the dashboard and reconcile loop carry on.
+the bot fails or panics anyway, the dashboard and sync loop carry on.
 
 ### Who can run the commands
 
@@ -311,13 +318,15 @@ Since the bot only starts when both are set alongside the token, there is no
 configuration in which it runs unscoped. Commands are additionally restricted to
 guild contexts, so they can't be run in a DM with the bot.
 
-Within the configured channel, `/doorman status` is answerable by anyone who can
+Within the configured channel, every command is answerable by anyone who can
 see that channel, and the reply is visible to everyone in it — so make it a
-private ops channel. **Server Settings → Integrations → doorman** can restrict
+private ops channel. That includes `/doorman sync`, which applies changes to
+Google and UniFi, just like the dashboard's **Run full sync** button is open to
+anyone with the dashboard password. **Server Settings → Integrations → doorman** can restrict
 it further by role; that's Discord-side configuration Doorman can't see or
-enforce, which is why the channel gate lives in the code as well. The reply
-carries counts and reconcile-pass statistics, never member names, emails, or
-plan details. [Pass reports](#pass-reports) do name members, which is one more
+enforce, which is why the channel gate lives in the code as well. `/doorman status`,
+`/doorman check`, and `/doorman sync` replies carry counts and sync-pass
+statistics, never member names, emails, or plan details. [Pass reports](#pass-reports) do name members, which is one more
 reason the channel should be private.
 
 ### Commands
@@ -327,12 +336,23 @@ stays together in Discord's picker as more subcommands land.
 
 | Command | What it does |
 |---|---|
-| `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last reconcile pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
+| `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last sync pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
+| `/doorman check` | Starts a read-only check, the same as the dashboard's **Run read-only check**. Changes nothing. |
+| `/doorman sync` | Starts a full sync pass, the same as the dashboard's **Run full sync**: it applies changes to Google and UniFi, even in `check` mode (the mode only governs the periodic loop). Recorded in the audit log with the Discord user as the actor. |
+
+`/doorman check` and `/doorman sync` reply straight away with whether the pass
+started; if one is already running, nothing new starts and the reply says so.
+When the pass ends, the bot edits that reply into a short summary: counts, and
+how many errors there were. A pass that outlasts Discord's 15-minute window
+for editing a reply gets its summary posted as a new message instead. In
+`viewer` mode both commands say this process can't run passes. The detailed
+[pass report](#pass-reports) is still posted separately when the pass changed
+something or failed.
 
 ### Pass reports
 
-In `check` and `sync` mode, the bot also posts to the channel after a reconcile
-pass, scheduled or started from the dashboard, but only when there's something
+In `check` and `sync` mode, the bot also posts to the channel after a sync
+pass, whether scheduled or started from the dashboard or Discord, but only when there's something
 new to say: at most one message per pass, and none at all for a pass that
 matches the last one. Each pass is compared with the previous pass **of the
 same mode**, as recorded in the database, so a restart doesn't repeat the last
@@ -445,7 +465,7 @@ set or not. Secrets must never be logged. See [.env.example](.env.example).
 
 ### Provisioning switches
 
-Two switches decide what the reconcile loop does to Google. Both default to
+Two switches decide what the sync loop does to Google. Both default to
 `on`, which keeps the behavior described in [How it works](#how-it-works).
 
 - **`GOOGLE_PROVISIONING=off`** runs Doorman UniFi-only on purpose. A new
@@ -467,7 +487,7 @@ nothing, and `serve` logs an error at startup saying so. In `check`/`sync`
 mode, the startup log line lists the live integrations, e.g.
 `"integrations":"wix, unifi, google, welcome_email"`.
 
-`GOOGLE_PROVISIONING` governs the reconcile loop only. The dashboard's
+`GOOGLE_PROVISIONING` governs the sync loop only. The dashboard's
 create-member and add-dependent forms still create a Google account when you
 tick "with Google". They do honor `WELCOME_EMAIL=off`: the account is created,
 no email is sent, and the member is marked welcomed.
@@ -530,7 +550,7 @@ Generate the API token in the UniFi Access settings UI at
 `https://<BASE_URL>/access/settings/system`. The token is shown once at creation —
 copy it into `UNIFI_BEARER_TOKEN` then.
 
-The full doorman reconciler creates door users, assigns the base access policy, and
+Doorman's full sync creates door users, assigns the base access policy, and
 deactivates/reactivates users as entitlement changes. Its token needs:
 
 | Permission | Level |
@@ -541,7 +561,7 @@ deactivates/reactivates users as entitlement changes. Its token needs:
 
 Doorman never creates or modifies policies — Access Policy View is only needed to
 resolve policy names and reference the base policy by id. PIN management is
-intentionally manual: the reconciler never touches PINs. (The one-off
+intentionally manual: a sync pass never touches PINs. (The one-off
 [`unifi-migrate`](cmd/unifi-migrate/README.md) tool can set operator-supplied PINs
 when moving users to a new controller.)
 
@@ -583,7 +603,7 @@ Workspace users without requiring interactive OAuth logins.
 | Binary / use case | Scope |
 |---|---|
 | `gws-check` (read-only smoke test) | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
-| Full doorman reconciler | `https://www.googleapis.com/auth/admin.directory.user` and `https://www.googleapis.com/auth/gmail.send` |
+| Full doorman sync | `https://www.googleapis.com/auth/admin.directory.user` and `https://www.googleapis.com/auth/gmail.send` |
 
 Start with the read-only scope to validate connectivity, then add the write scopes when
 you are ready to enable provisioning.

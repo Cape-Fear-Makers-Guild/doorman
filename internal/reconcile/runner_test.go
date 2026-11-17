@@ -57,6 +57,35 @@ func TestRunner_TriggerNoOpWhenBusy(t *testing.T) {
 	waitIdle(t, r)
 }
 
+// Start reports the pass's outcome exactly once when it ends, and hands back no
+// channel when a pass is already in flight.
+func TestRunner_StartReportsOutcome(t *testing.T) {
+	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), false, false)
+
+	r.mu.Lock()
+	if done, started := r.Start(false); started || done != nil {
+		t.Errorf("Start while busy = (%v, %v), want (nil, false)", done, started)
+	}
+	r.mu.Unlock()
+
+	done, started := r.Start(false)
+	if !started {
+		t.Fatal("Start while idle should start a pass")
+	}
+	select {
+	case out := <-done:
+		if out.Err != nil {
+			t.Errorf("outcome error: %v", out.Err)
+		}
+		if out.Summary.Entitled != 1 {
+			t.Errorf("Entitled = %d, want 1", out.Summary.Entitled)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no outcome within 5s")
+	}
+	waitIdle(t, r)
+}
+
 // ctxRecordingWix records the context of the first ListEntitlementOrders call so a
 // test can assert which context a pass ran on.
 type ctxRecordingWix struct {

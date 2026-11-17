@@ -18,8 +18,8 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-// PlanPage shows the current plan of pending actions — what a full reconcile
-// would do — plus buttons to run a read-only check or a full reconcile, and a
+// PlanPage shows the current plan of pending actions — what a full sync would
+// do — plus buttons to run a read-only check or a full sync, and a
 // history of recent passes.
 func (s *Server) PlanPage(pv planView) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
@@ -54,7 +54,7 @@ func (s *Server) PlanPage(pv planView) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Plan</h1><p class=\"muted\">The pending actions a full reconcile would perform. Run a read-only check to refresh this from every system without changing anything, then apply when ready.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Plan</h1><p class=\"muted\">The pending actions a full sync would perform. Run a read-only check to refresh this from every system without changing anything, then apply when ready.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -119,12 +119,12 @@ func PlanPanel(pv planView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if pv.Running {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<span class=\"muted\">reconcile pass running…</span>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<span class=\"muted\">sync pass running…</span>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<button class=\"primary\" hx-post=\"/plan/check\" hx-target=\"#plan-panel\" hx-swap=\"outerHTML\">Run read-only check</button> <button class=\"danger\" hx-post=\"/plan/reconcile\" hx-target=\"#plan-panel\" hx-swap=\"outerHTML\" hx-confirm=\"This creates/suspends real Google and UniFi accounts. Continue?\">Run full reconcile</button>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<button class=\"primary\" hx-post=\"/plan/check\" hx-target=\"#plan-panel\" hx-swap=\"outerHTML\">Run read-only check</button> <button class=\"danger\" hx-post=\"/plan/reconcile\" hx-target=\"#plan-panel\" hx-swap=\"outerHTML\" hx-confirm=\"This creates/suspends real Google and UniFi accounts. Continue?\">Run full sync</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -134,13 +134,13 @@ func PlanPanel(pv planView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 			if !pv.ApplyEnabled {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<p class=\"muted\">This process is running in check mode: the periodic loop only refreshes the snapshot and plan, it never mutates Google/UniFi on its own. \"Run full reconcile\" above still does — it's a manual, one-off apply regardless of mode.</p>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<p class=\"muted\">This process is running in check mode: the periodic loop only refreshes the snapshot and plan, it never mutates Google/UniFi on its own. \"Run full sync\" above still does — it's a manual, one-off apply regardless of mode.</p>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<p class=\"muted\">This process is running in viewer mode (no reconcile credentials), so it can only show the last plan another process recorded — it can't trigger a pass.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<p class=\"muted\">This process is running in viewer mode (no sync credentials), so it can only show the last plan another process recorded — it can't trigger a pass.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -177,9 +177,9 @@ func PlanPanel(pv planView) templ.Component {
 			}
 			if pv.LatestRun.DryRun {
 				var templ_7745c5c3_Var6 string
-				templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(" These are what a full reconcile would do.")
+				templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(" These are what a full sync would do.")
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/plan.templ`, Line: 74, Col: 51}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/plan.templ`, Line: 74, Col: 46}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 				if templ_7745c5c3_Err != nil {
@@ -205,7 +205,7 @@ func PlanPanel(pv planView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p class=\"empty\">No reconcile pass has run yet.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "<p class=\"empty\">No sync pass has run yet.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

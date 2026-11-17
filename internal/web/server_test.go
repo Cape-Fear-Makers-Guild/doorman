@@ -553,7 +553,7 @@ func TestPlanPageReadOnlyWithoutReconciler(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /plan status = %d, want 200", resp.StatusCode)
 	}
-	if strings.Contains(body, "Run full reconcile") {
+	if strings.Contains(body, "Run full sync") {
 		t.Errorf("dashboard-only /plan must not show trigger buttons")
 	}
 
@@ -606,7 +606,7 @@ func TestPlanPageTriggersReconciler(t *testing.T) {
 	}
 
 	_, body := do("GET", "/plan")
-	if !strings.Contains(body, "Run full reconcile") {
+	if !strings.Contains(body, "Run full sync") {
 		t.Errorf("/plan with reconciler should show the full-reconcile button")
 	}
 

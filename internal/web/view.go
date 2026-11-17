@@ -159,7 +159,7 @@ type planView struct {
 	Recent    []domain.ReconcileRun  // recent passes, newest first (for the history table)
 	HasRunner bool                   // reconcile credentials present → show trigger buttons
 	// ApplyEnabled reports whether the periodic loop itself applies (sync mode).
-	// It does NOT gate the "Run full reconcile" button — a human can trigger a
+	// It does NOT gate the "Run full sync" button — a human can trigger a
 	// full, mutating pass from this page even when the loop is passive (check
 	// mode); this only drives the explanatory copy around that asymmetry.
 	ApplyEnabled bool
@@ -325,7 +325,7 @@ func linkSelectableCount(candidates []link.Candidate, lv linksView) int {
 // out the UniFi email rewrite, since that one edits a live door user.
 func linkConfirm(c link.Candidate) string {
 	if c.Wix.Problem == "wix_canceled_unlinked" {
-		return fmt.Sprintf("This Wix subscription is canceled. Linking will cause the next reconcile pass to "+
+		return fmt.Sprintf("This Wix subscription is canceled. Linking will cause the next sync pass to "+
 			"suspend %s's Google account and remove UniFi door access. Continue?", c.Wix.Label)
 	}
 	if c.EmailFix != nil {

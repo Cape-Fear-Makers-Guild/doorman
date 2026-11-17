@@ -20,7 +20,7 @@ func TestReportEmbed_AppliedChangesLinkToWix(t *testing.T) {
 			Email: "amy@example.com"},
 	}}, "site-1")
 
-	if e.Title != "Reconcile pass (applied)" || e.Color != accentColor {
+	if e.Title != "Sync pass (applied)" || e.Color != accentColor {
 		t.Errorf("title/color = %q/%x", e.Title, e.Color)
 	}
 	want := "**Changes** (2)\n" +
@@ -52,14 +52,14 @@ func TestReportEmbed_ReadOnlySections(t *testing.T) {
 	want := "**Now pending** (1)\n• Back Again — reactivate\n\n" +
 		"**No longer pending** (1)\n• Wix member wix-9 — suspend\n\n" +
 		"The plan is empty: nothing is pending."
-	if e.Title != "Reconcile pass (read-only)" || e.Description != want {
+	if e.Title != "Sync pass (read-only)" || e.Description != want {
 		t.Errorf("got %q:\n%s\nwant\n%s", e.Title, e.Description, want)
 	}
 }
 
 func TestReportEmbed_ErrorsFailureAndRecovery(t *testing.T) {
 	e := reportEmbed(reconcile.PassReport{Apply: true, Failed: true, Errors: []string{"wix read failed: 401"}}, "")
-	if e.Title != "Reconcile pass failed (applied)" || e.Color != badColor {
+	if e.Title != "Sync pass failed (applied)" || e.Color != badColor {
 		t.Errorf("failed: title/color = %q/%x", e.Title, e.Color)
 	}
 	if want := "**Errors** (1)\n• wix read failed: 401"; e.Description != want {

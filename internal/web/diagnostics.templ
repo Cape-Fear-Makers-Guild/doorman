@@ -12,7 +12,7 @@ templ (s *Server) DiagnosticsPage(dv diagnosticsView) {
 			Read-only connectivity probes against Wix, Google Directory, and UniFi
 			Access, plus a check that the configured UniFi base access policy exists —
 			useful for confirming credentials and network access are working without
-			waiting for a full reconcile pass.
+			waiting for a full sync pass.
 		</p>
 		@DiagnosticsResults(dv)
 	}
@@ -34,7 +34,7 @@ templ DiagnosticsResults(dv diagnosticsView) {
 			</div>
 		} else {
 			<p class="muted">
-				This process is running in viewer mode (no reconcile credentials), so it
+				This process is running in viewer mode (no sync credentials), so it
 				can't run connectivity probes.
 			</p>
 		}

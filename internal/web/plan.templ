@@ -9,14 +9,14 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-// PlanPage shows the current plan of pending actions — what a full reconcile
-// would do — plus buttons to run a read-only check or a full reconcile, and a
+// PlanPage shows the current plan of pending actions — what a full sync would
+// do — plus buttons to run a read-only check or a full sync, and a
 // history of recent passes.
 templ (s *Server) PlanPage(pv planView) {
 	@s.layout("doorman — plan", "plan") {
 		<h1>Plan</h1>
 		<p class="muted">
-			The pending actions a full reconcile would perform. Run a read-only check to
+			The pending actions a full sync would perform. Run a read-only check to
 			refresh this from every system without changing anything, then apply when ready.
 		</p>
 		@PlanPanel(pv)
@@ -31,7 +31,7 @@ templ PlanPanel(pv planView) {
 		if pv.HasRunner {
 			<div class="actions-bar">
 				if pv.Running {
-					<span class="muted">reconcile pass running…</span>
+					<span class="muted">sync pass running…</span>
 				} else {
 					<button
 						class="primary"
@@ -45,19 +45,19 @@ templ PlanPanel(pv planView) {
 						hx-target="#plan-panel"
 						hx-swap="outerHTML"
 						hx-confirm="This creates/suspends real Google and UniFi accounts. Continue?"
-					>Run full reconcile</button>
+					>Run full sync</button>
 				}
 			</div>
 			if !pv.ApplyEnabled {
 				<p class="muted">
 					This process is running in check mode: the periodic loop only refreshes
 					the snapshot and plan, it never mutates Google/UniFi on its own. "Run full
-					reconcile" above still does — it's a manual, one-off apply regardless of mode.
+					sync" above still does — it's a manual, one-off apply regardless of mode.
 				</p>
 			}
 		} else {
 			<p class="muted">
-				This process is running in viewer mode (no reconcile credentials), so it can
+				This process is running in viewer mode (no sync credentials), so it can
 				only show the last plan another process recorded — it can't trigger a pass.
 			</p>
 		}
@@ -71,14 +71,14 @@ templ PlanPanel(pv planView) {
 			<p class="muted">
 				From the pass { ago(pv.LatestRun.StartedAt) } ago.
 				if pv.LatestRun.DryRun {
-					{ " These are what a full reconcile would do." }
+					{ " These are what a full sync would do." }
 				} else {
 					{ " This pass applied them." }
 				}
 			</p>
 			@planActionGroups(groupActions(pv.Actions), pv.Statuses)
 		} else {
-			<p class="empty">No reconcile pass has run yet.</p>
+			<p class="empty">No sync pass has run yet.</p>
 		}
 
 		<h2>Recent passes</h2>

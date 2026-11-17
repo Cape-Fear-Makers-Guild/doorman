@@ -38,7 +38,7 @@ func newRootCmd() (*cobra.Command, *app) {
 
 	root := &cobra.Command{
 		Use:           "doorman",
-		Short:         "Reconcile Wix membership into Google Workspace and UniFi Access",
+		Short:         "Sync Wix membership into Google Workspace and UniFi Access",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {

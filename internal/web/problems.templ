@@ -34,7 +34,7 @@ templ (s *Server) ProblemsPage(memberGroups []problemGroup, noNameEntries []memb
 		<p class="muted">
 			Members with no first or last name in Wix — usually a link-only member
 			(see the Links page) whose Wix contact was never given a name. Not
-			something a reconcile pass can fix; the name has to be added on Wix.
+			something a sync pass can fix; the name has to be added on Wix.
 		</p>
 		if len(noNameEntries) > 0 {
 			<table class="sortable">

@@ -260,7 +260,7 @@ func (s *Server) handleDiagnostics(w http.ResponseWriter, r *http.Request) {
 // triggerAndRenderPanel).
 func (s *Server) handleDiagnosticsRun(w http.ResponseWriter, r *http.Request) {
 	if s.reconciler == nil {
-		http.Error(w, "no reconcile credentials configured", http.StatusForbidden)
+		http.Error(w, "no sync credentials configured", http.StatusForbidden)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), diagnosticsProbeTimeout)
@@ -344,7 +344,7 @@ func (s *Server) handlePlanReconcile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, apply bool) {
 	if s.reconciler == nil {
-		http.Error(w, "no reconcile credentials configured", http.StatusForbidden)
+		http.Error(w, "no sync credentials configured", http.StatusForbidden)
 		return
 	}
 	started := s.reconciler.Trigger(apply)
@@ -353,7 +353,7 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, a
 	// start anything new to record. What the applied pass actually did is
 	// already captured separately in reconcile_runs/planned_actions.
 	if started && apply {
-		s.recordAudit(r, "plan.reconcile", "", "triggered a full reconcile pass")
+		s.recordAudit(r, "plan.reconcile", "", "triggered a full sync pass")
 	}
 	s.handlePlanPanel(w, r)
 }

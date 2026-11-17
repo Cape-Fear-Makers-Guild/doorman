@@ -47,7 +47,7 @@ func (s *Server) DiagnosticsPage(dv diagnosticsView) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Diagnostics</h1><p class=\"muted\">Read-only connectivity probes against Wix, Google Directory, and UniFi Access, plus a check that the configured UniFi base access policy exists — useful for confirming credentials and network access are working without waiting for a full reconcile pass.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Diagnostics</h1><p class=\"muted\">Read-only connectivity probes against Wix, Google Directory, and UniFi Access, plus a check that the configured UniFi base access policy exists — useful for confirming credentials and network access are working without waiting for a full sync pass.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -99,7 +99,7 @@ func DiagnosticsResults(dv diagnosticsView) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<p class=\"muted\">This process is running in viewer mode (no reconcile credentials), so it can't run connectivity probes.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<p class=\"muted\">This process is running in viewer mode (no sync credentials), so it can't run connectivity probes.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

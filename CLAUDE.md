@@ -14,6 +14,14 @@ way to mutate a member/account, add it to the web dashboard (the member detail
 page's write actions, or the Links page's confirm flow — see `internal/web`)
 instead of a new CLI subcommand.
 
+## "Sync" in the UI, "reconcile" in the code
+
+Anything a person reads (dashboard text, Discord replies, CLI help, README
+prose) says **sync pass** / **full sync**. Code identifiers, the `reconcile`
+package, the `reconcile_runs` table, `RECONCILE_*` env vars, routes, and the
+`plan.reconcile` audit action keep "reconcile". They name the same thing, so
+don't rename the internals to match.
+
 ## Sharing screenshots of UI changes
 
 **Screenshots of any UI change are highly encouraged — share them directly in the

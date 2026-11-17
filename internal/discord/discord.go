@@ -6,15 +6,18 @@
 // outbound only — no inbound port, public URL, or tunnel — so the same code runs
 // from a laptop during development and from the on-prem box in production.
 //
-// Like internal/web, the bot only ever reads from the state store; it holds a
-// read-only view of it (see Store) rather than the full store.Store, so "never
-// mutates" is structural rather than a promise in a comment. It serves one
-// command, /status, and posts reconcile pass reports handed to it by the
-// engine (notifier.go) — those arrive as data, not store access.
+// The bot reads the state store through a read-only view of it (see Store)
+// rather than the full store.Store, so "/status never mutates" is structural
+// rather than a promise in a comment. Its one way to change anything is
+// starting a sync pass (/doorman check and /doorman sync), through the
+// separate, narrow Sync handed to New (sync.go). It also posts sync pass
+// reports handed to it by the engine (notifier.go); those arrive as data, not
+// store access.
 //
 // The package is split the way internal/web is: this file is the transport and
 // command dispatch, reporter.go gathers the data, and view.go formats it;
-// notifier.go and report_view.go are the same split for pass reports.
+// notifier.go and report_view.go are the same split for pass reports, and
+// sync.go and sync_view.go for starting a pass.
 package discord
 
 import (
@@ -55,8 +58,10 @@ type Bot struct {
 	guildID   string
 	channelID string
 	reporter  Reporter
-	log       *slog.Logger
-	session   *discordgo.Session
+	// sync is nil in viewer mode, where this process runs no passes.
+	sync    *Sync
+	log     *slog.Logger
+	session *discordgo.Session
 
 	// ctx is Run's context, stored so command handlers — which discordgo invokes
 	// on its own goroutines, with no context of their own — can inherit
@@ -72,8 +77,7 @@ type Bot struct {
 // rootCommandName is the single top-level slash command everything hangs off:
 // `/doorman <subcommand>`. One namespaced command rather than a scatter of
 // top-level verbs keeps Doorman's surface together in Discord's picker and
-// leaves room to grow (see the tracking issue: triggering a sync, and posting
-// when members are added or removed).
+// leaves room to grow.
 const rootCommandName = "doorman"
 
 // subcommand is one `/doorman <name>`: its Discord registration plus the handler
@@ -81,8 +85,11 @@ const rootCommandName = "doorman"
 // successfully and then be silently refused by the dispatcher.
 type subcommand struct {
 	spec   *discordgo.ApplicationCommandOption
-	handle func(*Bot, context.Context) *discordgo.MessageEmbed
+	handle handler
 }
+
+// handler answers one subcommand. user is who invoked it.
+type handler func(b *Bot, ctx context.Context, user *discordgo.User) reply
 
 // guildOnly restricts a command to guilds, keeping it out of DMs with the bot.
 var guildOnly = []discordgo.InteractionContextType{discordgo.InteractionContextGuild}
@@ -94,9 +101,23 @@ var subcommands = []subcommand{{
 	spec: &discordgo.ApplicationCommandOption{
 		Type:        discordgo.ApplicationCommandOptionSubCommand,
 		Name:        "status",
-		Description: "Show Doorman's status: bot health, run mode, last reconcile pass, member counts",
+		Description: "Show Doorman's status: bot health, run mode, last sync pass, member counts",
 	},
-	handle: (*Bot).statusEmbed,
+	handle: (*Bot).statusCommand,
+}, {
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "check",
+		Description: "Run a read-only check: see what a full sync would change, without changing anything",
+	},
+	handle: (*Bot).checkCommand,
+}, {
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "sync",
+		Description: "Run a full sync pass now: apply changes to Google and UniFi",
+	},
+	handle: (*Bot).syncCommand,
 }}
 
 // rootCommand builds the registration payload from subcommands, so the two can
@@ -114,9 +135,11 @@ func rootCommand() *discordgo.ApplicationCommand {
 	}
 }
 
-// New builds a bot against the given reporter. It does not touch the network;
-// Run does.
-func New(cfg Config, reporter Reporter, log *slog.Logger) (*Bot, error) {
+// New builds a bot against the given reporter. sync is the bot's write surface
+// for /doorman check and /doorman sync; pass nil in viewer mode, and both
+// commands then say this process can't run passes. New does not touch the
+// network; Run does.
+func New(cfg Config, reporter Reporter, sync *Sync, log *slog.Logger) (*Bot, error) {
 	if reporter == nil {
 		return nil, errors.New("discord: nil reporter")
 	}
@@ -142,6 +165,7 @@ func New(cfg Config, reporter Reporter, log *slog.Logger) (*Bot, error) {
 		guildID:   cfg.GuildID,
 		channelID: cfg.ChannelID,
 		reporter:  reporter,
+		sync:      sync,
 		log:       log,
 		session:   session,
 		now:       time.Now,
@@ -386,7 +410,7 @@ func (b *Bot) allows(guildID, channelID string) bool {
 
 // lookup resolves an interaction to its subcommand handler, or nil if the
 // command isn't one we registered.
-func lookup(data discordgo.ApplicationCommandInteractionData) func(*Bot, context.Context) *discordgo.MessageEmbed {
+func lookup(data discordgo.ApplicationCommandInteractionData) handler {
 	if data.Name != rootCommandName || len(data.Options) == 0 {
 		return nil
 	}
@@ -407,7 +431,11 @@ func lookup(data discordgo.ApplicationCommandInteractionData) func(*Bot, context
 // a read that is normally instant can queue behind a pass. Deferring first turns
 // that from "the command visibly fails" into "the reply takes a moment", and
 // gives the handler the full 15-minute follow-up window instead of three seconds.
-func (b *Bot) respond(s *discordgo.Session, i *discordgo.InteractionCreate, handle func(*Bot, context.Context) *discordgo.MessageEmbed) {
+//
+// If the handler started a pass, the reply is later edited into the pass's
+// outcome (see awaitOutcome).
+func (b *Bot) respond(s *discordgo.Session, i *discordgo.InteractionCreate, handle handler) {
+	ackedAt := b.now()
 	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
 	})
@@ -421,13 +449,34 @@ func (b *Bot) respond(s *discordgo.Session, i *discordgo.InteractionCreate, hand
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	embed := handle(b, ctx)
+	r := handle(b, ctx, interactionUser(i))
 
-	if _, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
-		Embeds: []*discordgo.MessageEmbed{embed},
-	}); err != nil {
+	msg, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+		Embeds: []*discordgo.MessageEmbed{r.embed},
+	})
+	if err != nil {
 		b.log.Error("discord: sending response", "err", err)
 	}
+	if r.done == nil {
+		return
+	}
+	// Without a reply to edit, the outcome is posted as a new message instead.
+	var edit func(context.Context, *discordgo.MessageEmbed) error
+	if msg != nil {
+		edit = func(ctx context.Context, e *discordgo.MessageEmbed) error {
+			_, err := s.FollowupMessageEdit(i.Interaction, msg.ID, &discordgo.WebhookEdit{
+				Embeds: &[]*discordgo.MessageEmbed{e},
+			}, discordgo.WithContext(ctx))
+			return err
+		}
+	}
+	// A pass can outlast this handler by many minutes, so wait on a separate
+	// goroutine rather than holding discordgo's.
+	go b.awaitOutcome(ctx, r, edit, b.postEmbed, ackedAt)
+}
+
+func (b *Bot) statusCommand(ctx context.Context, _ *discordgo.User) reply {
+	return reply{embed: b.statusEmbed(ctx)}
 }
 
 // statusEmbed answers /status. It returns the embed rather than sending it, so

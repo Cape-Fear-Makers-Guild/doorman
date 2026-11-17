@@ -33,7 +33,7 @@ func statusEmbed(s Snapshot) *discordgo.MessageEmbed {
 			{Name: "Bot", Value: botLine(s)},
 			{Name: "Mode", Value: modeLine(s), Inline: true},
 			{Name: "Members", Value: membersLine(s), Inline: true},
-			{Name: "Last reconcile pass", Value: lastRunLine(s)},
+			{Name: "Last sync pass", Value: lastRunLine(s)},
 		},
 	}
 }
@@ -72,7 +72,7 @@ func modeLine(s Snapshot) string {
 		mode = "unknown"
 	}
 	if s.Reconciling {
-		return mode + " · reconciling now"
+		return mode + " · pass running now"
 	}
 	return mode
 }
@@ -88,7 +88,7 @@ func membersLine(s Snapshot) string {
 	return strings.Join(parts, " · ")
 }
 
-// lastRunLine summarises the most recent reconcile pass: when it ran, whether it
+// lastRunLine summarises the most recent sync pass: when it ran, whether it
 // applied or was read-only, what it did, and how many actions it left pending.
 func lastRunLine(s Snapshot) string {
 	line := completedRunLine(s)

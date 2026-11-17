@@ -64,11 +64,11 @@ func reportEmbed(r reconcile.PassReport, wixSiteID string) *discordgo.MessageEmb
 	if !r.Apply {
 		mode = "read-only"
 	}
-	title := "Reconcile pass (" + mode + ")"
+	title := "Sync pass (" + mode + ")"
 	color := accentColor
 	switch {
 	case r.Failed:
-		title = "Reconcile pass failed (" + mode + ")"
+		title = "Sync pass failed (" + mode + ")"
 		color = badColor
 	case len(r.Errors) > 0:
 		color = badColor

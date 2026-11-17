@@ -48,7 +48,7 @@ func TestModeLine(t *testing.T) {
 	if got := modeLine(Snapshot{Mode: "sync"}); got != "sync" {
 		t.Errorf("modeLine = %q", got)
 	}
-	if got := modeLine(Snapshot{Mode: "check", Reconciling: true}); got != "check · reconciling now" {
+	if got := modeLine(Snapshot{Mode: "check", Reconciling: true}); got != "check · pass running now" {
 		t.Errorf("modeLine while running = %q", got)
 	}
 	if got := modeLine(Snapshot{}); got != "unknown" {

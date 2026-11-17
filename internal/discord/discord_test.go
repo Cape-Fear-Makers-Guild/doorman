@@ -29,7 +29,7 @@ func (s stubReporter) Snapshot(context.Context) (Snapshot, error) { return s.sna
 
 func testBot(t *testing.T, r Reporter) *Bot {
 	t.Helper()
-	b, err := New(Config{Token: "t", GuildID: "g", ChannelID: "c"}, r, testLogger())
+	b, err := New(Config{Token: "t", GuildID: "g", ChannelID: "c"}, r, nil, testLogger())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -37,18 +37,18 @@ func testBot(t *testing.T, r Reporter) *Bot {
 }
 
 func TestNewRejectsBadConfig(t *testing.T) {
-	if _, err := New(Config{}, stubReporter{}, testLogger()); err == nil {
+	if _, err := New(Config{}, stubReporter{}, nil, testLogger()); err == nil {
 		t.Error("New with an empty token succeeded, want an error")
 	}
-	if _, err := New(Config{Token: "   "}, stubReporter{}, testLogger()); err == nil {
+	if _, err := New(Config{Token: "   "}, stubReporter{}, nil, testLogger()); err == nil {
 		t.Error("New with a whitespace-only token succeeded, want an error")
 	}
-	if _, err := New(Config{Token: "t"}, nil, testLogger()); err == nil {
+	if _, err := New(Config{Token: "t"}, nil, nil, testLogger()); err == nil {
 		t.Error("New with a nil reporter succeeded, want an error")
 	}
 	// A nil logger must be defaulted, not left to panic on the first log call
 	// (matching web.New).
-	if _, err := New(Config{Token: "t"}, stubReporter{}, nil); err != nil {
+	if _, err := New(Config{Token: "t"}, stubReporter{}, nil, nil); err != nil {
 		t.Errorf("New with a nil logger: %v", err)
 	}
 }

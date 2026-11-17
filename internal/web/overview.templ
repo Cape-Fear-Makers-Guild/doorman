@@ -30,7 +30,7 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 			</div>
 			<p class="muted">Last pass { ago(lastRun.StartedAt) } ago, took { lastRun.Duration.String() }{ dryRunSuffix(lastRun.DryRun) }.</p>
 		} else {
-			<p class="muted">No reconcile pass has completed yet.</p>
+			<p class="muted">No sync pass has completed yet.</p>
 		}
 		@failedPassNotice(runs)
 

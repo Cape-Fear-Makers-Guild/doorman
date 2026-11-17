@@ -31,7 +31,7 @@ func (a *app) serveCmd() *cobra.Command {
 	var mode string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Serve the web dashboard (plus reconcile in check/sync mode, and the Discord bot if configured)",
+		Short: "Serve the web dashboard (plus sync passes in check/sync mode, and the Discord bot if configured)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Stamped before the store is opened and migrated so "uptime" means
 			// what a reader expects: how long serve has been running.
@@ -137,6 +137,14 @@ func (a *app) serveCmd() *cobra.Command {
 					StartedAt: startedAt,
 					Running:   running,
 				})
+				// The bot's one write capability: starting a sync pass from
+				// /doorman check and /doorman sync (issue #122), through the same
+				// runner as the dashboard's buttons. Viewer mode has no runner,
+				// so it passes nil and the bot says it can't run passes.
+				var sync *discord.Sync
+				if d != nil {
+					sync = &discord.Sync{Runner: d.runner, Audit: st}
+				}
 				// A malformed token is a configuration error, so fail fast the way
 				// config.Load does — this is not the "Discord is down" case, which
 				// Run handles by retrying.
@@ -146,7 +154,7 @@ func (a *app) serveCmd() *cobra.Command {
 						GuildID:   a.cfg.DiscordGuildID,
 						ChannelID: a.cfg.DiscordChannelID,
 					},
-					reporter, a.log)
+					reporter, sync, a.log)
 				if err != nil {
 					return err
 				}
