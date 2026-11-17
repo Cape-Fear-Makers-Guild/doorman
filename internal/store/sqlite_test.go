@@ -550,3 +550,40 @@ func TestSQLite_BackupTo(t *testing.T) {
 		t.Error("backing up over an existing file should fail")
 	}
 }
+
+func TestSQLite_FailedRunAndSubscriptionIDRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{StartedAt: time.Now()}, []domain.PlannedAction{
+		{Type: domain.ActionDeprovision, MemberID: "m-1", WixSubscriptionID: "sub-1", Done: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: time.Now(), Errors: 1, ErrorMessages: []string{"wix read failed"}, Failed: true,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	runs, err := s.ListReconcileRuns(ctx, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runs[0].Failed || runs[1].Failed {
+		t.Errorf("Failed = %v, %v; want the newer run failed only", runs[0].Failed, runs[1].Failed)
+	}
+	if latest := domain.LatestCompleted(runs); latest == nil || latest.ID != runs[1].ID {
+		t.Errorf("LatestCompleted = %+v, want the older, completed run", latest)
+	}
+	got, err := s.ListPlanActions(ctx, runs[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].WixSubscriptionID != "sub-1" {
+		t.Errorf("WixSubscriptionID = %q, want sub-1", got[0].WixSubscriptionID)
+	}
+	if got[0].Done {
+		t.Error("Done is in-memory only and must not round-trip")
+	}
+}

@@ -265,7 +265,9 @@ WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
 ## Discord bot
 
 `doorman serve` can also run a Discord bot, so the guild's private ops channel
-can ask Doorman how it's doing without anyone opening the dashboard. It's
+can ask Doorman how it's doing without anyone opening the dashboard, and hears
+about each reconcile pass that changes something or fails (see
+[Pass reports](#pass-reports)). It's
 **opt-in**: set `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, and `DISCORD_CHANNEL_ID`
 together to get a bot, and leave them empty for none.
 
@@ -315,7 +317,8 @@ private ops channel. **Server Settings → Integrations → doorman** can restri
 it further by role; that's Discord-side configuration Doorman can't see or
 enforce, which is why the channel gate lives in the code as well. The reply
 carries counts and reconcile-pass statistics, never member names, emails, or
-plan details.
+plan details. [Pass reports](#pass-reports) do name members, which is one more
+reason the channel should be private.
 
 ### Commands
 
@@ -326,6 +329,49 @@ stays together in Discord's picker as more subcommands land.
 |---|---|
 | `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last reconcile pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
 
+### Pass reports
+
+In `check` and `sync` mode, the bot also posts to the channel after a reconcile
+pass, scheduled or started from the dashboard, but only when there's something
+new to say: at most one message per pass, and none at all for a pass that
+matches the last one. Each pass is compared with the previous pass **of the
+same mode**, as recorded in the database, so a restart doesn't repeat the last
+report.
+
+- **Applied pass:** lists what it actually did: who was provisioned,
+  reactivated, suspended, or repaired, and why. Actions that failed or were
+  withheld aren't listed as done; they show up as errors.
+- **Read-only pass:** lists what is **now pending** and what is **no longer
+  pending** compared with the previous read-only pass, and says when the plan
+  has become empty.
+- **Errors** (including a pass that failed outright, e.g. the Wix read, and
+  actions withheld by a safety guard) are posted when they first appear and
+  when the set of errors changes, and a **recovered** message is posted once
+  when a pass is clean again. An error that persists unchanged isn't
+  re-posted every poll interval.
+
+Each list shows up to 15 entries, then "+N more"; the dashboard's Plan page has
+everything. In the action lists, people are identified by name only (or Wix
+member id if they have no name), never email. Each name links to the member's
+Wix subscription (built from `WIX_SITE_ID`), which is where the reason for the
+action can be checked. Error lines are the same text the dashboard shows, which
+identifies the member by email where that's all the error has.
+Family members link to their sponsor's subscription; people with no
+subscription at all aren't linked.
+
+Posting never holds up a pass: reports are queued (up to 32, dropping the
+oldest if Discord is unreachable for long enough to fill the queue) and sent in
+order on their own goroutine. A network error or 5xx is retried three times
+over about a minute, on top of discordgo's own handling of rate limits and
+502s. Other 4xx responses (a bad token, a missing channel permission) aren't
+retried. Each retry is logged as a warning and each lost report as an error.
+Because each report only describes what changed since the previous pass, a
+lost report is not re-sent later.
+
+A pass that fails outright is recorded in run history as **failed**. The
+dashboard and `/doorman status` show its error, and take counts and pending
+actions from the latest pass that completed.
+
 ### Setting one up
 
 1. At <https://discord.com/developers/applications>, **New Application** →
@@ -334,9 +380,13 @@ stays together in Discord's picker as more subcommands land.
 2. **Installation** → enable the `applications.commands` and `bot` scopes, and
    use the generated install link to add it to the guild. `/doorman status` needs **no
    permissions at all** — interaction replies go out through the interaction's
-   own webhook token and bypass channel permission checks. Grant View Channel,
-   Send Messages, and Embed Links anyway if you want the bot to post to a
-   channel on its own later.
+   own webhook token and bypass channel permission checks — but
+   [pass reports](#pass-reports) need **View Channel, Send Messages, and Embed
+   Links** in the ops channel. If the channel is private, the bot's server-wide
+   role doesn't reach into it: add the bot (or its role) under **Edit Channel →
+   Permissions**. The bot checks this when it connects and logs a warning naming
+   what's missing; without it, each report fails with a 403, which is logged
+   and not retried.
 3. With Developer Mode on, right-click the server → **Copy Server ID**, and
    right-click the ops channel → **Copy Channel ID**.
 4. Run `serve` with all three set. Guild-scoped commands register immediately,

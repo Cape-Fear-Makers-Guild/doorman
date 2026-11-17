@@ -28,10 +28,7 @@ type consoleLinks struct {
 // else's entitlement with no order of their own). Empty when the member has
 // no order on file or this process has no WixSiteID configured.
 func (c consoleLinks) wixURL(subscriptionID string) string {
-	if subscriptionID == "" || c.WixSiteID == "" {
-		return ""
-	}
-	return "https://manage.wix.com/dashboard/" + c.WixSiteID + "/subscriptions/" + subscriptionID
+	return domain.WixSubscriptionURL(c.WixSiteID, subscriptionID)
 }
 
 // unifiURL builds a member's UniFi Access console URL: the console's own

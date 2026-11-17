@@ -124,9 +124,9 @@ func (s *Server) overviewData(r *http.Request) (lastRun *domain.ReconcileRun, ru
 	for _, st := range statuses {
 		problemCount += len(st.Problems)
 	}
-	if len(runs) > 0 {
-		lastRun = &runs[0]
-	}
+	// A failed pass recorded no counts, so the tiles describe the latest pass
+	// that completed; the panel calls out a failed latest pass separately.
+	lastRun = domain.LatestCompleted(runs)
 	return lastRun, runs, problemCount, len(unmatched), nil
 }
 
@@ -228,9 +228,10 @@ func (s *Server) planData(r *http.Request) (planView, error) {
 		pv.ApplyEnabled = status.ApplyEnabled
 		pv.Running = status.Running
 	}
-	if len(runs) > 0 {
-		pv.LatestRun = &runs[0]
-		actions, err := s.store.ListPlanActions(ctx, runs[0].ID)
+	// A failed pass recorded no plan, so show the latest one that completed.
+	if latest := domain.LatestCompleted(runs); latest != nil {
+		pv.LatestRun = latest
+		actions, err := s.store.ListPlanActions(ctx, latest.ID)
 		if err != nil {
 			return planView{}, err
 		}

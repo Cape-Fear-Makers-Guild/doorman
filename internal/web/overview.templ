@@ -5,6 +5,7 @@ package web
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
 )
@@ -31,6 +32,7 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 		} else {
 			<p class="muted">No reconcile pass has completed yet.</p>
 		}
+		@failedPassNotice(runs)
 
 		<h2>Recent runs</h2>
 		<table class="sortable">
@@ -54,7 +56,9 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 						}
 					</td>
 					<td>
-						if run.DryRun {
+						if run.Failed {
+							@badge("bad", "failed")
+						} else if run.DryRun {
 							@badge("muted", "read-only")
 						}
 					</td>
@@ -66,6 +70,17 @@ templ OverviewPanel(lastRun *domain.ReconcileRun, runs []domain.ReconcileRun, pr
 			</tbody>
 		</table>
 	</div>
+}
+
+// failedPassNotice calls out a latest pass that failed outright (runs is newest
+// first). Such a pass recorded no counts or plan, so the figures around it come
+// from the latest pass that completed; this says why they may be stale.
+templ failedPassNotice(runs []domain.ReconcileRun) {
+	if len(runs) > 0 && runs[0].Failed {
+		<p class="form-error">
+			The latest pass, { ago(runs[0].StartedAt) } ago, failed: { strings.Join(runs[0].ErrorMessages, "; ") }
+		</p>
+	}
 }
 
 // dryRunSuffix is the trailing " — read-only" note on the last-pass summary line

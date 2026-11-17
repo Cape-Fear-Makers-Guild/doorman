@@ -529,6 +529,11 @@ func seed(dbPath, fixturePath string) error {
 		{run: domain.ReconcileRun{StartedAt: now.Add(-5 * time.Hour), Duration: 3100 * time.Millisecond, Entitled: 12, Provisioned: 1, WelcomeSent: 1}, actions: appliedActions},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-4 * time.Hour), Duration: 1980 * time.Millisecond, Entitled: 12, DryRun: true}},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-3 * time.Hour), Duration: 2600 * time.Millisecond, Entitled: 12, Reactivated: 1}},
+		// A pass that couldn't run at all (issue #118): no counts or plan, just why.
+		{run: domain.ReconcileRun{
+			StartedAt: now.Add(-2 * time.Hour), Duration: 1200 * time.Millisecond, Errors: 1, Failed: true,
+			ErrorMessages: []string{"wix read failed: wix list orders: HTTP 503: upstream unavailable"},
+		}},
 		{run: domain.ReconcileRun{
 			StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1,
 			ErrorMessages: []string{"snapshot: list google users failed: oauth2: cannot fetch token: 400 Bad Request, invalid_grant: Invalid email or User ID"},

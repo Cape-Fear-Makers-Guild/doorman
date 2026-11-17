@@ -5,6 +5,7 @@ package discord
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,5 +103,38 @@ func TestStoreReporterNilRunning(t *testing.T) {
 	}
 	if s.LastRun != nil {
 		t.Errorf("LastRun = %+v on an empty store, want nil", s.LastRun)
+	}
+}
+
+// A pass that failed outright recorded no counts or plan, so /status reports
+// the latest completed pass and calls the failure out separately.
+func TestStoreReporterSkipsFailedPass(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+	ok := domain.ReconcileRun{StartedAt: now.Add(-time.Hour), Entitled: 7, DryRun: true}
+	if err := st.SaveReconcileRun(ctx, ok, []domain.PlannedAction{{Type: domain.ActionProvision}}); err != nil {
+		t.Fatal(err)
+	}
+	failed := domain.ReconcileRun{StartedAt: now.Add(-5 * time.Minute), Errors: 1,
+		ErrorMessages: []string{"wix read failed"}, DryRun: true, Failed: true}
+	if err := st.SaveReconcileRun(ctx, failed, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewReporter(st, ReporterConfig{Mode: "check", StartedAt: now})
+	r.now = func() time.Time { return now }
+	s, err := r.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.LastRun == nil || s.LastRun.Entitled != 7 || s.PendingActions != 1 {
+		t.Errorf("LastRun = %+v (pending %d), want the completed pass", s.LastRun, s.PendingActions)
+	}
+	if s.LatestFailure == nil || s.LatestFailureAge != 5*time.Minute {
+		t.Errorf("LatestFailure = %+v age %s, want the failed pass 5m ago", s.LatestFailure, s.LatestFailureAge)
+	}
+	if line := lastRunLine(s); !strings.HasPrefix(line, "latest pass failed 5m ago") || strings.Contains(line, "wix read failed") {
+		t.Errorf("lastRunLine = %q", line)
 	}
 }

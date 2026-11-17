@@ -390,12 +390,12 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
-			suspended, welcome_sent, errors, error_detail, dry_run)
-		VALUES (?,?,?,?,?,?,?,?,?,?)
+			suspended, welcome_sent, errors, error_detail, dry_run, failed)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
 		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors,
-		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun),
+		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun), boolToInt(run.Failed),
 	)
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
@@ -407,9 +407,10 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 	for _, a := range actions {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO planned_actions (reconcile_run_id, type, member_id, wix_member_id, label, email, reason)
-			VALUES (?,?,?,?,?,?,?)
-		`, runID, a.Type, a.MemberID, a.WixMemberID, a.Label, a.Email, a.Reason); err != nil {
+			INSERT INTO planned_actions (reconcile_run_id, type, member_id, wix_member_id, label, email, reason,
+				wix_subscription_id)
+			VALUES (?,?,?,?,?,?,?,?)
+		`, runID, a.Type, a.MemberID, a.WixMemberID, a.Label, a.Email, a.Reason, a.WixSubscriptionID); err != nil {
 			return fmt.Errorf("insert planned_action: %w", err)
 		}
 	}
@@ -429,7 +430,8 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, error_detail, dry_run
+		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors,
+			error_detail, dry_run, failed
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -445,9 +447,10 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 			durationMS  int64
 			errorDetail string
 			dryRun      int
+			failed      int
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
-			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun); err != nil {
+			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun, &failed); err != nil {
 			return nil, err
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
@@ -456,6 +459,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 			r.ErrorMessages = strings.Split(errorDetail, "\n")
 		}
 		r.DryRun = dryRun != 0
+		r.Failed = failed != 0
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -463,7 +467,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 
 func (s *SQLite) ListPlanActions(ctx context.Context, runID int64) ([]domain.PlannedAction, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT type, member_id, wix_member_id, label, email, reason
+		SELECT type, member_id, wix_member_id, label, email, reason, wix_subscription_id
 		FROM planned_actions WHERE reconcile_run_id = ? ORDER BY id
 	`, runID)
 	if err != nil {
@@ -474,7 +478,7 @@ func (s *SQLite) ListPlanActions(ctx context.Context, runID int64) ([]domain.Pla
 	var out []domain.PlannedAction
 	for rows.Next() {
 		var a domain.PlannedAction
-		if err := rows.Scan(&a.Type, &a.MemberID, &a.WixMemberID, &a.Label, &a.Email, &a.Reason); err != nil {
+		if err := rows.Scan(&a.Type, &a.MemberID, &a.WixMemberID, &a.Label, &a.Email, &a.Reason, &a.WixSubscriptionID); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

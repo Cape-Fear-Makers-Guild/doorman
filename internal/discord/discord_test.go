@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -208,4 +209,38 @@ func TestStatusEmbedAlwaysAnswers(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestMissingPostPermissions(t *testing.T) {
+	all := int64(discordgo.PermissionViewChannel | discordgo.PermissionSendMessages | discordgo.PermissionEmbedLinks)
+	cases := []struct {
+		perms int64
+		want  string
+	}{
+		{all, ""},
+		{discordgo.PermissionAdministrator, ""},
+		{0, "View Channel, Send Messages, Embed Links"},
+		{discordgo.PermissionViewChannel | discordgo.PermissionSendMessages, "Embed Links"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(missingPostPermissions(c.perms), ", "); got != c.want {
+			t.Errorf("missingPostPermissions(%b) = %q, want %q", c.perms, got, c.want)
+		}
+	}
+}
+
+func TestAccessHint(t *testing.T) {
+	coded := func(code int) error {
+		return &discordgo.RESTError{
+			Response: &http.Response{StatusCode: http.StatusForbidden},
+			Message:  &discordgo.APIErrorMessage{Code: code},
+		}
+	}
+	if accessHint(coded(discordgo.ErrCodeMissingAccess)) == "" ||
+		accessHint(coded(discordgo.ErrCodeMissingPermissions)) == "" {
+		t.Error("missing access/permissions should carry the grant hint")
+	}
+	if accessHint(coded(discordgo.ErrCodeUnknownChannel)) != "" || accessHint(errors.New("network")) != "" {
+		t.Error("unrelated errors should carry no hint")
+	}
 }

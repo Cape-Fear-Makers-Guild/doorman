@@ -91,6 +91,18 @@ func membersLine(s Snapshot) string {
 // lastRunLine summarises the most recent reconcile pass: when it ran, whether it
 // applied or was read-only, what it did, and how many actions it left pending.
 func lastRunLine(s Snapshot) string {
+	line := completedRunLine(s)
+	if s.LatestFailure != nil {
+		// No detail: like errorEmbed, the error text can carry internals, and
+		// the dashboard shows it.
+		line = fmt.Sprintf("latest pass failed %s ago — see the dashboard\nlast completed: %s",
+			humanDuration(s.LatestFailureAge), line)
+	}
+	return line
+}
+
+// completedRunLine summarises the latest pass that completed.
+func completedRunLine(s Snapshot) string {
 	if s.LastRun == nil {
 		// Viewer mode reads a database some other process writes, so "no pass
 		// yet" there means a different thing than it does under check/sync.

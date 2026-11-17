@@ -62,6 +62,7 @@ templ PlanPanel(pv planView) {
 			</p>
 		}
 
+		@failedPassNotice(pv.Recent)
 		if pv.LatestRun != nil {
 			<h2>
 				Pending actions

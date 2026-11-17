@@ -29,8 +29,10 @@ type Snapshot struct {
 	// GatewayLatency is the last measured heartbeat round-trip to Discord.
 	GatewayLatency time.Duration
 
-	// LastRun is the most recent reconcile pass, or nil if none has run yet
-	// (a fresh database, or a viewer-mode process whose writer hasn't started).
+	// LastRun is the most recent reconcile pass that completed, or nil if none
+	// has yet (a fresh database, or a viewer-mode process whose writer hasn't
+	// started). A pass that failed outright records no counts or plan, so it's
+	// reported separately, in LatestFailure.
 	LastRun *domain.ReconcileRun
 	// LastRunAge is how long ago LastRun started. Computed here rather than in
 	// the view so formatting stays a pure function of this struct, with no clock
@@ -38,6 +40,11 @@ type Snapshot struct {
 	LastRunAge time.Duration
 	// PendingActions is how many mutations LastRun planned.
 	PendingActions int
+	// LatestFailure is the most recent pass when that pass failed outright
+	// (e.g. the Wix read failed), else nil; LatestFailureAge is how long ago it
+	// started.
+	LatestFailure    *domain.ReconcileRun
+	LatestFailureAge time.Duration
 	// Reconciling reports whether a pass is in flight right now. Always false in
 	// viewer mode, where this process runs no passes at all.
 	Reconciling bool
@@ -107,17 +114,22 @@ func (r *StoreReporter) Snapshot(ctx context.Context) (Snapshot, error) {
 		s.Reconciling = r.cfg.Running()
 	}
 
-	// Limit 1: the store returns runs newest-first, so this is the latest pass,
-	// and the plan actions must be read against that same run's id — pairing a
-	// fresh count with a stale pass would misreport what's pending.
-	runs, err := r.store.ListReconcileRuns(ctx, 1)
+	// The store returns runs newest-first. The plan actions must be read against
+	// the same run LastRun reports — pairing a fresh count with a stale pass
+	// would misreport what's pending. recentRuns only bounds how far back to
+	// look past failed passes for one that completed.
+	runs, err := r.store.ListReconcileRuns(ctx, recentRuns)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("listing reconcile runs: %w", err)
 	}
-	if len(runs) > 0 {
-		s.LastRun = &runs[0]
-		s.LastRunAge = r.now().Sub(runs[0].StartedAt)
-		actions, err := r.store.ListPlanActions(ctx, runs[0].ID)
+	if len(runs) > 0 && runs[0].Failed {
+		s.LatestFailure = &runs[0]
+		s.LatestFailureAge = r.now().Sub(runs[0].StartedAt)
+	}
+	if last := domain.LatestCompleted(runs); last != nil {
+		s.LastRun = last
+		s.LastRunAge = r.now().Sub(last.StartedAt)
+		actions, err := r.store.ListPlanActions(ctx, last.ID)
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("listing plan actions: %w", err)
 		}
@@ -151,6 +163,10 @@ func (r *StoreReporter) Snapshot(ctx context.Context) (Snapshot, error) {
 
 	return s, nil
 }
+
+// recentRuns is how many passes Snapshot reads to find the latest completed
+// one behind any failed ones.
+const recentRuns = 50
 
 // buildVersion reports the VCS revision stamped into the binary by `go build`
 // from a git checkout, falling back to "dev" for `go run` or a build with no VCS

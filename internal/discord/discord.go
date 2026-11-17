@@ -8,11 +8,13 @@
 //
 // Like internal/web, the bot only ever reads from the state store; it holds a
 // read-only view of it (see Store) rather than the full store.Store, so "never
-// mutates" is structural rather than a promise in a comment. Today it serves
-// exactly one command, /status.
+// mutates" is structural rather than a promise in a comment. It serves one
+// command, /status, and posts reconcile pass reports handed to it by the
+// engine (notifier.go) — those arrive as data, not store access.
 //
 // The package is split the way internal/web is: this file is the transport and
-// command dispatch, reporter.go gathers the data, and view.go formats it.
+// command dispatch, reporter.go gathers the data, and view.go formats it;
+// notifier.go and report_view.go are the same split for pass reports.
 package discord
 
 import (
@@ -252,7 +254,75 @@ func (b *Bot) connect() error {
 		"subcommands", len(subcommands),
 		"scope", scope,
 		"channel", b.channelID)
+	b.checkChannelAccess(b.session.State.User.ID)
 	return nil
+}
+
+// postPermissions are what the bot needs in its channel to post pass reports.
+// /status needs none of them (interaction replies bypass channel permissions),
+// so a missing one only shows up when the first report fails — this check
+// surfaces it at startup instead.
+var postPermissions = []struct {
+	bit  int64
+	name string
+}{
+	{discordgo.PermissionViewChannel, "View Channel"},
+	{discordgo.PermissionSendMessages, "Send Messages"},
+	{discordgo.PermissionEmbedLinks, "Embed Links"},
+}
+
+// checkChannelAccess logs a warning if the bot can't post pass reports to its
+// channel. It is advisory only: a failure here never stops the bot.
+func (b *Bot) checkChannelAccess(botUserID string) {
+	ctx, cancel := context.WithTimeout(b.ctx, 15*time.Second)
+	defer cancel()
+	perms, err := b.session.UserChannelPermissions(botUserID, b.channelID, discordgo.WithContext(ctx))
+	if err != nil {
+		if hint := accessHint(err); hint != "" {
+			b.log.Warn("discord: bot cannot post pass reports to its channel; "+hint, "channel", b.channelID, "err", err)
+		} else {
+			b.log.Warn("discord: could not check the bot's channel permissions", "channel", b.channelID, "err", err)
+		}
+		return
+	}
+	if missing := missingPostPermissions(perms); len(missing) > 0 {
+		b.log.Warn("discord: bot cannot post pass reports to its channel; "+grantHint,
+			"channel", b.channelID, "missing", strings.Join(missing, ", "))
+	}
+}
+
+// missingPostPermissions names the postPermissions absent from perms.
+// Administrator implies them all.
+func missingPostPermissions(perms int64) []string {
+	if perms&discordgo.PermissionAdministrator != 0 {
+		return nil
+	}
+	var missing []string
+	for _, p := range postPermissions {
+		if perms&p.bit == 0 {
+			missing = append(missing, p.name)
+		}
+	}
+	return missing
+}
+
+// grantHint says how to fix a bot that can't post. A private channel is the
+// usual cause: the bot's server-wide role doesn't reach into it.
+const grantHint = "in the channel's settings (Edit Channel → Permissions), add the bot or its role " +
+	"and allow View Channel, Send Messages, and Embed Links"
+
+// accessHint returns grantHint for the two errors Discord gives a bot that
+// lacks access to the channel (50001 Missing Access: it can't see the channel;
+// 50013 Missing Permissions: it can't post there), or "" for anything else.
+func accessHint(err error) string {
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Message != nil {
+		switch rest.Message.Code {
+		case discordgo.ErrCodeMissingAccess, discordgo.ErrCodeMissingPermissions:
+			return grantHint
+		}
+	}
+	return ""
 }
 
 func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {

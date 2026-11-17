@@ -159,6 +159,10 @@ type Engine struct {
 
 	policyMu sync.Mutex
 	policy   policyState // last definitive base-policy validation (see policy.go)
+
+	// notifier receives each pass's report (see notify.go). Nil means passes
+	// report nothing. Set by SetNotifier before the first pass.
+	notifier Notifier
 }
 
 // New builds an Engine. A nil logger defaults to slog.Default; a nil clock defaults
@@ -230,7 +234,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		return e.wix.ListEntitlementOrders(ctx)
 	})
 	if err != nil {
-		return sum, err // can't reconcile without the source of truth
+		// can't reconcile without the source of truth. A cancelled context is a
+		// shutdown, not a Wix failure worth recording or reporting.
+		if ctx.Err() == nil {
+			e.recordFailedPass(ctx, start, apply, "wix read failed: "+err.Error())
+		}
+		return sum, err
 	}
 	now := e.opt.Now()
 	idx := IndexOrders(orders, now)
@@ -272,11 +281,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			}
 			plan = append(plan, domain.PlannedAction{
 				Type: domain.ActionProvision, WixMemberID: wixID, Label: planByBuyer[wixID],
-				Reason: reason,
+				Reason: reason, WixSubscriptionID: subscriptionFor(wixID, idx),
 			})
 			if apply && policyErr == nil {
 				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
 					sum.Provisioned++
+					plan[len(plan)-1].Done = true
 				}
 			}
 		case err != nil:
@@ -347,6 +357,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if apply {
 				if e.reactivate(ctx, row, &sum) {
 					sum.Reactivated++
+					plan[len(plan)-1].Done = true
 				}
 			}
 		case !ent.Entitled && row.Status == domain.StatusMemberActive:
@@ -366,6 +377,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if applySuspend {
 				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
+					plan[len(plan)-1].Done = true
 				}
 			}
 		case ent.Entitled && ent.Source == SourceOwn && row.UnifiUserID == "":
@@ -380,7 +392,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			}
 			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, reason))
 			if apply && policyErr == nil {
-				e.completeUnifi(ctx, row, &sum)
+				plan[len(plan)-1].Done = e.completeUnifi(ctx, row, &sum)
 			}
 		}
 	}
@@ -401,6 +413,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		if apply {
 			if e.resendWelcome(ctx, row, &sum) {
 				sum.WelcomeSent++
+				plan[len(plan)-1].Done = true
 			}
 		}
 	}
@@ -438,6 +451,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "email", row.GoogleEmail)
 			} else {
 				sum.Reactivated++
+				plan[len(plan)-1].Done = true
 			}
 		}
 	}
@@ -459,6 +473,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 					"member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID, "policy_id", e.opt.BaseAccessPolicyID)
 			} else {
 				e.log.Debug("member policy repaired", "member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID)
+				plan[len(plan)-1].Done = true
 			}
 		}
 	}
@@ -480,6 +495,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			fix.row.LastName = fix.lastName
 			if err := e.store.Upsert(ctx, fix.row); err != nil {
 				e.recordErr(&sum, "update name from wix failed", err, "member_id", fix.row.ID)
+			} else {
+				plan[len(plan)-1].Done = true
 			}
 		}
 	}
@@ -501,13 +518,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		"welcome_sent", sum.WelcomeSent, "errors", sum.Errors,
 		"duration", sum.Duration.String(), "apply", apply)
 
-	if err := e.store.SaveReconcileRun(ctx, domain.ReconcileRun{
+	setSubscriptionIDs(plan, byID, idx)
+	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
 		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
-	}, plan); err != nil {
-		e.log.Error("save reconcile run history failed", "err", err)
-	}
+	}, plan)
 	return sum, nil
 }
 
@@ -704,15 +720,15 @@ func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string)
 // PersonalEmail is empty (e.g. a manual member added with no --personal-email),
 // the UniFi user is simply created with no email — better to surface that as a
 // "no email" finding than to paper over it with the org address.
-func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) {
+func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	if err := e.requirePolicy(ctx); err != nil {
 		e.recordErr(sum, "create unifi user withheld", err, "email", row.GoogleEmail)
-		return
+		return false
 	}
 	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
 	if err != nil {
 		e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
-		return
+		return false
 	}
 	if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
 		e.recordErr(sum, "assign unifi policy failed; member has no door access until repaired", err,
@@ -725,9 +741,10 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
-		return
+		return false
 	}
 	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID)
+	return true
 }
 
 // sendWelcome sends the welcome email and marks it sent on success.

@@ -395,6 +395,9 @@ func groupActions(actions []domain.PlannedAction) []actionGroup {
 
 // runModeBadge returns the (class, text) pill describing whether a pass mutated.
 func runModeBadge(run domain.ReconcileRun) (class, text string) {
+	if run.Failed {
+		return "bad", "failed"
+	}
 	if run.DryRun {
 		return "muted", "read-only"
 	}

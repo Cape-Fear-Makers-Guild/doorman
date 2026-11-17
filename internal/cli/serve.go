@@ -150,6 +150,23 @@ func (a *app) serveCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// Post each pass's changes and errors to the channel (issue
+				// #118). Only a process that runs passes has any to report.
+				// SetNotifier must precede the first pass, which it does: the
+				// reconcile loop and the dashboard's trigger buttons both start
+				// below.
+				if d != nil {
+					notifier := bot.NewNotifier(discord.NotifierConfig{WixSiteID: a.cfg.WixSiteID})
+					d.engine.SetNotifier(notifier)
+					go func() {
+						defer func() {
+							if r := recover(); r != nil {
+								a.log.Error("discord notifier panicked", "panic", r)
+							}
+						}()
+						notifier.Run(ctx)
+					}()
+				}
 				go func() {
 					// Run retries connection failures internally, so reaching here
 					// means something unrecoverable. Log and let the dashboard and

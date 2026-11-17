@@ -201,6 +201,23 @@ type ReconcileRun struct {
 	// DryRun marks a read-only pass: it read every system and recorded this plan
 	// but mutated nothing. A full (applied) pass has DryRun=false.
 	DryRun bool
+	// Failed marks a pass that couldn't run at all (e.g. the Wix read failed):
+	// ErrorMessages says why, and it recorded no plan and no counts. It is kept
+	// so the failure shows in run history and so its Discord report can be
+	// compared against the next pass (issue #118). Views that want "the latest
+	// plan" should skip failed runs; see LatestCompleted.
+	Failed bool
+}
+
+// LatestCompleted returns the first run in runs (newest first, as the store
+// returns them) that didn't fail outright, or nil if there is none.
+func LatestCompleted(runs []ReconcileRun) *ReconcileRun {
+	for i := range runs {
+		if !runs[i].Failed {
+			return &runs[i]
+		}
+	}
+	return nil
 }
 
 // PlanActionType enumerates the mutations a reconcile pass can plan.
@@ -227,6 +244,25 @@ type PlannedAction struct {
 	Label       string // display name (resolved Wix name for provision)
 	Email       string
 	Reason      string // human-readable why
+	// WixSubscriptionID is the Wix subscription behind the member's (or, for a
+	// family member, their sponsor's) entitlement, when there is one: it's what
+	// a manage.wix.com deep link is keyed on (see WixSubscriptionURL).
+	WixSubscriptionID string
+	// Done is set on an applied pass for an action that was carried out
+	// successfully. It is not persisted: it only lets the pass report what it
+	// changed, as distinct from what it attempted, withheld, or failed.
+	Done bool
+}
+
+// WixSubscriptionURL is a subscription's page on manage.wix.com's dashboard,
+// confirmed against a real CF Makers Wix site (issue #64). Wix keys this page
+// on the subscription id — not the member id or the order's own id — so a
+// member with no order of their own can't be linked. Empty when either id is.
+func WixSubscriptionURL(siteID, subscriptionID string) string {
+	if siteID == "" || subscriptionID == "" {
+		return ""
+	}
+	return "https://manage.wix.com/dashboard/" + siteID + "/subscriptions/" + subscriptionID
 }
 
 // AuditEntry records one web-dashboard mutation: who did it, what it was, and
