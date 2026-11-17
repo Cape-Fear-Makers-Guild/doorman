@@ -587,3 +587,24 @@ func TestSQLite_FailedRunAndSubscriptionIDRoundTrip(t *testing.T) {
 		t.Error("Done is in-memory only and must not round-trip")
 	}
 }
+
+// TestSQLite_ConnectionPragmas pins the per-connection settings OpenSQLite
+// passes in its DSN: losing busy_timeout would make the service's writes fail
+// with SQLITE_BUSY whenever deploy/sqlite-shell.sh or the backup sidecar
+// briefly holds a lock.
+func TestSQLite_ConnectionPragmas(t *testing.T) {
+	s := newTestStore(t)
+	for pragma, want := range map[string]string{
+		"busy_timeout": "5000",
+		"journal_mode": "wal",
+		"foreign_keys": "1",
+	} {
+		var got string
+		if err := s.db.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
+			t.Fatalf("PRAGMA %s: %v", pragma, err)
+		}
+		if got != want {
+			t.Errorf("PRAGMA %s = %q, want %q", pragma, got, want)
+		}
+	}
+}

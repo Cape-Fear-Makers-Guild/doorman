@@ -30,15 +30,22 @@ type SQLite struct {
 // OpenSQLite opens (creating if needed) the database at path and applies any
 // pending migrations.
 func OpenSQLite(path string) (*SQLite, error) {
-	db, err := sql.Open("sqlite", path)
+	// Pragmas go in the DSN so the driver applies them to every connection it
+	// opens, not just the first. busy_timeout matters because other processes
+	// open this file too (deploy/sqlite-shell.sh, the backup sidecar): when one
+	// of them holds the write lock, a write here waits up to 5s for it instead
+	// of failing at once with SQLITE_BUSY.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
-	// Single-instance service; one connection avoids SQLITE_BUSY entirely.
+	// One connection serializes this process's own access to the database.
+	// Contention with other processes is handled by busy_timeout above.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;"); err != nil {
+	if err := db.Ping(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("set pragmas: %w", err)
+		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
 	s := &SQLite{db: db}
 	if err := s.migrate(context.Background()); err != nil {

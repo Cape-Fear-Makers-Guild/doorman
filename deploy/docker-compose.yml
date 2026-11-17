@@ -52,5 +52,24 @@ services:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro
 
+  # Rotating backups of doorman's database, taken live (see backup/backup.sh
+  # and README "Backups"). Also provides sqlite3 for ./sqlite-shell.sh.
+  backup:
+    build: ./backup
+    image: doorman-backup:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      BACKUP_INTERVAL: ${BACKUP_INTERVAL:-24h} # 30m, 6h, 1d, or seconds
+      BACKUP_KEEP: ${BACKUP_KEEP:-14} # newest N kept; older ones deleted
+    volumes:
+      # Read-write even though it only reads: a WAL-mode reader must be able
+      # to write the -shm file next to the database.
+      - doorman-data:/data
+      # Plain files on the host, owned by uid 65532, mode 600.
+      - ./backups:/backups
+
 volumes:
   doorman-data: {}

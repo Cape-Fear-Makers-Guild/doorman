@@ -23,3 +23,6 @@ deploy/.env
 # editor / OS
 .DS_Store
 \#*\#
+
+# doorman database backups (deploy/backup) — contain member PII
+deploy/backups/

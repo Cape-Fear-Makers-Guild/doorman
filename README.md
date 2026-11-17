@@ -647,6 +647,75 @@ docker compose up -d --build
 The container is distroless, static, non-root, read-only root FS with a writable
 `/data` volume. Runs on the LAN (reaches UniFi `:12445`; outbound to Wix + Google).
 
+### Querying the database
+
+`deploy/sqlite-shell.sh` opens `sqlite3` on the live database while doorman keeps
+running. It runs in the `backup` service's image, so the host needs no `sqlite3`.
+It opens **read-only** unless you pass `--write`.
+
+```sh
+cd deploy
+./sqlite-shell.sh                                     # interactive
+./sqlite-shell.sh "SELECT status, count(*) FROM members GROUP BY 1"
+./sqlite-shell.sh -header -column "SELECT * FROM reconcile_runs ORDER BY id DESC LIMIT 5"
+./sqlite-shell.sh --write                             # careful: doorman is live
+```
+
+The database runs in WAL mode, so reads never block doorman's writes. With
+`--write`, doorman waits up to 5s (`busy_timeout`) for your write to finish.
+Don't leave a `BEGIN` open in the shell: doorman's writes fail after that 5s.
+
+### Backups
+
+The `backup` service in `deploy/docker-compose.yml` takes a consistent live copy
+of the database every `BACKUP_INTERVAL` (default `24h`) and keeps the newest
+`BACKUP_KEEP` (default `14`). Each copy passes `PRAGMA integrity_check` before it
+is kept. Backups land in `deploy/backups/doorman-<UTC timestamp>.db.gz` as plain
+files, owned by uid 65532 with mode 600 because they hold member data. Set both
+variables in `deploy/.env` to change them. Restarting the service doesn't take
+an extra backup: the next one is timed from the newest existing file.
+
+```sh
+docker compose run --rm backup once                   # take one now
+docker compose logs backup                            # see what it's been doing
+```
+
+To restore, stop doorman, then restore a file from `deploy/backups/` by name:
+
+```sh
+docker compose stop doorman
+docker compose run --rm backup restore doorman-20261117T030000Z.db.gz
+docker compose start doorman
+```
+
+`restore` refuses to run while a `check`/`sync` doorman holds the database lock.
+It keeps the database it replaces as `doorman.db.pre-restore-<timestamp>` in the
+data volume.
+
+### Moving to a new host
+
+The database is the only state, so a move is a backup and a restore:
+
+1. On the new host, clone the repo and copy over `deploy/.env` and
+   `deploy/secrets/sa.json`. Make sure it can reach `UNIFI_BASE_URL`.
+2. On the old host, stop doorman **before** starting the new one. The database
+   lock only works within one host, so two hosts in `sync` mode would both make
+   changes, and a shared Discord bot token would answer twice. Then take a final
+   backup:
+   ```sh
+   docker compose stop doorman && docker compose run --rm backup once
+   ```
+3. Copy that `deploy/backups/doorman-*.db.gz` to `deploy/backups/` on the new host
+   (it's owned by uid 65532, so read it with `sudo` on a Linux host), then:
+   ```sh
+   docker compose build
+   docker compose run --rm backup restore doorman-<timestamp>.db.gz
+   RECONCILE_MODE=viewer docker compose up -d     # check the dashboard first
+   ```
+4. Once the dashboard shows the history and members you expect, bring it up in
+   the mode you normally run (`check`, then `sync`). Run `docker compose down`
+   on the old host so it can't come back with `restart: unless-stopped`.
+
 ## Build sequence
 
 Phased rollout (each phase runs via its own CLI verb before the daemon exists):
