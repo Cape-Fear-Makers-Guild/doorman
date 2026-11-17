@@ -100,7 +100,32 @@ type Options struct {
 	// MaxSuspendFraction is the largest share of active non-manual members a
 	// single pass may suspend (above the MaxSuspendPerPass floor). Defaults to 0.10.
 	MaxSuspendFraction float64
+
+	// NoGoogleProvisioning runs the loop UniFi-only (GOOGLE_PROVISIONING=off):
+	// no Google account is created for a new member, nor suspended, reactivated,
+	// or password-reset for an existing one. The snapshot still reads the
+	// directory (read-only) to report orphans and drift, but no longer flags a
+	// member for lacking an account the loop was told not to create. Negative so
+	// the zero value keeps today's behaviour.
+	NoGoogleProvisioning bool
+	// NoWelcomeEmail turns the welcome email off (WELCOME_EMAIL=off): a new
+	// member is stored as already welcomed, and no pass resets a password to
+	// retry a pending one. Implied by NoGoogleProvisioning, since the email
+	// exists to deliver a Google login.
+	NoWelcomeEmail bool
 }
+
+// googleOn reports whether the loop may mutate Google Workspace accounts.
+func (e *Engine) googleOn() bool { return !e.opt.NoGoogleProvisioning }
+
+// welcomeOn reports whether the loop sends (and retries) welcome emails. It
+// needs Google too: the email carries the member's Google username and a
+// temporary password, and a retry resets that password.
+func (e *Engine) welcomeOn() bool { return !e.opt.NoWelcomeEmail && e.googleOn() }
+
+// googleSkipped is appended to the plan reason of a reactivate/suspend for a
+// member who has a Google account the loop has been told to leave alone.
+const googleSkipped = "; Google account left as is (GOOGLE_PROVISIONING=off)"
 
 // suspendGuard decides whether a pass's planned suspensions look like real
 // lapses or like a bad Wix read (empty/truncated order list, schema change).
@@ -237,6 +262,11 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// Label is enriched with the resolved Wix name after the snapshot; the
 			// plan name is a sensible fallback if resolution fails.
 			reason := "entitled Wix member with no account yet"
+			if !e.googleOn() {
+				reason += "; UniFi door user only (GOOGLE_PROVISIONING=off)"
+			} else if !e.welcomeOn() {
+				reason += "; no welcome email (WELCOME_EMAIL=off)"
+			}
 			if policyErr != nil {
 				reason += policyWithheld
 			}
@@ -309,6 +339,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if ent.Source == SourceSponsor {
 				reason = "sponsor entitled again; reactivate"
 			}
+			if row.GoogleEmail != "" && !e.googleOn() {
+				reason += googleSkipped
+			}
 			e.log.Debug("decision: reactivate", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionReactivate, row, reason))
 			if apply {
@@ -320,6 +353,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			reason := "no longer entitled; suspend"
 			if row.SponsorID != "" {
 				reason = "sponsor no longer entitled; suspend"
+			}
+			if row.GoogleEmail != "" && !e.googleOn() {
+				reason += googleSkipped
 			}
 			if blockReason != "" {
 				reason += " (WITHHELD: " + blockReason + ")"
@@ -349,10 +385,16 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		}
 	}
 
-	// 3. pending welcome emails (delivery failed or was deferred).
-	pending, err := e.store.ListWelcomePending(ctx)
-	if err != nil {
-		e.recordErr(&sum, "list welcome pending failed", err)
+	// 3. pending welcome emails (delivery failed or was deferred). With the
+	// welcome email off there is nothing to retry — and a retry resets the
+	// member's Google password — so pending rows are left untouched (and
+	// unplanned) until it's turned back on.
+	var pending []*domain.Member
+	if e.welcomeOn() {
+		pending, err = e.store.ListWelcomePending(ctx)
+		if err != nil {
+			e.recordErr(&sum, "list welcome pending failed", err)
+		}
 	}
 	for _, row := range pending {
 		plan = append(plan, planAction(domain.ActionResendWelcome, row, "welcome email not yet delivered"))
@@ -520,6 +562,9 @@ func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, wel
 // provisionNew creates a brand-new member across Google + UniFi + welcome email.
 // Order matters for safe partial failure (PLAN §8.3): the row is persisted right
 // after the Google account exists so a later crash leaves a recoverable state.
+// With Google provisioning off the member gets a row and a UniFi door user only,
+// and makes no Directory or Gmail call; with the welcome email off the row is
+// stored as already welcomed so no later pass resets its password to retry.
 // Returns true on success.
 func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) bool {
 	// Before the first side effect: a bad policy id would otherwise leave an
@@ -536,12 +581,33 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		return false
 	}
 
+	personal := wm.PersonalEmail()
+	if !e.googleOn() {
+		row := &domain.Member{
+			WixMemberID:   wixID,
+			FirstName:     wm.FirstName,
+			LastName:      wm.LastName,
+			PersonalEmail: personal,
+			PlanName:      planName,
+			ManagedBy:     domain.ManagedByWix,
+			Status:        domain.StatusMemberActive,
+			// Nothing to welcome them to: the email delivers a Google login.
+			WelcomeSent: true,
+		}
+		if err := e.store.Upsert(ctx, row); err != nil {
+			e.recordErr(sum, "persist new member failed", err, "wix_member_id", wixID)
+			return false
+		}
+		e.log.Debug("member provisioned without google (GOOGLE_PROVISIONING=off)", "member_id", row.ID, "wix_member_id", wixID)
+		e.completeUnifi(ctx, row, sum)
+		return true
+	}
+
 	email, err := PickUsername(ctx, wm.FirstName, wm.LastName, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {
 		e.recordErr(sum, "pick username failed", err, "wix_member_id", wixID)
 		return false
 	}
-	personal := wm.PersonalEmail()
 	tempPW := onboarding.GenerateRandomPassword()
 
 	// Google first; persist immediately after so a crash can't orphan the account.
@@ -561,7 +627,9 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		PlanName:      planName,
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   false,
+		// With the welcome email off the temp password is simply discarded; the
+		// dashboard's "Resend welcome email" action can still reset and send one.
+		WelcomeSent: !e.welcomeOn(),
 	}
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist new member failed", err, "email", email)
@@ -573,7 +641,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	e.completeUnifi(ctx, row, sum)
 
 	// Welcome email; on failure leave welcome_sent=0 for the retry path.
-	if e.sendWelcome(ctx, row, email, tempPW) {
+	if e.welcomeOn() && e.sendWelcome(ctx, row, email, tempPW) {
 		sum.WelcomeSent++
 	}
 	return true
@@ -676,9 +744,25 @@ func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, 
 	return true
 }
 
+// welcomeCreated handles the welcome for a Google account the dashboard just
+// created on an operator's explicit request (manual member, dependent). It
+// sends the email unless WELCOME_EMAIL=off, in which case the row is marked
+// welcomed so the loop never treats it as pending. Unlike welcomeOn it ignores
+// GOOGLE_PROVISIONING: the operator asked for this account, so they get its
+// login.
+func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, username, tempPW string) {
+	if !e.opt.NoWelcomeEmail {
+		e.sendWelcome(ctx, row, username, tempPW)
+		return
+	}
+	if err := e.store.MarkWelcomeSent(ctx, row.ID); err != nil {
+		e.log.Error("mark welcome sent failed", "email", row.GoogleEmail, "err", err)
+	}
+}
+
 // reactivate brings a suspended member back. Returns true on success.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary) bool {
-	if row.GoogleEmail != "" {
+	if row.GoogleEmail != "" && e.googleOn() {
 		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 			return e.dir.Reactivate(ctx, row.GoogleEmail)
 		}); err != nil {
@@ -698,13 +782,13 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 		e.recordErr(sum, "set status active failed", err, "email", row.GoogleEmail)
 		return false
 	}
-	e.log.Debug("member reactivated", "member_id", row.ID, "google", row.GoogleEmail != "", "unifi", row.UnifiUserID != "")
+	e.log.Debug("member reactivated", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")
 	return true
 }
 
 // deprovision suspends (never deletes — PLAN §7) a member across both systems.
 func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summary) bool {
-	if row.GoogleEmail != "" {
+	if row.GoogleEmail != "" && e.googleOn() {
 		if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
 			return e.dir.SuspendUser(ctx, row.GoogleEmail)
 		}); err != nil {
@@ -724,7 +808,7 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summa
 		e.recordErr(sum, "set status suspended failed", err, "email", row.GoogleEmail)
 		return false
 	}
-	e.log.Debug("member suspended", "member_id", row.ID, "google", row.GoogleEmail != "", "unifi", row.UnifiUserID != "")
+	e.log.Debug("member suspended", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")
 	return true
 }
 

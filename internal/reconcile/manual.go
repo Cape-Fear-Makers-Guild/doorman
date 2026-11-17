@@ -75,7 +75,7 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 	}
 
 	if opt.WithGoogle && opt.PersonalEmail != "" {
-		e.sendWelcome(ctx, row, email, tempPW)
+		e.welcomeCreated(ctx, row, email, tempPW)
 	}
 	return row, nil
 }

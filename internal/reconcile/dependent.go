@@ -131,7 +131,7 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 	}
 
 	if opt.WithGoogle && opt.PersonalEmail != "" {
-		e.sendWelcome(ctx, row, email, tempPW)
+		e.welcomeCreated(ctx, row, email, tempPW)
 	}
 	return row, nil
 }

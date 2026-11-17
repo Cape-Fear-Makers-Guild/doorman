@@ -245,3 +245,21 @@ func TestMissingDiscordConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveIntegrations(t *testing.T) {
+	cases := []struct {
+		google, welcome bool
+		want            string
+	}{
+		{true, true, "wix, unifi, google, welcome_email"},
+		{true, false, "wix, unifi, google"},
+		{false, true, "wix, unifi"},
+		{false, false, "wix, unifi"},
+	}
+	for _, tc := range cases {
+		cfg := &config.Config{GoogleProvisioning: tc.google, WelcomeEmail: tc.welcome}
+		if got := liveIntegrations(cfg); got != tc.want {
+			t.Errorf("google=%v welcome=%v: got %q, want %q", tc.google, tc.welcome, got, tc.want)
+		}
+	}
+}

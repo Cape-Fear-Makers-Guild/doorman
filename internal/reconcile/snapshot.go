@@ -198,7 +198,9 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			if row.Status == domain.StatusMemberActive && st.GoogleSuspended {
 				problems = append(problems, "google_suspended_drift")
 			}
-		} else if row.Status == domain.StatusMemberActive {
+		} else if row.Status == domain.StatusMemberActive && e.googleOn() {
+			// With Google provisioning off, a member without an account is
+			// exactly what the loop was told to produce, not a problem.
 			problems = append(problems, "missing_google_account")
 		}
 

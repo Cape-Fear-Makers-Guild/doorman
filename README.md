@@ -35,6 +35,10 @@ Each pass:
    accounts. A future entitled cycle reactivates them.
 4. Plan (and, when applying, perform) a retry of any welcome emails that failed to send.
 
+Steps 2–4 touch Google only while `GOOGLE_PROVISIONING` is on, and send the
+welcome email only while `WELCOME_EMAIL` is on — see
+[Provisioning switches](#provisioning-switches).
+
 The plan of each pass is saved so it's visible in the web dashboard (see the
 **Plan** page), whether or not the pass applied it.
 
@@ -370,6 +374,8 @@ All config comes from the environment; required values are validated at startup.
 | `POLL_INTERVAL` | – | default `10m` |
 | `RECONCILE_MODE` | – | `viewer`, `check`, or `sync` — see [Run modes](#run-modes). Default `viewer`, even with credentials set. Same as `--mode`. |
 | `LINKS_APPLY` | – | let the `/links` page correct a UniFi user's email when confirming a name-matched link, without enabling `RECONCILE_MODE=sync`'s autonomous loop; default `false`. Implied by `RECONCILE_MODE=sync`. |
+| `GOOGLE_PROVISIONING` | – | `on`/`off`, default `on`. Off runs the loop UniFi-only — see [Provisioning switches](#provisioning-switches). |
+| `WELCOME_EMAIL` | – | `on`/`off`, default `on`. Off sends no welcome email and never resets a password to retry one — see [Provisioning switches](#provisioning-switches). |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
 | `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
@@ -386,6 +392,35 @@ leave them empty for none. See [Discord bot](#discord-bot).
 The eight ✅ rows above are only required in `check`/`sync` mode (see
 [Run modes](#run-modes)); `viewer` mode (the default) ignores them entirely,
 set or not. Secrets must never be logged. See [.env.example](.env.example).
+
+### Provisioning switches
+
+Two switches decide what the reconcile loop does to Google. Both default to
+`on`, which keeps the behavior described in [How it works](#how-it-works).
+
+- **`GOOGLE_PROVISIONING=off`** runs Doorman UniFi-only on purpose. A new
+  member gets a row and a UniFi door user, and no Google account. The loop
+  never creates, suspends, reactivates, or resets the password of a Google
+  account. Members who already have one keep it untouched, and the Plan page
+  says so on their suspend/reactivate rows. "Missing Google account" is no
+  longer reported as a problem. Google credentials are still required, because
+  the snapshot still reads the directory (read-only) to report orphans and drift.
+- **`WELCOME_EMAIL=off`** stops the welcome email. A new member is stored as
+  already welcomed rather than left pending. No pass resets a password to retry
+  a welcome, and the Plan page lists no "Resend welcome email" actions. Members
+  who were already pending stay pending until the switch is turned back on.
+  The member page's **Resend welcome email** button still works on demand.
+
+The welcome email delivers a Google login, so it is only sent when both
+switches are on. `WELCOME_EMAIL=on` with `GOOGLE_PROVISIONING=off` sends
+nothing, and `serve` logs an error at startup saying so. In `check`/`sync`
+mode, the startup log line lists the live integrations, e.g.
+`"integrations":"wix, unifi, google, welcome_email"`.
+
+`GOOGLE_PROVISIONING` governs the reconcile loop only. The dashboard's
+create-member and add-dependent forms still create a Google account when you
+tick "with Google". They do honor `WELCOME_EMAIL=off`: the account is created,
+no email is sent, and the member is marked welcomed.
 
 ## Smoke-test binaries
 

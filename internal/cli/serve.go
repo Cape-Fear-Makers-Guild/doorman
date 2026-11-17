@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os/signal"
 	"strings"
@@ -174,8 +175,10 @@ func (a *app) serveCmd() *cobra.Command {
 			}
 
 			if d != nil {
+				logIntegrations(a.log, a.cfg)
 				a.log.Info("doorman serve starting: dashboard + reconcile",
-					"addr", a.cfg.WebAddr, "mode", a.cfg.Mode, "poll_interval", a.cfg.PollInterval.String(), "apply", a.cfg.Apply)
+					"addr", a.cfg.WebAddr, "mode", a.cfg.Mode, "poll_interval", a.cfg.PollInterval.String(), "apply", a.cfg.Apply,
+					"integrations", liveIntegrations(a.cfg))
 				go a.reconcileLoop(ctx, d, a.cfg.Apply)
 			} else {
 				a.log.Info("doorman serve starting: dashboard only, viewer mode "+
@@ -233,6 +236,42 @@ func missingDiscordConfig(cfg *config.Config) []string {
 		}
 	}
 	return missing
+}
+
+// liveIntegrations names what the reconcile loop will actually do under the
+// GOOGLE_PROVISIONING/WELCOME_EMAIL switches, for the startup log line (issue
+// #120): e.g. "wix, unifi, google, welcome_email". Wix (read) and UniFi are
+// always live; the welcome email only counts when Google is on too, since it
+// delivers a Google login.
+func liveIntegrations(cfg *config.Config) string {
+	live := []string{"wix", "unifi"}
+	if cfg.GoogleProvisioning {
+		live = append(live, "google")
+	}
+	if cfg.WelcomeEmailLive() {
+		live = append(live, "welcome_email")
+	}
+	return strings.Join(live, ", ")
+}
+
+// logIntegrations reports the provisioning switches at startup, and complains
+// loudly about WELCOME_EMAIL=on with GOOGLE_PROVISIONING=off: there is no
+// Google login to send, so no welcome email will go out despite the setting.
+// That's a warning, not a startup error — UniFi-only is a legitimate way to
+// run, and the contradictory switch is harmless once it's been pointed out.
+func logIntegrations(log *slog.Logger, cfg *config.Config) {
+	if !cfg.GoogleProvisioning && cfg.WelcomeEmail {
+		log.Error("WELCOME_EMAIL=on has no effect while GOOGLE_PROVISIONING=off: the welcome email "+
+			"delivers a Google login, so none will be sent; set WELCOME_EMAIL=off to silence this",
+			"google_provisioning", cfg.GoogleProvisioning, "welcome_email", cfg.WelcomeEmail)
+	}
+	if !cfg.GoogleProvisioning {
+		log.Warn("Google provisioning is off: new members get a UniFi door user only, and no Google " +
+			"account is created, suspended, or reactivated by the reconcile loop")
+	} else if !cfg.WelcomeEmail {
+		log.Warn("welcome email is off: new members are not emailed their Google login, and no pass " +
+			"resets a password to retry one")
+	}
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until

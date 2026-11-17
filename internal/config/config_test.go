@@ -21,7 +21,8 @@ func clearEnv(t *testing.T) {
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS",
 		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE",
 		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL",
-		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID") {
+		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
+		"GOOGLE_PROVISIONING", "WELCOME_EMAIL") {
 		t.Setenv(k, "")
 	}
 }
@@ -327,5 +328,61 @@ func TestLoadForServe_PartialDiscordConfigStillLoads(t *testing.T) {
 				t.Errorf("LoadForServe() = %v, want no error", err)
 			}
 		})
+	}
+}
+
+// Issue #120: GOOGLE_PROVISIONING and WELCOME_EMAIL default on (today's
+// behaviour), take on/off (or a bool), and reject anything else. The welcome
+// email is only live when Google provisioning is too, since it carries a
+// Google login.
+func TestFeatureSwitches(t *testing.T) {
+	cases := []struct {
+		google, welcome         string
+		wantGoogle, wantWelcome bool
+		wantLive                bool
+	}{
+		{"", "", true, true, true},
+		{"on", "on", true, true, true},
+		{"off", "", false, true, false},
+		{"", "off", true, false, false},
+		{"OFF", "Off", false, false, false},
+		{"false", "true", false, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.google+"/"+tc.welcome, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("WEB_ADDR", ":8080")
+			t.Setenv("WEB_PASSWORD", "secret")
+			t.Setenv("GOOGLE_PROVISIONING", tc.google)
+			t.Setenv("WELCOME_EMAIL", tc.welcome)
+			cfg, err := LoadForServe(ServeFlags{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.GoogleProvisioning != tc.wantGoogle || cfg.WelcomeEmail != tc.wantWelcome {
+				t.Errorf("google=%v welcome=%v, want %v/%v",
+					cfg.GoogleProvisioning, cfg.WelcomeEmail, tc.wantGoogle, tc.wantWelcome)
+			}
+			if cfg.WelcomeEmailLive() != tc.wantLive {
+				t.Errorf("WelcomeEmailLive = %v, want %v", cfg.WelcomeEmailLive(), tc.wantLive)
+			}
+		})
+	}
+}
+
+func TestFeatureSwitches_Invalid(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+	t.Setenv("GOOGLE_PROVISIONING", "maybe")
+	t.Setenv("WELCOME_EMAIL", "nah")
+	_, err := LoadForServe(ServeFlags{})
+	if err == nil {
+		t.Fatal("want an error for invalid switches")
+	}
+	for _, want := range []string{"GOOGLE_PROVISIONING", "WELCOME_EMAIL"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
 	}
 }

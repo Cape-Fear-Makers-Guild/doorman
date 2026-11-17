@@ -31,6 +31,22 @@ type Config struct {
 	UnifiBearerToken        string
 	UnifiBaseAccessPolicyID string
 	UnifiTLSInsecure        bool
+	// GoogleProvisioning gates whether the reconcile loop touches Google
+	// Workspace accounts at all: creating one for a new member, suspending it on
+	// lapse, reactivating it on renewal, and resetting its password for a welcome
+	// retry. Off runs Doorman UniFi-only on purpose — new members get a row and a
+	// door user, nothing more. Env GOOGLE_PROVISIONING (on|off), default on.
+	// Google credentials are still required: the snapshot still reads the
+	// directory to report orphan accounts and drift.
+	GoogleProvisioning bool
+	// WelcomeEmail gates the welcome email (and its password-reset retry). Off
+	// means a newly provisioned member is never left welcome-pending, and no pass
+	// resets a password to retry one. Env WELCOME_EMAIL (on|off), default on.
+	// The email carries the member's Google username and temporary password, so
+	// it can only go out when GoogleProvisioning is also on; see
+	// WelcomeEmailLive.
+	WelcomeEmail bool
+
 	// UnifiConsoleURL is the operator-facing UniFi Access console to deep-link a
 	// member's door user into from the web dashboard (e.g.
 	// https://unifi.ui.com/consoles/<console-id>, for a cloud-managed
@@ -85,6 +101,14 @@ type Config struct {
 	// DiscordChannelID confines the bot to a single channel; it refuses every
 	// interaction from outside it.
 	DiscordChannelID string
+}
+
+// WelcomeEmailLive reports whether welcome emails will actually be sent: the
+// email exists to deliver a Google login, so it needs Google provisioning too.
+// WELCOME_EMAIL=on with GOOGLE_PROVISIONING=off is a contradiction serve warns
+// about loudly at startup rather than refusing to start over.
+func (c *Config) WelcomeEmailLive() bool {
+	return c.WelcomeEmail && c.GoogleProvisioning
 }
 
 // HasIntegrationConfig reports whether every Wix/Google/UniFi setting needed to
@@ -244,6 +268,12 @@ func loadRaw() (*Config, []string) {
 	if c.UnifiTLSInsecure, err = parseBoolOr("UNIFI_TLS_INSECURE", false); err != nil {
 		problems = append(problems, err.Error())
 	}
+	if c.GoogleProvisioning, err = parseSwitchOr("GOOGLE_PROVISIONING", true); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if c.WelcomeEmail, err = parseSwitchOr("WELCOME_EMAIL", true); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if c.WebEndingSoonDays, err = parseIntOr("WEB_ENDING_SOON_DAYS", 14); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -310,6 +340,26 @@ func parseBoolOr(key string, def bool) (bool, error) {
 	b, err := strconv.ParseBool(v)
 	if err != nil {
 		return def, fmt.Errorf("invalid %s %q: want true/false", key, v)
+	}
+	return b, nil
+}
+
+// parseSwitchOr parses an on/off feature switch. on/off is the documented
+// spelling; true/false (and the rest of strconv.ParseBool's forms) are accepted
+// too, so a switch reads the same way as the boolean settings around it.
+func parseSwitchOr(key string, def bool) (bool, error) {
+	v := strings.TrimSpace(os.Getenv(key))
+	switch strings.ToLower(v) {
+	case "":
+		return def, nil
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def, fmt.Errorf("invalid %s %q: want on or off", key, v)
 	}
 	return b, nil
 }

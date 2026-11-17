@@ -32,6 +32,10 @@ services:
       RECONCILE_APPLY: ${RECONCILE_APPLY:-false}
       LINKS_APPLY: ${LINKS_APPLY:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Provisioning switches (see README "Provisioning switches"): on|off, both
+      # default on. Set in .env, e.g. WELCOME_EMAIL=off.
+      GOOGLE_PROVISIONING: ${GOOGLE_PROVISIONING:-on}
+      WELCOME_EMAIL: ${WELCOME_EMAIL:-on}
       WEB_ADDR: :8080
       WEB_USERNAME: admin
       # --- secrets: provided via .env / host environment, never committed ---
