@@ -26,21 +26,28 @@ INTERVAL=${BACKUP_INTERVAL:-24h}
 # doorman's uid/gid in its distroless image. The backup runs as the same user so
 # any -wal/-shm file sqlite3 creates stays writable by doorman.
 RUN_AS=65532:65532
+# Group that may read and manage the backups from the host (so you don't need
+# sudo to ls/cp them); the host user's primary gid, usually 1000.
+GID=${BACKUP_GID:-1000}
 
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) backup: $*"; }
 
 # Started as root: make the backup dir ours, then drop to doorman's user.
 if [ "$(id -u)" = 0 ]; then
 	mkdir -p "$DIR"
-	chown "$RUN_AS" "$DIR"
-	chmod 700 "$DIR"
+	# setgid so new backups inherit the group; nobody outside it gets access.
+	chown "65532:$GID" "$DIR"
+	chmod 2770 "$DIR"
+	# Backups copied in from another host (see README "Moving to a new host")
+	# arrive owned by whoever copied them; make them ours.
+	find "$DIR" -maxdepth 1 -name 'doorman-*.db.gz' -exec chown "65532:$GID" {} + -exec chmod 660 {} +
 	# On a fresh host this container may mount the data volume before doorman
 	# ever has, leaving it root-owned; doorman needs to write there.
 	chown "$RUN_AS" "$(dirname "$DB")"
 	exec su-exec "$RUN_AS" "$0" "$@"
 fi
 
-umask 077
+umask 007
 
 to_seconds() {
 	n=${1%[smhd]}

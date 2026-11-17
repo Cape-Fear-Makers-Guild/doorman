@@ -64,11 +64,12 @@ services:
     environment:
       BACKUP_INTERVAL: ${BACKUP_INTERVAL:-24h} # 30m, 6h, 1d, or seconds
       BACKUP_KEEP: ${BACKUP_KEEP:-14} # newest N kept; older ones deleted
+      BACKUP_GID: ${BACKUP_GID:-1000} # host group allowed to read/copy backups
     volumes:
       # Read-write even though it only reads: a WAL-mode reader must be able
       # to write the -shm file next to the database.
       - doorman-data:/data
-      # Plain files on the host, owned by uid 65532, mode 600.
+      # Plain files on the host, owned by uid 65532, group BACKUP_GID, mode 660.
       - ./backups:/backups
 
 volumes:

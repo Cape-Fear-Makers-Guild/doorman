@@ -671,8 +671,9 @@ The `backup` service in `deploy/docker-compose.yml` takes a consistent live copy
 of the database every `BACKUP_INTERVAL` (default `24h`) and keeps the newest
 `BACKUP_KEEP` (default `14`). Each copy passes `PRAGMA integrity_check` before it
 is kept. Backups land in `deploy/backups/doorman-<UTC timestamp>.db.gz` as plain
-files, owned by uid 65532 with mode 600 because they hold member data. Set both
-variables in `deploy/.env` to change them. Restarting the service doesn't take
+files, owned by uid 65532 and group `BACKUP_GID` (default `1000`, your host
+user's group, so you can list and copy them without `sudo`) with mode 660,
+because they hold member data. Set these variables in `deploy/.env` to change them. Restarting the service doesn't take
 an extra backup: the next one is timed from the newest existing file.
 
 ```sh
@@ -706,7 +707,8 @@ The database is the only state, so a move is a backup and a restore:
    docker compose stop doorman && docker compose run --rm backup once
    ```
 3. Copy that `deploy/backups/doorman-*.db.gz` to `deploy/backups/` on the new host
-   (it's owned by uid 65532, so read it with `sudo` on a Linux host), then:
+   (your user can read it if its group matches `BACKUP_GID`; otherwise use
+   `sudo`. The backup container fixes the ownership of files you copy in), then:
    ```sh
    docker compose build
    docker compose run --rm backup restore doorman-<timestamp>.db.gz
