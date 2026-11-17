@@ -20,7 +20,8 @@ func clearEnv(t *testing.T) {
 	for _, k := range append(append([]string{}, allIntegrationVars...),
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS",
 		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE",
-		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL") {
+		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL",
+		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID") {
 		t.Setenv(k, "")
 	}
 }
@@ -273,5 +274,58 @@ func TestUnifiConsoleURL_OptionalAndTrimmed(t *testing.T) {
 	}
 	if cfg.UnifiConsoleURL != "https://unifi.ui.com/consoles/abc123" {
 		t.Errorf("UnifiConsoleURL = %q, want trailing slash trimmed", cfg.UnifiConsoleURL)
+	}
+}
+
+// The Discord bot is opt-in: unset vars must load cleanly (bot disabled), and
+// set ones must survive into the config without becoming required.
+func TestLoadForServe_DiscordIsOptional(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatalf("LoadForServe() with no Discord vars: %v", err)
+	}
+	if cfg.DiscordBotToken != "" || cfg.DiscordGuildID != "" {
+		t.Errorf("Discord config = %q/%q, want both empty", cfg.DiscordBotToken, cfg.DiscordGuildID)
+	}
+
+	t.Setenv("DISCORD_BOT_TOKEN", "token")
+	t.Setenv("DISCORD_GUILD_ID", "123")
+	t.Setenv("DISCORD_CHANNEL_ID", "456")
+	cfg, err = LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatalf("LoadForServe() with Discord vars: %v", err)
+	}
+	if cfg.DiscordBotToken != "token" || cfg.DiscordGuildID != "123" || cfg.DiscordChannelID != "456" {
+		t.Errorf("Discord config = %q/%q/%q, want token/123/456",
+			cfg.DiscordBotToken, cfg.DiscordGuildID, cfg.DiscordChannelID)
+	}
+}
+
+// An incomplete Discord configuration must never stop serve from starting: the
+// dashboard and reconcile loop are the job, and the bot is an optional extra.
+// Deciding whether to start one is cli/serve.go's call, not config's.
+func TestLoadForServe_PartialDiscordConfigStillLoads(t *testing.T) {
+	for _, tc := range []struct{ name, token, guild, channel string }{
+		{"token only", "token", "", ""},
+		{"token and guild", "token", "123", ""},
+		{"token and channel", "token", "", "456"},
+		{"guild and channel, no token", "", "123", "456"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("WEB_ADDR", ":8080")
+			t.Setenv("WEB_PASSWORD", "secret")
+			t.Setenv("DISCORD_BOT_TOKEN", tc.token)
+			t.Setenv("DISCORD_GUILD_ID", tc.guild)
+			t.Setenv("DISCORD_CHANNEL_ID", tc.channel)
+
+			if _, err := LoadForServe(ServeFlags{}); err != nil {
+				t.Errorf("LoadForServe() = %v, want no error", err)
+			}
+		})
 	}
 }

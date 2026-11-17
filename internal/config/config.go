@@ -69,6 +69,22 @@ type Config struct {
 	// Mode is doorman serve's resolved run mode (see the Mode type). Only set by
 	// LoadForServe; zero value for every other command.
 	Mode Mode
+
+	// Discord bot (internal/discord). All three are optional and all three are
+	// needed together: serve starts the bot only when the token, guild, and
+	// channel are all set, and otherwise runs without one. The bot is never a
+	// reason for serve to fail — the dashboard and reconcile loop are the job,
+	// and a half-configured chat integration must not stand between the door
+	// system and starting up.
+	DiscordBotToken string
+	// DiscordGuildID scopes the bot to a single guild: commands register against
+	// it alone (taking effect immediately, rather than the up-to-an-hour
+	// propagation a global registration would need) and interactions from any
+	// other guild are refused.
+	DiscordGuildID string
+	// DiscordChannelID confines the bot to a single channel; it refuses every
+	// interaction from outside it.
+	DiscordChannelID string
 }
 
 // HasIntegrationConfig reports whether every Wix/Google/UniFi setting needed to
@@ -203,6 +219,9 @@ func loadRaw() (*Config, []string) {
 		WebAddr:                 os.Getenv("WEB_ADDR"),
 		WebUsername:             envOr("WEB_USERNAME", "admin"),
 		WebPassword:             os.Getenv("WEB_PASSWORD"),
+		DiscordBotToken:         os.Getenv("DISCORD_BOT_TOKEN"),
+		DiscordGuildID:          os.Getenv("DISCORD_GUILD_ID"),
+		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
 	}
 
 	var problems []string

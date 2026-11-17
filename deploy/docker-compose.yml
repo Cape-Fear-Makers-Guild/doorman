@@ -39,6 +39,11 @@ services:
       UNIFI_BEARER_TOKEN: ${UNIFI_BEARER_TOKEN:?set UNIFI_BEARER_TOKEN}
       UNIFI_BASE_ACCESS_POLICY_ID: ${UNIFI_BASE_ACCESS_POLICY_ID:?set UNIFI_BASE_ACCESS_POLICY_ID}
       WEB_PASSWORD: ${WEB_PASSWORD:?set WEB_PASSWORD}
+      # Optional Discord bot (see README "Discord bot"). All three together get a
+      # bot; any of them empty gets none, and serve starts either way.
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
     volumes:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro

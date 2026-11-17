@@ -7,7 +7,9 @@ is the billing source of truth; Doorman reconciles who is *entitled* into
 **Google Workspace** (account create/suspend) and **UniFi Access** (door user
 create/deactivate + base policy), and emails each new member a one-time temp password.
 
-It is a single, dependency-light Go binary that runs on-prem as a daemon.
+It is a single, dependency-light Go binary that runs on-prem as a daemon. (The
+optional [Discord bot](#discord-bot) adds the only substantial dependency,
+`discordgo` and its WebSocket stack; nothing else in the binary needs them.)
 
 ## How it works
 
@@ -256,6 +258,98 @@ go run ./cmd/seed-testdb                        # writes ./doorman.db (refuses t
 WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
 ```
 
+## Discord bot
+
+`doorman serve` can also run a Discord bot, so the guild's private ops channel
+can ask Doorman how it's doing without anyone opening the dashboard. It's
+**opt-in**: set `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, and `DISCORD_CHANNEL_ID`
+together to get a bot, and leave them empty for none.
+
+A partial configuration starts **no** bot rather than one with half its access
+controls applied, and logs which settings are missing. It is never a reason for
+`serve` to fail: the dashboard and the reconcile loop are the job, and a chat
+integration must not stand between the door system and starting up.
+
+The bot is a **gateway client** — it opens an outbound WebSocket to Discord and
+keeps it open. There is no inbound port, public URL, or tunnel involved, so the
+same binary works from a laptop and from the on-prem box behind the shop's NAT.
+It identifies with **no intents at all**: it can answer slash commands and
+nothing else, and cannot read channel messages even by accident.
+
+Like the dashboard, it only ever reads the local SQLite store — it holds a
+read-only view of it (`discord.Store`, five list methods), so "the bot can't
+change member state" is enforced by the type rather than promised in a comment.
+It never calls Wix, Google, or UniFi itself.
+
+A Discord problem can't take the door system with it. A failed connection is
+retried with capped exponential backoff (2s up to 5m) rather than giving up —
+discordgo only auto-reconnects *after* one successful connect, so without that
+a network blip at boot, which is the normal case on a box that starts before
+its WAN link, would leave the bot dead until someone restarted the service. If
+the bot fails or panics anyway, the dashboard and reconcile loop carry on.
+
+### Who can run the commands
+
+Discord has no way to *install* an app into a single channel — installation is
+always guild-wide — so Doorman enforces the restriction itself, in two layers.
+
+**`DISCORD_CHANNEL_ID` is the one that matters most, and it is fail-closed.**
+The bot answers only in that channel and refuses everything else — and because
+Discord ids are globally unique, no channel anywhere can collide with it.
+
+**`DISCORD_GUILD_ID`** registers the commands against that one guild, where they
+appear instantly rather than taking up to an hour to propagate, and the bot
+refuses interactions arriving from any other guild.
+
+Since the bot only starts when both are set alongside the token, there is no
+configuration in which it runs unscoped. Commands are additionally restricted to
+guild contexts, so they can't be run in a DM with the bot.
+
+Within the configured channel, `/doorman status` is answerable by anyone who can
+see that channel, and the reply is visible to everyone in it — so make it a
+private ops channel. **Server Settings → Integrations → doorman** can restrict
+it further by role; that's Discord-side configuration Doorman can't see or
+enforce, which is why the channel gate lives in the code as well. The reply
+carries counts and reconcile-pass statistics, never member names, emails, or
+plan details.
+
+### Commands
+
+Everything lives under one namespaced command, `/doorman`, so Doorman's surface
+stays together in Discord's picker as more subcommands land.
+
+| Command | What it does |
+|---|---|
+| `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last reconcile pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
+
+### Setting one up
+
+1. At <https://discord.com/developers/applications>, **New Application** →
+   **Bot** → **Reset Token**, and copy the token. Leave every privileged
+   intent **off**; the bot doesn't use any.
+2. **Installation** → enable the `applications.commands` and `bot` scopes, and
+   use the generated install link to add it to the guild. `/doorman status` needs **no
+   permissions at all** — interaction replies go out through the interaction's
+   own webhook token and bypass channel permission checks. Grant View Channel,
+   Send Messages, and Embed Links anyway if you want the bot to post to a
+   channel on its own later.
+3. With Developer Mode on, right-click the server → **Copy Server ID**, and
+   right-click the ops channel → **Copy Channel ID**.
+4. Run `serve` with all three set. Guild-scoped commands register immediately,
+   so `/doorman status` is usable as soon as the log says `discord: ready`:
+
+```sh
+go run ./cmd/seed-testdb -force -db-path ./doorman.db   # synthetic data; no credentials needed
+WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db \
+  DISCORD_BOT_TOKEN=... DISCORD_GUILD_ID=... DISCORD_CHANNEL_ID=... doorman serve
+```
+
+Commands are registered as a wholesale overwrite on every start, so they're
+idempotent across restarts and a command dropped from the code disappears from
+Discord on the next one. They're deliberately *not* torn down on shutdown —
+they're per-application state, and unregistering would make every restart a
+window where `/doorman status` doesn't exist.
+
 ## Configuration
 
 All config comes from the environment; required values are validated at startup.
@@ -282,6 +376,12 @@ All config comes from the environment; required values are validated at startup.
 | `WEB_PASSWORD` | `serve` only | Basic Auth password for the dashboard |
 | `WEB_ENDING_SOON_DAYS` | – | days out a canceled-but-entitled Wix order is flagged "ending soon", default `14` |
 | `MAX_SUSPEND_PER_PASS` | – | mass-suspension guard floor, default `5`: a pass may suspend this many members (or 10% of active members, whichever is more); beyond that, or if Wix returns zero orders, suspensions are withheld and the pass records an error |
+| `DISCORD_BOT_TOKEN` | – | bot token from the Discord developer portal. See [Discord bot](#discord-bot). |
+| `DISCORD_GUILD_ID` | – | the guild the bot serves: commands register there instantly (rather than globally, which takes up to an hour) and interactions from other guilds are refused. |
+| `DISCORD_CHANNEL_ID` | – | the one channel the bot answers in; it refuses every other channel. |
+
+The three `DISCORD_*` rows are needed **together** — set all three to get a bot,
+leave them empty for none. See [Discord bot](#discord-bot).
 
 The eight ✅ rows above are only required in `check`/`sync` mode (see
 [Run modes](#run-modes)); `viewer` mode (the default) ignores them entirely,
@@ -460,5 +560,5 @@ carries an `SPDX-License-Identifier` header.
 The AGPL's §13 network-use clause means that if you run a modified version of
 Doorman and let others interact with it over a network, you must offer them the
 corresponding source. All third-party dependencies are permissively licensed
-(Apache-2.0, BSD-3-Clause, MIT, ISC, MPL-2.0) and compatible with this license;
+(Apache-2.0, BSD-2-Clause, BSD-3-Clause, MIT, ISC, MPL-2.0) and compatible with this license;
 they remain under their own terms.

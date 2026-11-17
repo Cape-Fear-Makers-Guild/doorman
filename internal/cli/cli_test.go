@@ -24,6 +24,7 @@ func clearConfigEnv(t *testing.T) {
 		"UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID", "UNIFI_TLS_INSECURE",
 		"STATE_DB_PATH", "POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LOG_LEVEL",
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS",
+		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
 	} {
 		t.Setenv(k, "")
 	}
@@ -203,4 +204,44 @@ func findCommand(t *testing.T, root *cobra.Command, name string) *cobra.Command 
 	}
 	t.Fatalf("command %q not found", name)
 	return nil
+}
+
+// The Discord bot needs all three of its settings together. A partial
+// configuration must start no bot — never a bot with half its access controls
+// applied — and must never stop `serve` itself from starting.
+func TestMissingDiscordConfig(t *testing.T) {
+	const (
+		tok = "token"
+		gld = "guild"
+		chn = "channel"
+	)
+	cases := []struct {
+		name              string
+		token, guild, chn string
+		want              []string
+	}{
+		{"fully configured", tok, gld, chn, nil},
+		{"nothing set", "", "", "", []string{"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID"}},
+		{"no channel", tok, gld, "", []string{"DISCORD_CHANNEL_ID"}},
+		{"no guild", tok, "", chn, []string{"DISCORD_GUILD_ID"}},
+		{"no token", "", gld, chn, []string{"DISCORD_BOT_TOKEN"}},
+		{"whitespace is not a value", tok, "  ", chn, []string{"DISCORD_GUILD_ID"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := missingDiscordConfig(&config.Config{
+				DiscordBotToken:  tc.token,
+				DiscordGuildID:   tc.guild,
+				DiscordChannelID: tc.chn,
+			})
+			if len(got) != len(tc.want) {
+				t.Fatalf("missing = %v, want %v", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("missing[%d] = %q, want %q", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
 }

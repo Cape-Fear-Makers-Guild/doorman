@@ -9,27 +9,32 @@ import (
 	"fmt"
 	"net/http"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/config"
+	"github.com/cfmakers/doorman/internal/discord"
 	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/web"
 	"github.com/spf13/cobra"
 )
 
-// serveCmd builds `doorman serve`: the web dashboard, plus the periodic
-// reconcile loop in check/sync mode (see config.LoadForServe and the Mode
-// type). The dashboard itself only ever reads from the store — it never calls
-// Wix, Google, or UniFi — so a viewer-mode deployment needs no third-party
-// credentials at all.
+// serveCmd builds `doorman serve`: the web dashboard, the periodic reconcile
+// loop in check/sync mode (see config.LoadForServe and the Mode type), and —
+// when DISCORD_BOT_TOKEN is set — the Discord bot. The dashboard and the bot
+// only ever read from the store; neither calls Wix, Google, or UniFi, so a
+// viewer-mode deployment needs no third-party credentials at all.
 func (a *app) serveCmd() *cobra.Command {
 	var mode string
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Serve the web dashboard (and reconcile too, in check/sync mode)",
+		Short: "Serve the web dashboard (plus reconcile in check/sync mode, and the Discord bot if configured)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Stamped before the store is opened and migrated so "uptime" means
+			// what a reader expects: how long serve has been running.
+			startedAt := time.Now()
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
@@ -114,6 +119,60 @@ func (a *app) serveCmd() *cobra.Command {
 				IdleTimeout:       60 * time.Second,
 			}
 
+			// The Discord bot is optional and connects outbound only, so it works
+			// the same behind the shop's NAT as it does from a laptop. It gets a
+			// read-only view of the store (discord.Store), so it can report on
+			// member state but never change it.
+			if missing := missingDiscordConfig(a.cfg); len(missing) == 0 {
+				// In viewer mode there's no runner to ask, so leave Running nil and
+				// let the bot report "not reconciling" rather than claim a pass this
+				// process would never run.
+				var running func() bool
+				if d != nil {
+					running = func() bool { return d.runner.Status().Running }
+				}
+				reporter := discord.NewReporter(st, discord.ReporterConfig{
+					Mode:      string(a.cfg.Mode),
+					StartedAt: startedAt,
+					Running:   running,
+				})
+				// A malformed token is a configuration error, so fail fast the way
+				// config.Load does — this is not the "Discord is down" case, which
+				// Run handles by retrying.
+				bot, err := discord.New(
+					discord.Config{
+						Token:     a.cfg.DiscordBotToken,
+						GuildID:   a.cfg.DiscordGuildID,
+						ChannelID: a.cfg.DiscordChannelID,
+					},
+					reporter, a.log)
+				if err != nil {
+					return err
+				}
+				go func() {
+					// Run retries connection failures internally, so reaching here
+					// means something unrecoverable. Log and let the dashboard and
+					// reconcile loop carry on regardless: a Discord problem must
+					// never take the door system with it. The recover covers the
+					// same promise against a panic, which would otherwise kill the
+					// whole process.
+					defer func() {
+						if r := recover(); r != nil {
+							a.log.Error("discord bot panicked", "panic", r)
+						}
+					}()
+					if err := bot.Run(ctx); err != nil {
+						a.log.Error("discord bot stopped", "err", err)
+					}
+				}()
+			} else if len(missing) < len(discordVars) {
+				// Some but not all: the operator was clearly reaching for a bot, so
+				// say why they didn't get one. All of them missing is just a
+				// deployment that doesn't use Discord, and needs no comment.
+				a.log.Warn("discord bot not started: incomplete configuration",
+					"missing", strings.Join(missing, ", "))
+			}
+
 			if d != nil {
 				a.log.Info("doorman serve starting: dashboard + reconcile",
 					"addr", a.cfg.WebAddr, "mode", a.cfg.Mode, "poll_interval", a.cfg.PollInterval.String(), "apply", a.cfg.Apply)
@@ -150,6 +209,30 @@ func (a *app) serveCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&mode, "mode", "", "run mode: viewer, check, or sync (default: viewer)")
 	return cmd
+}
+
+// discordVars are the env vars the Discord bot needs, in the order they're
+// reported. All of them are required together; see missingDiscordConfig.
+var discordVars = []string{"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID"}
+
+// missingDiscordConfig returns the names of the Discord settings that are unset,
+// empty meaning "start the bot". The bot needs all three — the token to connect,
+// and the guild and channel to know who may talk to it — so a partial
+// configuration starts no bot at all rather than one with its access controls
+// half-applied. It is never a startup error: serve's job is the dashboard and
+// the reconcile loop, and neither should be held up by a chat integration.
+func missingDiscordConfig(cfg *config.Config) []string {
+	var missing []string
+	for _, v := range []struct{ name, val string }{
+		{"DISCORD_BOT_TOKEN", cfg.DiscordBotToken},
+		{"DISCORD_GUILD_ID", cfg.DiscordGuildID},
+		{"DISCORD_CHANNEL_ID", cfg.DiscordChannelID},
+	} {
+		if strings.TrimSpace(v.val) == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	return missing
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until

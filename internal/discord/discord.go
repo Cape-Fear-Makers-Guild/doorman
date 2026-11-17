@@ -1,0 +1,377 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package discord runs Doorman's Discord bot: a gateway (WebSocket) client that
+// answers slash commands from the guild's private ops channel. It connects
+// outbound only — no inbound port, public URL, or tunnel — so the same code runs
+// from a laptop during development and from the on-prem box in production.
+//
+// Like internal/web, the bot only ever reads from the state store; it holds a
+// read-only view of it (see Store) rather than the full store.Store, so "never
+// mutates" is structural rather than a promise in a comment. Today it serves
+// exactly one command, /status.
+//
+// The package is split the way internal/web is: this file is the transport and
+// command dispatch, reporter.go gathers the data, and view.go formats it.
+package discord
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/bwmarrin/discordgo"
+)
+
+// Config configures the bot. A zero Token means the bot is disabled entirely —
+// cli/serve.go simply never constructs one.
+type Config struct {
+	// Token is the bot token from the Discord developer portal
+	// (DISCORD_BOT_TOKEN). Secret; never log it.
+	Token string
+	// GuildID scopes the bot to a single guild: commands are registered against
+	// just that guild (where they appear instantly, rather than taking up to an
+	// hour to propagate globally), and interactions arriving from anywhere else
+	// are refused. Leaving it empty registers globally, which makes the commands
+	// usable from every guild the app is installed to — see README.
+	GuildID string
+	// ChannelID confines the bot to one channel. Unlike GuildID, it is
+	// fail-closed: an empty ChannelID refuses every interaction rather than
+	// allowing any, so a misconfiguration can never silently widen who can talk
+	// to Doorman. cli/serve.go rejects the combination at startup, so in practice
+	// this branch only guards against a caller that skipped that check.
+	ChannelID string
+}
+
+// Bot is the running gateway client. Construct with New, then call Run.
+type Bot struct {
+	// guildID is Config.GuildID; the token is deliberately not retained past
+	// New, so the secret isn't reachable from a %+v of a Bot.
+	guildID   string
+	channelID string
+	reporter  Reporter
+	log       *slog.Logger
+	session   *discordgo.Session
+
+	// ctx is Run's context, stored so command handlers — which discordgo invokes
+	// on its own goroutines, with no context of their own — can inherit
+	// cancellation at shutdown instead of outliving the store they read. Written
+	// once before Open (see Run), which is what makes the cross-goroutine read
+	// safe.
+	ctx       context.Context
+	startedAt time.Time
+	// now is time.Now, swapped out in tests.
+	now func() time.Time
+}
+
+// rootCommandName is the single top-level slash command everything hangs off:
+// `/doorman <subcommand>`. One namespaced command rather than a scatter of
+// top-level verbs keeps Doorman's surface together in Discord's picker and
+// leaves room to grow (see the tracking issue: triggering a sync, and posting
+// when members are added or removed).
+const rootCommandName = "doorman"
+
+// subcommand is one `/doorman <name>`: its Discord registration plus the handler
+// that answers it. Pairing them means a renamed subcommand can't register
+// successfully and then be silently refused by the dispatcher.
+type subcommand struct {
+	spec   *discordgo.ApplicationCommandOption
+	handle func(*Bot, context.Context) *discordgo.MessageEmbed
+}
+
+// guildOnly restricts a command to guilds, keeping it out of DMs with the bot.
+var guildOnly = []discordgo.InteractionContextType{discordgo.InteractionContextGuild}
+
+// subcommands is everything `/doorman` can do. Registration is a wholesale
+// overwrite (see Run), so removing one here removes it from Discord on the next
+// start.
+var subcommands = []subcommand{{
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "status",
+		Description: "Show Doorman's status: bot health, run mode, last reconcile pass, member counts",
+	},
+	handle: (*Bot).statusEmbed,
+}}
+
+// rootCommand builds the registration payload from subcommands, so the two can
+// never drift apart.
+func rootCommand() *discordgo.ApplicationCommand {
+	opts := make([]*discordgo.ApplicationCommandOption, len(subcommands))
+	for i, sc := range subcommands {
+		opts[i] = sc.spec
+	}
+	return &discordgo.ApplicationCommand{
+		Name:        rootCommandName,
+		Description: "Doorman membership sync",
+		Contexts:    &guildOnly,
+		Options:     opts,
+	}
+}
+
+// New builds a bot against the given reporter. It does not touch the network;
+// Run does.
+func New(cfg Config, reporter Reporter, log *slog.Logger) (*Bot, error) {
+	if reporter == nil {
+		return nil, errors.New("discord: nil reporter")
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	token := normalizeToken(cfg.Token)
+	if token == "" {
+		return nil, errors.New("discord: empty bot token")
+	}
+
+	session, err := discordgo.New(token)
+	if err != nil {
+		return nil, fmt.Errorf("discord: new session: %w", err)
+	}
+	// The bot answers interactions and nothing else: no message content, no
+	// member list, no presence. Requesting the narrowest intent keeps it out of
+	// Discord's privileged-intent review and means it cannot read channel
+	// messages even by accident.
+	session.Identify.Intents = discordgo.IntentsNone
+
+	b := &Bot{
+		guildID:   cfg.GuildID,
+		channelID: cfg.ChannelID,
+		reporter:  reporter,
+		log:       log,
+		session:   session,
+		now:       time.Now,
+	}
+	session.AddHandler(b.onInteraction)
+	session.AddHandler(b.onReady)
+	return b, nil
+}
+
+// normalizeToken prepares a configured token for discordgo. It trims first,
+// because a token pasted into .env or a compose file often arrives with a
+// trailing newline that would otherwise surface as a baffling 401 at connect
+// time rather than as a config problem at startup. discordgo then wants the
+// token prefixed with its type; "Bot " is the only one Doorman uses, and an
+// already-prefixed value is tolerated so an operator who copied the portal's
+// "Bot <token>" string verbatim isn't silently rejected. Returns "" for a token
+// that is empty or only whitespace.
+func normalizeToken(token string) string {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ""
+	}
+	if strings.HasPrefix(token, "Bot ") {
+		return token
+	}
+	return "Bot " + token
+}
+
+// connectBackoff bounds how fast Run retries a failed connect, and how slowly it
+// eventually settles. The on-prem box routinely boots before its WAN link is up,
+// so "the gateway was unreachable at startup" must be a transient condition the
+// bot recovers from on its own, not one that leaves it dead until someone
+// notices and restarts the service.
+const (
+	connectBackoffMin = 2 * time.Second
+	connectBackoffMax = 5 * time.Minute
+)
+
+// Run connects to the gateway, registers the slash commands, and blocks until
+// ctx is canceled. A failed connect is retried with capped exponential backoff
+// rather than returned: discordgo reconnects on its own only *after* one
+// successful Open, so without this a network blip at startup would disable the
+// bot permanently.
+//
+// Registered commands are deliberately left in place across restarts — they're
+// per-application state, not per-connection, and tearing them down on shutdown
+// would make every restart a window where /status doesn't exist.
+func (b *Bot) Run(ctx context.Context) error {
+	// Publish ctx and the start time before Open, not after: Open is what spawns
+	// the goroutines that dispatch interactions, so writing these first gives the
+	// handlers' reads a happens-before edge instead of racing them.
+	b.ctx = ctx
+	b.startedAt = b.now()
+
+	backoff := connectBackoffMin
+	for {
+		err := b.connect()
+		if err == nil {
+			<-ctx.Done()
+			b.log.Info("discord: shutting down")
+			if closeErr := b.session.Close(); closeErr != nil {
+				b.log.Warn("discord: closing gateway", "err", closeErr)
+			}
+			return nil
+		}
+
+		// Close whatever half-open state a failed attempt left behind, so the
+		// next Open starts clean. It errors when there's no connection to close,
+		// which is the common case here and not worth reporting.
+		_ = b.session.Close()
+
+		b.log.Warn("discord: connect failed, retrying", "err", err, "retry_in", backoff.String())
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(backoff):
+		}
+		if backoff *= 2; backoff > connectBackoffMax {
+			backoff = connectBackoffMax
+		}
+	}
+}
+
+// connect performs one attempt: open the gateway and register the commands.
+func (b *Bot) connect() error {
+	if err := b.session.Open(); err != nil {
+		return fmt.Errorf("open gateway: %w", err)
+	}
+	// Open returns nil even if the first gateway packet wasn't READY, in which
+	// case State.User is nil and the registration below would panic.
+	if b.session.State == nil || b.session.State.User == nil {
+		return errors.New("gateway connected but sent no READY")
+	}
+
+	// Overwrite rather than create-each: this is idempotent across restarts and
+	// prunes commands dropped from `commands` in a past release, where a plain
+	// create would leave them behind forever.
+	specs := []*discordgo.ApplicationCommand{rootCommand()}
+	if _, err := b.session.ApplicationCommandBulkOverwrite(b.session.State.User.ID, b.guildID, specs); err != nil {
+		return fmt.Errorf("register commands: %w", err)
+	}
+
+	scope := "global"
+	if b.guildID != "" {
+		scope = "guild " + b.guildID
+	}
+	b.log.Info("discord: ready",
+		"user", b.session.State.User.Username,
+		"command", "/"+rootCommandName,
+		"subcommands", len(subcommands),
+		"scope", scope,
+		"channel", b.channelID)
+	return nil
+}
+
+func (b *Bot) onReady(_ *discordgo.Session, r *discordgo.Ready) {
+	b.log.Info("discord: gateway connected", "user", r.User.Username, "guilds", len(r.Guilds))
+}
+
+// onInteraction dispatches an application-command interaction to its handler.
+//
+// discordgo runs every handler on a bare goroutine and the library contains no
+// recover() of its own, so an unhandled panic here would take down the whole
+// doorman process — the door system dying because of a Discord code path. The
+// recover is what actually enforces "a Discord problem must never take Doorman
+// with it"; the error returns elsewhere only cover the failures we anticipated.
+func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	defer func() {
+		if r := recover(); r != nil {
+			b.log.Error("discord: handler panicked", "panic", r)
+		}
+	}()
+
+	if i.Type != discordgo.InteractionApplicationCommand {
+		return
+	}
+	if !b.allows(i.GuildID, i.ChannelID) {
+		b.log.Warn("discord: ignoring interaction from outside the configured channel",
+			"guild", i.GuildID, "channel", i.ChannelID)
+		return
+	}
+
+	handle := lookup(i.ApplicationCommandData())
+	if handle == nil {
+		// Only reachable from a stale registration. Leaving it unanswered surfaces
+		// as "the application did not respond" in Discord, which is more visible
+		// than a reply that hides the mismatch.
+		b.log.Warn("discord: unknown command", "command", i.ApplicationCommandData().Name)
+		return
+	}
+
+	b.respond(s, i, handle)
+}
+
+// allows reports whether an interaction from this guild and channel may be
+// answered.
+//
+// The channel check is fail-closed: an unset ChannelID allows nothing. That's
+// the opposite of the guild check, which treats "unset" as "registered
+// globally, so any guild", and it's deliberate — a forgotten channel setting
+// should shut the bot up, never quietly open it to the whole server.
+func (b *Bot) allows(guildID, channelID string) bool {
+	if b.channelID == "" || channelID != b.channelID {
+		return false
+	}
+	// Defence in depth behind the guild-scoped registration: if the commands were
+	// ever registered globally (GuildID unset) the app would answer from any
+	// guild it's installed to, so refuse anything from outside the configured one.
+	if b.guildID != "" && guildID != b.guildID {
+		return false
+	}
+	return true
+}
+
+// lookup resolves an interaction to its subcommand handler, or nil if the
+// command isn't one we registered.
+func lookup(data discordgo.ApplicationCommandInteractionData) func(*Bot, context.Context) *discordgo.MessageEmbed {
+	if data.Name != rootCommandName || len(data.Options) == 0 {
+		return nil
+	}
+	for _, sc := range subcommands {
+		if sc.spec.Name == data.Options[0].Name {
+			return sc.handle
+		}
+	}
+	return nil
+}
+
+// respond acknowledges the interaction immediately, then edits the real answer
+// in once the handler has it.
+//
+// Discord expires an unacknowledged interaction after three seconds. The store
+// this reads is opened with SetMaxOpenConns(1) and shares that single connection
+// with the dashboard and the reconcile writer's multi-statement transactions, so
+// a read that is normally instant can queue behind a pass. Deferring first turns
+// that from "the command visibly fails" into "the reply takes a moment", and
+// gives the handler the full 15-minute follow-up window instead of three seconds.
+func (b *Bot) respond(s *discordgo.Session, i *discordgo.InteractionCreate, handle func(*Bot, context.Context) *discordgo.MessageEmbed) {
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredChannelMessageWithSource,
+	})
+	if err != nil {
+		// Nothing further will land if the ack failed, so don't do the work.
+		b.log.Error("discord: acknowledging interaction", "err", err)
+		return
+	}
+
+	ctx := b.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	embed := handle(b, ctx)
+
+	if _, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
+		Embeds: []*discordgo.MessageEmbed{embed},
+	}); err != nil {
+		b.log.Error("discord: sending response", "err", err)
+	}
+}
+
+// statusEmbed answers /status. It returns the embed rather than sending it, so
+// the whole decision — including the failure path — is testable without a
+// gateway connection.
+func (b *Bot) statusEmbed(ctx context.Context) *discordgo.MessageEmbed {
+	snap, err := b.reporter.Snapshot(ctx)
+	if err != nil {
+		// The detail goes to the operator's logs, not into a channel: it wraps
+		// driver errors that can carry the database path and other internals.
+		b.log.Error("discord: /status snapshot failed", "err", err)
+		return errorEmbed()
+	}
+	snap.Uptime = b.now().Sub(b.startedAt)
+	snap.GatewayLatency = b.session.HeartbeatLatency()
+	return statusEmbed(snap)
+}
