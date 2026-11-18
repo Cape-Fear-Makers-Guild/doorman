@@ -4,6 +4,12 @@ on:
   pull_request:
     branches:
       - main
+  # Also run on main so the Go caches get saved there. A PR can only restore
+  # caches saved on its own ref or on main, so without this every new PR
+  # starts cold.
+  push:
+    branches:
+      - main
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -41,6 +47,21 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+          # setup-go's built-in cache key is shared by every job here, so
+          # whichever job finishes first (lint, usually) saves it and the rest
+          # fail to. Its build cache then has no -race builds, so this job
+          # recompiled every dependency with -race on every run. Give it a
+          # cache of its own instead.
+          cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          # go.mod is in the key for its go directive (the toolchain version).
+          key: go-race-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-race-${{ runner.os }}-
       - name: Run tests
         run: go test -race ./...
 
@@ -57,6 +78,8 @@ jobs:
 
   docker:
     name: Docker build
+    # On main, the CD workflow builds (and pushes) this same image.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
