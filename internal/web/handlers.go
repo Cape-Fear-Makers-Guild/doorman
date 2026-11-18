@@ -190,7 +190,7 @@ func (s *Server) handleMemberRows(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		filtered := views[:0:0]
 		for _, v := range views {
-			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Member.PersonalEmail + " " + v.Status.WixPlanName)
+			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Member.PersonalEmail + " " + planCell(v))
 			if strings.Contains(haystack, q) {
 				filtered = append(filtered, v)
 			}

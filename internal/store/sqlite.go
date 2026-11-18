@@ -115,7 +115,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 func (s *SQLite) Close() error { return s.db.Close() }
 
 const memberColumns = `id, wix_member_id, google_email, google_user_id, unifi_user_id,
-	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, status, welcome_sent,
+	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, role, status, welcome_sent,
 	created_at, updated_at`
 
 func (s *SQLite) GetByWixID(ctx context.Context, wixID string) (*domain.Member, error) {
@@ -148,7 +148,7 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO members (`+memberColumns+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			wix_member_id  = excluded.wix_member_id,
 			google_email   = excluded.google_email,
@@ -160,12 +160,13 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 			plan_name      = excluded.plan_name,
 			managed_by     = excluded.managed_by,
 			sponsor_id     = excluded.sponsor_id,
+			role           = excluded.role,
 			status         = excluded.status,
 			welcome_sent   = excluded.welcome_sent,
 			updated_at     = excluded.updated_at
 	`,
 		m.ID, nullable(m.WixMemberID), m.GoogleEmail, m.GoogleUserID, m.UnifiUserID,
-		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, m.Status,
+		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, m.Role, m.Status,
 		boolToInt(m.WelcomeSent), m.CreatedAt.Format(time.RFC3339), m.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
@@ -624,7 +625,7 @@ func scanMember(row scanner) (*domain.Member, error) {
 		createdAt, updatedAt                   string
 	)
 	err := row.Scan(&m.ID, &wixID, &m.GoogleEmail, &googleUserID, &unifiID,
-		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &m.Status,
+		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &m.Role, &m.Status,
 		&welcomeSent, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

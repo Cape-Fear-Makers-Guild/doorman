@@ -216,13 +216,15 @@ func seed(dbPath, fixturePath string) error {
 		})
 	}
 
-	// One manual member with a gap, to show the "manual" badge + missing_unifi_account.
+	// One manual member with a gap, to show the "manual" badge + missing_unifi_account,
+	// and a role in the Plan column.
 	manual := &domain.Member{
 		GoogleEmail:   "priya.shah@" + orgDomain,
 		GoogleUserID:  "gid-priya",
 		FirstName:     "Priya",
 		LastName:      "Shah",
 		PersonalEmail: "priya.shah@gmail.com",
+		Role:          "Wired Wizard mentor",
 		ManagedBy:     domain.ManagedByManual,
 		Status:        domain.StatusMemberActive,
 		WelcomeSent:   true,
@@ -235,6 +237,28 @@ func seed(dbPath, fixturePath string) error {
 		GoogleExists: true,
 		Problems:     []string{"missing_unifi_account"},
 		SnapshotAt:   now,
+	})
+
+	// A healthy manual member with a different role, so the members table
+	// shows roles grouping manual members rather than one undifferentiated lump.
+	intern := &domain.Member{
+		GoogleEmail:   "tbaker@" + orgDomain,
+		GoogleUserID:  "gid-theo",
+		UnifiUserID:   "uid-theo",
+		FirstName:     "Theo",
+		LastName:      "Baker",
+		PersonalEmail: "theo.baker@gmail.com",
+		Role:          "Intern",
+		ManagedBy:     domain.ManagedByManual,
+		Status:        domain.StatusMemberActive,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, intern); err != nil {
+		return fmt.Errorf("upsert intern member: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID: intern.ID, GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE",
+		UnifiHasNFC: true, UnifiHasPolicy: true, SnapshotAt: now,
 	})
 
 	// A member whose stored UniFi id isn't on the controller (e.g. after the move
@@ -454,7 +478,7 @@ func seed(dbPath, fixturePath string) error {
 	if err := addDependent(&domain.Member{
 		SponsorID: aliceNguyenID, GoogleEmail: "mnguyen@" + orgDomain, GoogleUserID: "gid-milo",
 		UnifiUserID: "uid-milo", FirstName: "Milo", LastName: "Nguyen", PersonalEmail: "milo.nguyen@gmail.com",
-		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
+		Role: "Kid", ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
 	}, domain.MemberStatus{
 		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
 		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true, UnifiHasPolicy: true,

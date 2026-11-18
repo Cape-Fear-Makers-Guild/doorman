@@ -56,7 +56,10 @@ and **never persisted**.
 
 **Manual members** (created via the web dashboard) are flagged `managed_by=manual`
 and are structurally excluded from the deprovision diff — they are never
-auto-suspended.
+auto-suspended. Manual and family members can carry an optional free-text
+**role** (e.g. "Intern", "Wired Wizard mentor"), shown in the members table's
+Plan column so they can be told apart and grouped; it's display-only and no
+sync pass reads it.
 
 **Family-plan dependents** (`managed_by=family`) ride on another member's
 entitlement instead of having a Wix order of their own — see
@@ -169,7 +172,7 @@ A member's detail page carries the write actions that used to be the
 and re-send the welcome message) works for any member — manual or Wix-managed —
 and shows only once a Google account exists; resetting a password and
 re-sending an email doesn't touch status or the entitlement diff, so it's safe
-regardless of how the member is managed. **Edit** (name/personal email),
+regardless of how the member is managed. **Edit** (name/personal email/role),
 **Deprovision**/**Reactivate** (hand-suspend or restore Google + UniFi access,
 bypassing the entitlement diff), and **Delete** (remove the row without
 touching Google/UniFi) are manual-member-only (`managed_by=manual`, created via

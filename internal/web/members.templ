@@ -56,7 +56,15 @@ templ MemberRows(members []memberView, empty string) {
 				}
 			</td>
 			<td>{ displayEmail(v.Member) }</td>
-			<td>{ v.Status.WixPlanName }</td>
+			<td data-sort={ planCell(v) }>
+				{ v.Status.WixPlanName }
+				if v.Status.WixPlanName != "" && v.Member.Role != "" {
+					<br/>
+					<span class="muted">{ v.Member.Role }</span>
+				} else if v.Member.Role != "" {
+					{ v.Member.Role }
+				}
+			</td>
 			<td>@badge(wixBadge(v))</td>
 			<td>@badge(googleBadge(v))</td>
 			<td>@badge(unifiBadge(v))</td>

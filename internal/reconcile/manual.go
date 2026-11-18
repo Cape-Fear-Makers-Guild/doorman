@@ -18,6 +18,7 @@ type ManualOptions struct {
 	First         string
 	Last          string
 	PersonalEmail string
+	Role          string // free-text display label; see domain.Member.Role
 	WithGoogle    bool
 	WithUnifi     bool
 }
@@ -48,6 +49,7 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 		FirstName:     opt.First,
 		LastName:      opt.Last,
 		PersonalEmail: opt.PersonalEmail,
+		Role:          opt.Role,
 		ManagedBy:     domain.ManagedByManual,
 		Status:        domain.StatusMemberActive,
 	}
@@ -87,10 +89,11 @@ type ManualUpdateOptions struct {
 	First         string
 	Last          string
 	PersonalEmail string
+	Role          string
 }
 
 // UpdateManual edits a manual- or family-managed member's name/personal
-// email in place. It rejects a Wix row, since that's edited via its own
+// email/role in place. It rejects a Wix row, since that's edited via its own
 // system of record.
 func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOptions) (*domain.Member, error) {
 	if opt.First == "" || opt.Last == "" {
@@ -103,6 +106,7 @@ func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOp
 	row.FirstName = opt.First
 	row.LastName = opt.Last
 	row.PersonalEmail = opt.PersonalEmail
+	row.Role = opt.Role
 	if err := e.store.Upsert(ctx, row); err != nil {
 		return nil, err
 	}

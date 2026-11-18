@@ -65,6 +65,15 @@ func TestSQLite_UpsertAndGet(t *testing.T) {
 	if again.UnifiUserID != "uid-1" {
 		t.Errorf("update did not persist unifi id: %+v", again)
 	}
+
+	again.Role = "Wired Wizard mentor"
+	if err := s.Upsert(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	withRole, _ := s.GetByID(ctx, m.ID)
+	if withRole.Role != "Wired Wizard mentor" {
+		t.Errorf("update did not persist role: %+v", withRole)
+	}
 }
 
 func TestSQLite_Delete(t *testing.T) {

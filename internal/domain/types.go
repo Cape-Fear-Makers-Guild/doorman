@@ -45,7 +45,11 @@ type Member struct {
 	// be set on a ManagedByWix row that has its own (possibly lapsed) Wix order
 	// — e.g. someone who joined individually, canceled, and is now covered by a
 	// spouse's family plan without deleting their own Wix history.
-	SponsorID   string
+	SponsorID string
+	// Role is an operator-set free-text label for a manual or family member
+	// ("Intern", "Wired Wizard mentor"). Display-only: a sync pass never reads
+	// it. Empty for Wix members, which take their plan from Wix instead.
+	Role        string
 	Status      string // StatusMemberActive | StatusMemberSuspended
 	WelcomeSent bool
 	CreatedAt   time.Time

@@ -83,8 +83,12 @@ type memberFormView struct {
 	Editing                    bool // false = create (/members/new), true = edit (/members/{id}/edit)
 	ID                         string
 	First, Last, PersonalEmail string
-	WithGoogle, WithUnifi      bool // create-only toggles; ignored when Editing
-	Error                      string
+	Role                       string
+	// RoleSuggestions are the distinct roles already in use, offered as a
+	// <datalist> so the same role is spelled the same way each time.
+	RoleSuggestions       []string
+	WithGoogle, WithUnifi bool // create-only toggles; ignored when Editing
+	Error                 string
 }
 
 // dependentFormView is the "add family member" form's state, scoped to one
@@ -470,6 +474,22 @@ func ago(t time.Time) string {
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	default:
 		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	}
+}
+
+// planCell is the members table's Plan column as text — the Wix plan, the
+// member's operator-set role, or both ("Family · Spouse") — used as the
+// column's sort key and search text, so manual members (who have no Wix plan)
+// sort and search by role instead of all landing blank. MemberRows renders
+// the role on its own line rather than this joined string.
+func planCell(v memberView) string {
+	switch {
+	case v.Status.WixPlanName == "":
+		return v.Member.Role
+	case v.Member.Role == "":
+		return v.Status.WixPlanName
+	default:
+		return v.Status.WixPlanName + " · " + v.Member.Role
 	}
 }
 
