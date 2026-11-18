@@ -339,6 +339,9 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 
 	for _, row := range all {
 		if row.ManagedBy == domain.ManagedByManual {
+			if row.Status == domain.StatusMemberActive && row.UnifiUserID == "" {
+				plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
+			}
 			continue
 		}
 		ent := Resolve(row, look, idx, now, endingSoon)
@@ -389,8 +392,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		case ent.Entitled && ent.Source == SourceOwn && row.UnifiUserID == "":
 			// already active and complete except UniFi; ensure any partial
 			// provisioning finishes. Gated on SourceOwn: a dependent or
-			// sponsor-fallback row with no UniFi user is a missing_unifi_account
-			// problem for the operator to link, not something auto-provisioned.
+			// sponsor-fallback row with no UniFi user is never given a new one;
+			// the next case only links an existing one (planAdopt).
 			e.log.Debug("decision: complete unifi", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			reason := "active but missing UniFi door user; " + doors.note(ctx, row)
 			if policyErr != nil {
@@ -400,6 +403,10 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if apply && policyErr == nil {
 				plan[len(plan)-1].Done = e.completeUnifi(ctx, row, &sum)
 			}
+		case ent.Entitled && row.Status == domain.StatusMemberActive && row.UnifiUserID == "":
+			// A dependent or sponsor-covered row: doorman doesn't create a door
+			// user for it, but links one that's plainly theirs.
+			plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
 		}
 	}
 
@@ -758,13 +765,65 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 			return false
 		}
 	}
+	return e.linkUnifiID(ctx, row, unifiID, found, sum)
+}
+
+// linkUnifiID stores unifiID as row's door user.
+func (e *Engine) linkUnifiID(ctx context.Context, row *domain.Member, unifiID string, adopted bool, sum *Summary) bool {
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
+		row.UnifiUserID = ""
 		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
 		return false
 	}
-	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID, "adopted", found)
+	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID, "adopted", adopted)
 	return true
+}
+
+// planAdopt plans (and on an applied pass does) linking an active row that
+// doorman doesn't create door users for — a manual member, a family
+// dependent, a sponsor-covered Wix row — to the existing door user that
+// matchAdoptable picks for it. Nothing is planned when there's no such user:
+// the row stays a missing_unifi_account for an operator, as before. It never
+// creates a door user.
+func (e *Engine) planAdopt(ctx context.Context, plan []domain.PlannedAction, row *domain.Member, doors *doorPlan,
+	policyErr error, apply bool, sum *Summary) []domain.PlannedAction {
+	m, ok := doors.match(ctx, row)
+	if !ok || !m.Found {
+		return plan
+	}
+	reason := "active but missing UniFi door user; " + adoptNote(m.User)
+	if policyErr != nil {
+		reason += policyWithheld
+	}
+	e.log.Debug("decision: adopt unifi", "member_id", row.ID, "managed_by", row.ManagedBy, "unifi_user_id", m.User.ID)
+	plan = append(plan, planAction(domain.ActionAdoptUnifi, row, reason))
+	if apply && policyErr == nil {
+		plan[len(plan)-1].Done = e.adoptOnly(ctx, row, sum)
+	}
+	return plan
+}
+
+// adoptOnly links row to its adoptable door user, re-checking the controller
+// and the member rows first (an earlier action in the pass may have claimed
+// it). Unlike completeUnifi it never creates one.
+func (e *Engine) adoptOnly(ctx context.Context, row *domain.Member, sum *Summary) bool {
+	match, err := e.findAdoptableUnifiUser(ctx, row)
+	switch {
+	case err != nil:
+		e.recordErr(sum, "look up existing unifi user failed", err, "email", row.GoogleEmail)
+		return false
+	case match.Ambiguous > 1:
+		e.recordAmbiguous(sum, row, match.Ambiguous)
+		return false
+	case !match.Found:
+		e.log.Info("unifi user to adopt is gone or claimed; not linking", "member_id", row.ID)
+		return false
+	}
+	if !e.adoptUnifiUser(ctx, row, match.User, sum) {
+		return false
+	}
+	return e.linkUnifiID(ctx, row, match.User.ID, true, sum)
 }
 
 // adoptMatch is what matchAdoptable found for one member.
@@ -951,8 +1010,8 @@ func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, usernam
 // controller — rather than coming back active with no door access. createDoor
 // is for rows doorman provisions doors for on its own (own-plan Wix members,
 // and manual members on an operator's explicit Reactivate); a family
-// dependent without one stays a missing_unifi_account for the operator to
-// link. A failed door user doesn't undo the reactivation: the row is still
+// dependent without one is only linked to an existing door user, by a later
+// pass's adopt step (planAdopt). A failed door user doesn't undo the reactivation: the row is still
 // marked active and the error is recorded in sum, and for own-plan members
 // the next pass's "complete UniFi" step retries.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary, createDoor bool) bool {
@@ -1131,7 +1190,9 @@ type doorPlan struct {
 	listed bool
 }
 
-func (d *doorPlan) note(ctx context.Context, row *domain.Member) string {
+// match runs matchAdoptable for row against the pass's one listing. ok is
+// false when the listing failed.
+func (d *doorPlan) match(ctx context.Context, row *domain.Member) (adoptMatch, bool) {
 	if !d.listed {
 		d.listed = true
 		d.users, d.err = retry(ctx, d.e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
@@ -1139,17 +1200,29 @@ func (d *doorPlan) note(ctx context.Context, row *domain.Member) string {
 		})
 	}
 	if d.err != nil {
+		return adoptMatch{}, false
+	}
+	return matchAdoptable(row, d.users, d.rows), true
+}
+
+// adoptNote words adopting u in the plan.
+func adoptNote(u unifi.User) string {
+	state := ""
+	if !u.IsActive() {
+		state = ", deactivated, will reactivate"
+	}
+	return fmt.Sprintf("will adopt existing UniFi user %s (%s%s)",
+		strings.TrimSpace(u.FirstName+" "+u.LastName), u.Email, state)
+}
+
+func (d *doorPlan) note(ctx context.Context, row *domain.Member) string {
+	m, ok := d.match(ctx, row)
+	if !ok {
 		return "will adopt or create one (couldn't list UniFi users to say which)"
 	}
-	m := matchAdoptable(row, d.users, d.rows)
 	switch {
 	case m.Found:
-		state := ""
-		if !m.User.IsActive() {
-			state = ", deactivated, will reactivate"
-		}
-		return fmt.Sprintf("will adopt existing UniFi user %s (%s%s)",
-			strings.TrimSpace(m.User.FirstName+" "+m.User.LastName), m.User.Email, state)
+		return adoptNote(m.User)
 	case m.Ambiguous > 1:
 		return fmt.Sprintf("won't adopt or create one (WITHHELD: %d unlinked UniFi users have %s; "+
 			"remove or re-email the extras in UniFi)", m.Ambiguous, row.PersonalEmail)

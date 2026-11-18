@@ -382,6 +382,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionProvision, "Provision new member"},
 	{domain.ActionReactivate, "Reactivate member"},
 	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
+	{domain.ActionAdoptUnifi, "Link existing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
 	{domain.ActionFixUnifiPolicy, "Assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "Update name from Wix"},

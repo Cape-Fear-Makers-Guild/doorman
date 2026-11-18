@@ -127,7 +127,7 @@ func seed(dbPath, fixturePath string) error {
 	// name alone — the family-match tier doesn't need his id up front). Alice
 	// Nguyen's last name doesn't collide with any of the unmatched-entry
 	// fixtures below (several of which already use "Okafor").
-	var aliceNguyenID string
+	var aliceNguyenID, ivyID string
 
 	for i, u := range fixtureUsers {
 		first, last := u.FirstName, u.LastName
@@ -462,6 +462,20 @@ func seed(dbPath, fixturePath string) error {
 	}); err != nil {
 		return err
 	}
+	// A dependent added from the dashboard with no door user, whose UniFi
+	// user already exists unlinked: the next sync pass adopts it by email.
+	ivy := &domain.Member{
+		SponsorID: aliceNguyenID, GoogleEmail: "inguyen@" + orgDomain, GoogleUserID: "gid-ivy",
+		FirstName: "Ivy", LastName: "Nguyen", PersonalEmail: "ivy.nguyen@gmail.com",
+		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
+	}
+	if err := addDependent(ivy, domain.MemberStatus{
+		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
+		GoogleExists: true, Problems: []string{"missing_unifi_account"},
+	}); err != nil {
+		return err
+	}
+	ivyID = ivy.ID
 	if err := addDependent(&domain.Member{
 		SponsorID: aliceNguyenID, WixMemberID: "wix-hana", GoogleEmail: "hnguyen@" + orgDomain,
 		GoogleUserID: "gid-hana", UnifiUserID: "uid-hana", FirstName: "Hana", LastName: "Nguyen",
@@ -617,6 +631,7 @@ func seed(dbPath, fixturePath string) error {
 		{Type: domain.ActionProvision, WixMemberID: "wix-tara", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Reason: "entitled Wix member with no account yet"},
 		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
 		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
+		{Type: domain.ActionAdoptUnifi, MemberID: ivyID, Label: "Ivy Nguyen", Email: "inguyen@" + orgDomain, Reason: "active but missing UniFi door user; will adopt existing UniFi user Ivy Nguyen (ivy.nguyen@gmail.com)"},
 		{Type: domain.ActionFixUnifiPolicy, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "active but UniFi door user lacks the base access policy"},
 		{Type: domain.ActionUpdateName, MemberID: noName.ID, Label: "Nadia Torres", Email: noName.PersonalEmail, Reason: `name changed in Wix: "(no name)" → "Nadia Torres"`},
 		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},

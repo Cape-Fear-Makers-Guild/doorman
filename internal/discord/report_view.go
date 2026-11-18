@@ -38,6 +38,7 @@ var actionVerbs = []struct{ typ, done, pending string }{
 	{domain.ActionProvision, "provisioned", "provision"},
 	{domain.ActionReactivate, "reactivated", "reactivate"},
 	{domain.ActionCompleteUnifi, "created missing UniFi door user", "create missing UniFi door user"},
+	{domain.ActionAdoptUnifi, "linked existing UniFi door user", "link existing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "restored UniFi door access", "restore UniFi door access"},
 	{domain.ActionFixUnifiPolicy, "assigned missing UniFi access policy", "assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "updated name from Wix", "update name from Wix"},

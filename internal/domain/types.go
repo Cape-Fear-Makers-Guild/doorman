@@ -255,6 +255,11 @@ const (
 	ActionUpdateName    = "update_name"
 	// ActionFixUnifiPolicy adds the base access policy to a door user lacking it.
 	ActionFixUnifiPolicy = "fix_unifi_policy"
+	// ActionAdoptUnifi links an existing, unlinked door user to an active
+	// member doorman doesn't create door users for on its own (a family
+	// dependent, a sponsor-covered or manual member), matched by personal
+	// email. It never creates one.
+	ActionAdoptUnifi = "adopt_unifi"
 )
 
 // PlannedAction is one intended mutation computed during a reconcile pass. On a

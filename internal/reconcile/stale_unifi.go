@@ -24,7 +24,8 @@ var ErrUnifiIDNotStale = errors.New("unifi user id is on the controller; not sta
 // treated like one that never had a door user: a suspended member simply
 // stops being flagged, and gets a door user (adopted by email if one exists)
 // when reactivated; an active own-plan member gets one on the next sync pass;
-// a family dependent shows missing_unifi_account for the operator to link.
+// a family dependent is linked to an existing door user with its email by
+// the next sync pass, and otherwise shows missing_unifi_account.
 //
 // The live check, rather than trusting the dashboard snapshot, keeps a
 // clear from racing a relink or a controller that was briefly unreachable
