@@ -220,6 +220,50 @@ func (s *SQLite) SetUnifiUserID(ctx context.Context, id, unifiUserID string) err
 	return nil
 }
 
+func (s *SQLite) ClearStaleUnifiID(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE members SET unifi_user_id = '', updated_at = ? WHERE id = ?`,
+		time.Now().UTC().Format(time.RFC3339), id)
+	if err != nil {
+		return fmt.Errorf("clear unifi_user_id for %s: %w", id, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	var problems string
+	err = tx.QueryRowContext(ctx, `SELECT problems FROM member_status WHERE member_id = ?`, id).Scan(&problems)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// No snapshot row yet; nothing cached to correct.
+	case err != nil:
+		return fmt.Errorf("read cached problems for %s: %w", id, err)
+	default:
+		if _, err := tx.ExecContext(ctx, `UPDATE member_status SET problems = ? WHERE member_id = ?`,
+			strings.Join(withoutProblem(problems, "stale_unifi_id"), ","), id); err != nil {
+			return fmt.Errorf("update cached problems for %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// withoutProblem splits a comma-joined problems column and drops code.
+func withoutProblem(problems, code string) []string {
+	var out []string
+	for _, p := range strings.Split(problems, ",") {
+		if p != "" && p != code {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // BackupTo writes a consistent copy of the whole database to path, which must
 // not exist yet, readable only by the owner. It uses VACUUM INTO rather than a
 // file copy: in WAL mode committed pages can still sit in the -wal file.

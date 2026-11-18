@@ -59,6 +59,11 @@ type fakeReconciler struct {
 	resendErr       error
 	removeFamily    []string
 	removeFamilyErr error
+	clearUnifi      []string
+	clearUnifiErr   error
+	clearUnifiMany  [][]string
+	clearManyResult reconcile.ClearStaleUnifiResult // copied to the op's Out
+	clearManyErr    error
 	diagnoseChecks  []domain.Check
 	diagnoseCalls   atomic.Int32
 }
@@ -153,6 +158,18 @@ func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member,
 			return nil, f.removeFamilyErr
 		}
 		return &domain.Member{ID: id, FirstName: "Bo", LastName: "Adams", ManagedBy: domain.ManagedByManual}, nil
+	case reconcile.OpClearStaleUnifi:
+		id := op.Args.(string)
+		f.clearUnifi = append(f.clearUnifi, id)
+		if f.clearUnifiErr != nil {
+			return nil, f.clearUnifiErr
+		}
+		return &domain.Member{ID: id, FirstName: "Owen", LastName: "Brandt", UnifiUserID: "uid-old"}, nil
+	case reconcile.OpClearStaleUnifiMany:
+		args := op.Args.(reconcile.ClearStaleUnifiManyArgs)
+		f.clearUnifiMany = append(f.clearUnifiMany, args.IDs)
+		*args.Out = f.clearManyResult
+		return nil, f.clearManyErr
 	case reconcile.OpResendWelcome:
 		id := op.Args.(string)
 		f.resends = append(f.resends, id)

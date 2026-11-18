@@ -131,8 +131,12 @@ func (e *Engine) ReactivateManual(ctx context.Context, id string) (*domain.Membe
 	if err != nil {
 		return nil, err
 	}
-	if !e.reactivate(ctx, row, &Summary{}) {
+	sum := &Summary{}
+	if !e.reactivate(ctx, row, sum, true) {
 		return nil, fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
+	}
+	if sum.Errors > 0 {
+		return row, fmt.Errorf("reactivated %s, but setting up their UniFi door user failed (see logs)", row.GoogleEmail)
 	}
 	return row, nil
 }

@@ -68,6 +68,18 @@ func TestAllow_LeaveFamily(t *testing.T) {
 	}
 }
 
+func TestAllow_ClearUnifi(t *testing.T) {
+	for _, mb := range []string{ManagedByWix, ManagedByManual, ManagedByFamily} {
+		if err := Allow(&Member{ID: "m1", ManagedBy: mb, UnifiUserID: "u1"}, MutateClearUnifi); err != nil {
+			t.Errorf("Allow(managed_by=%s, unifi id set, clear_unifi) = %v, want ok", mb, err)
+		}
+		err := Allow(&Member{ID: "m1", ManagedBy: mb}, MutateClearUnifi)
+		if !errors.Is(err, ErrNotAllowed) {
+			t.Errorf("Allow(managed_by=%s, no unifi id, clear_unifi) = %v, want ErrNotAllowed", mb, err)
+		}
+	}
+}
+
 func TestAllow_NilMember(t *testing.T) {
 	if err := Allow(nil, MutateEdit); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("Allow(nil, MutateEdit) = %v, want ErrNotAllowed", err)

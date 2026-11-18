@@ -12,6 +12,9 @@ import (
 templ (s *Server) MemberPage(v memberView) {
 	@s.layout("doorman — "+v.Member.FirstName+" "+v.Member.LastName, "members") {
 		<h1>{ v.Member.FirstName } { v.Member.LastName }</h1>
+		if v.Notice != "" {
+			<p class="form-notice">{ v.Notice }</p>
+		}
 		<p class="muted">{ v.Member.ManagedBy } · { v.Member.Status } · created { v.Member.CreatedAt.Local().Format("2006-01-02") }</p>
 		@memberActions(v)
 		<table>
@@ -109,7 +112,8 @@ templ (s *Server) MemberPage(v memberView) {
 // status (Member.Status, not a permission the row lacks); Resend welcome
 // additionally requires v.Status.GoogleExists (a snapshot fact, not a
 // permission either) — an account has to exist before its password can be
-// reset.
+// reset. Clear stale UniFi id likewise requires the snapshot's
+// stale_unifi_id problem (see canClearStaleUnifi).
 //
 // These are plain HTML forms (full-page POST + redirect), not htmx: unlike
 // the Links page's in-place swaps, each action here ends by navigating to a
@@ -148,6 +152,11 @@ templ memberActions(v memberView) {
 						<button type="submit" class="primary">Reactivate</button>
 					</form>
 				}
+			}
+			if canClearStaleUnifi(v) {
+				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/clear-stale-unifi") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), clearStaleUnifiConfirm(v)) }>
+					<button type="submit">Clear stale UniFi id</button>
+				</form>
 			}
 			if domain.Allows(v.Member, domain.MutateLeaveFamily) {
 				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/remove-from-family") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), removeFromFamilyConfirm(v)) }>

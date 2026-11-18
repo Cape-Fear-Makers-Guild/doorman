@@ -582,3 +582,26 @@ func TestHandleLinkApply_StaleFamilyCandidateRejected(t *testing.T) {
 	}
 	assertNoAudit(t, st)
 }
+
+// An unlinked UniFi user whose email is an existing member's personal email
+// belongs to that member: it isn't proposed as a new family dependent of a
+// same-last-name sponsor, and so stays listed on the Problems page.
+func TestLinks_FamilyTierSkipsAccountWithMemberEmail(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServerWith(t, &fakeReconciler{})
+	seedFamilyMatch(t, st) // sponsor Alice Nguyen + UniFi orphan Bao Nguyen (bao.nguyen@personal.com)
+	bao := &domain.Member{WixMemberID: "wix-bao", FirstName: "Bao", LastName: "Nguyen",
+		PersonalEmail: "Bao.Nguyen@personal.com", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	if err := st.Upsert(ctx, bao); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := getBody(t, ts.URL, "/links")
+	if strings.Contains(body, "Family matches (1)") {
+		t.Error("Links proposed Bao's own door user as a new family dependent")
+	}
+	_, body = getBody(t, ts.URL, "/problems")
+	if !strings.Contains(body, "bao.nguyen@personal.com") {
+		t.Error("Problems page no longer lists the unlinked door user")
+	}
+}

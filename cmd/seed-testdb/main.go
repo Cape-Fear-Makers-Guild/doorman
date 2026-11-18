@@ -265,6 +265,34 @@ func seed(dbPath, fixturePath string) error {
 		SnapshotAt:     now,
 	})
 
+	// A former member with a stale UniFi id: suspended, so clearing it (singly
+	// or with the Problems page's Clear all) just unflags them.
+	staleFormer := &domain.Member{
+		WixMemberID:   "wix-stale-former",
+		GoogleEmail:   "pquill@" + orgDomain,
+		GoogleUserID:  "gid-petra",
+		UnifiUserID:   "uid-old-controller-petra",
+		FirstName:     "Petra",
+		LastName:      "Quill",
+		PersonalEmail: "petra.quill@gmail.com",
+		PlanName:      "Maker Membership",
+		ManagedBy:     domain.ManagedByWix,
+		Status:        domain.StatusMemberSuspended,
+		WelcomeSent:   true,
+	}
+	if err := st.Upsert(ctx, staleFormer); err != nil {
+		return fmt.Errorf("upsert suspended stale-unifi member: %w", err)
+	}
+	statuses = append(statuses, domain.MemberStatus{
+		MemberID:        staleFormer.ID,
+		WixOrderStatus:  "ENDED",
+		WixPlanName:     staleFormer.PlanName,
+		GoogleExists:    true,
+		GoogleSuspended: true,
+		Problems:        []string{"stale_unifi_id"},
+		SnapshotAt:      now,
+	})
+
 	// A family-plan dependent (issue #57) whose access rides on Alice Nguyen's
 	// entitled plan: active because the sponsor is active, no Wix order of its
 	// own. Alice's own order is the "ending soon" demo above (CANCELED, 5 days

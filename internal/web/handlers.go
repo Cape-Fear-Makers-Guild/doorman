@@ -209,6 +209,7 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, v := range views {
 		if v.Member.ID == id {
+			v.Notice = clearNotice(r)
 			s.render(w, r, s.MemberPage(v))
 			return
 		}
@@ -376,6 +377,12 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, a
 // Entries whose account is already recorded on some member row are dropped first:
 // the snapshot is only refreshed by a reconcile pass, so without this a link the
 // operator just confirmed would keep being proposed until the next pass ran.
+//
+// The family tier also skips an account whose email is an existing member's
+// personal email: it belongs to that member (e.g. a door user migrated to a
+// new controller and not yet relinked, which the member's next door-user
+// step adopts by email), so proposing it as a new dependent would make a
+// second row for the same person.
 func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.FamilyCandidate, error) {
 	ctx := r.Context()
 	unmatched, err := s.store.ListUnmatched(ctx)
@@ -387,6 +394,7 @@ func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.Famil
 		return nil, nil, err
 	}
 	linked := make(map[string]bool, len(members)*3)
+	memberEmail := make(map[string]bool, len(members))
 	var sponsors []*domain.Member
 	for _, m := range members {
 		for _, id := range []string{m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
@@ -394,17 +402,25 @@ func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.Famil
 				linked[id] = true
 			}
 		}
+		if e := strings.ToLower(strings.TrimSpace(m.PersonalEmail)); e != "" {
+			memberEmail[e] = true
+		}
 		if domain.CanSponsor(m) == nil {
 			sponsors = append(sponsors, m)
 		}
 	}
 	fresh := unmatched[:0:0]
+	var familyPool []domain.UnmatchedEntry
 	for _, u := range unmatched {
-		if !linked[u.ExternalID] {
-			fresh = append(fresh, u)
+		if linked[u.ExternalID] {
+			continue
+		}
+		fresh = append(fresh, u)
+		if !memberEmail[strings.ToLower(strings.TrimSpace(u.Email))] {
+			familyPool = append(familyPool, u)
 		}
 	}
-	return link.Propose(fresh), link.ProposeFamily(fresh, sponsors), nil
+	return link.Propose(fresh), link.ProposeFamily(familyPool, sponsors), nil
 }
 
 func (s *Server) linksData(r *http.Request) (linksView, error) {
@@ -615,11 +631,19 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 // memberProblemEntry is one row under a problem group on the /problems page.
 type memberProblemEntry struct {
 	ID, Name, Email string
+	Status          string // members.status (active/suspended); shown only when the group's ShowStatus is set
 }
 
 type problemGroup struct {
+	Code    string
 	Label   string
 	Entries []memberProblemEntry
+	// ClearConfirm is set only on the stale_unifi_id group when this process
+	// can write: the confirm text for its "Clear all" button.
+	ClearConfirm string
+	// ShowStatus adds an active/suspended column. Set for stale_unifi_id,
+	// where it decides what clearing the id does next.
+	ShowStatus bool
 }
 
 type unmatchedGroup struct {
@@ -640,6 +664,7 @@ type problemsView struct {
 	// with a Restore action when CanWrite.
 	Dismissed []domain.UnmatchedEntry
 	CanWrite  bool
+	Notice    string // see clearNotice
 }
 
 // unmatchedGroupLabels fixes the display order and heading text for each
@@ -695,24 +720,32 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 
 	byCode := make(map[string][]memberProblemEntry)
 	var codeOrder []string
+	var staleUnifi []*domain.Member
 	for _, m := range members {
 		st, ok := statuses[m.ID]
 		if !ok {
 			continue
 		}
 		for _, code := range st.Problems {
+			if code == "stale_unifi_id" {
+				staleUnifi = append(staleUnifi, m)
+			}
 			if _, seen := byCode[code]; !seen {
 				codeOrder = append(codeOrder, code)
 			}
 			byCode[code] = append(byCode[code], memberProblemEntry{
-				ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m),
+				ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m), Status: m.Status,
 			})
 		}
 	}
 	sort.Strings(codeOrder)
 	memberGroups := make([]problemGroup, 0, len(codeOrder))
 	for _, code := range codeOrder {
-		memberGroups = append(memberGroups, problemGroup{Label: problemLabelText[code], Entries: byCode[code]})
+		g := problemGroup{Code: code, Label: problemLabelText[code], Entries: byCode[code], ShowStatus: code == "stale_unifi_id"}
+		if code == "stale_unifi_id" && s.reconciler != nil {
+			g.ClearConfirm = clearAllStaleUnifiConfirm(staleUnifi)
+		}
+		memberGroups = append(memberGroups, g)
 	}
 
 	// Members with no first/last name on file — typically a Wix contact that
@@ -753,5 +786,6 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, s.ProblemsPage(problemsView{
 		MemberGroups: memberGroups, NoNameEntries: noNameEntries,
 		UnmatchedGroups: unmatchedGroups, Dismissed: dismissed, CanWrite: canWrite,
+		Notice: clearNotice(r),
 	}))
 }

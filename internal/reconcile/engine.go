@@ -65,15 +65,13 @@ type DoorAccess interface {
 	GetAccessPolicy(ctx context.Context, policyID string) (unifi.AccessPolicy, error)
 	Deactivate(ctx context.Context, userID string) error
 	Reactivate(ctx context.Context, userID string) error
-	// FindUserByEmail returns the id of a door user by email and whether one was
-	// found; used to adopt an existing account after CreateUser returns a conflict.
-	FindUserByEmail(ctx context.Context, email string) (string, bool, error)
 	// UpdateUserEmail corrects a door user's email; used only when linking a
 	// pre-existing account whose address doesn't match the member's (see
 	// LinkAccounts), never during ordinary provisioning.
 	UpdateUserEmail(ctx context.Context, userID, email string) error
-	// ListUsers returns every door user; used only by the read-only dashboard
-	// snapshot step, never during provisioning/deprovisioning.
+	// ListUsers returns every door user; used by the dashboard snapshot step,
+	// by completeUnifi to adopt an existing user before creating one, and by
+	// ClearStaleUnifi to confirm an id is really gone.
 	ListUsers(ctx context.Context) ([]unifi.User, error)
 	// GetUser fetches a single door user by id; used only by Diagnose's
 	// connectivity probe.
@@ -310,6 +308,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		byID[row.ID] = row
 	}
 	look := LookupIn(byID)
+	doors := &doorPlan{e: e, rows: all}
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
 	e.log.Debug("local members loaded", "members", len(all),
 		"by_status", countBy(all, func(m *domain.Member) string { return string(m.Status) }),
@@ -353,9 +352,16 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 				reason += googleSkipped
 			}
 			e.log.Debug("decision: reactivate", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
+			createDoor := ent.Source == SourceOwn
+			if row.UnifiUserID == "" && createDoor {
+				reason += "; no UniFi door user, " + doors.note(ctx, row)
+				if policyErr != nil {
+					reason += policyWithheld
+				}
+			}
 			plan = append(plan, planAction(domain.ActionReactivate, row, reason))
 			if apply {
-				if e.reactivate(ctx, row, &sum) {
+				if e.reactivate(ctx, row, &sum, createDoor) {
 					sum.Reactivated++
 					plan[len(plan)-1].Done = true
 				}
@@ -386,7 +392,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// sponsor-fallback row with no UniFi user is a missing_unifi_account
 			// problem for the operator to link, not something auto-provisioned.
 			e.log.Debug("decision: complete unifi", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
-			reason := "active but missing UniFi door user"
+			reason := "active but missing UniFi door user; " + doors.note(ctx, row)
 			if policyErr != nil {
 				reason += policyWithheld
 			}
@@ -686,34 +692,20 @@ func (e *Engine) createGoogleUser(ctx context.Context, first, last, email, tempP
 	return existing, nil
 }
 
-// createUnifiUser creates the door user, adopting an existing one on a conflict —
-// same lost-response hazard as createGoogleUser. Adoption keys on the personal
-// email; a member without one (manual, no --personal-email) cannot be adopted and
-// the conflict surfaces as an error.
+// createUnifiUser creates the door user. A 409 conflict is returned as is:
+// completeUnifi handles it (see adoptAfterConflict), since whether the
+// conflicting user may be adopted depends on the member rows, not just the
+// email.
 func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string) (string, error) {
-	id, err := retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
+	return retry(ctx, e.log, "unifi.CreateUser", func() (string, error) {
 		return e.door.CreateUser(ctx, first, last, email)
 	})
-	if err == nil {
-		return id, nil
-	}
-	if !isConflict(err) {
-		return "", err
-	}
-	existing, found, lookErr := e.door.FindUserByEmail(ctx, email)
-	if lookErr != nil {
-		return "", fmt.Errorf("adopt unifi user %q after create conflict: %w", email, lookErr)
-	}
-	if !found {
-		return "", fmt.Errorf("unifi create conflict for %q but no matching user found: %w", email, err)
-	}
-	e.log.Warn("adopted existing unifi account after create conflict",
-		"email", email, "unifi_user_id", existing)
-	return existing, nil
 }
 
-// completeUnifi creates + policies the UniFi door user for a row that lacks one.
-// The door user's email is the member's personal email, not their Google/org
+// completeUnifi gives a row that lacks one a UniFi door user: it adopts an
+// existing door user with the member's personal email when one is free (see
+// findAdoptableUnifiUser), else creates one, and makes sure it has the base
+// access policy. The door user's email is the member's personal email, not their Google/org
 // address: it's the one Wix carries, it's what the audit/dashboard cross-reference
 // matches on (an org-domain UniFi email is treated as stale/unmatchable), and it
 // avoids exposing the org address on a physical door PIN/NFC credential. If
@@ -725,25 +717,199 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 		e.recordErr(sum, "create unifi user withheld", err, "email", row.GoogleEmail)
 		return false
 	}
-	unifiID, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
+	match, err := e.findAdoptableUnifiUser(ctx, row)
 	if err != nil {
-		e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
+		// Creating blind could duplicate a door user the listing would have
+		// found; the next pass retries.
+		e.recordErr(sum, "look up existing unifi user failed", err, "email", row.GoogleEmail)
 		return false
 	}
-	if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
-		e.recordErr(sum, "assign unifi policy failed; member has no door access until repaired", err,
-			"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
-		// Fall through and persist the id so we don't recreate the door user next
-		// cycle; the fix_unifi_policy repair step assigns the policy later.
-	} else {
-		e.log.Debug("unifi policy assigned", "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
+	if match.Ambiguous > 1 {
+		e.recordAmbiguous(sum, row, match.Ambiguous)
+		return false
+	}
+	existing, found := match.User, match.Found
+	var unifiID string
+	if !found {
+		id, err := e.createUnifiUser(ctx, row.FirstName, row.LastName, row.PersonalEmail)
+		switch {
+		case err == nil:
+			unifiID = id
+			if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
+				e.recordErr(sum, "assign unifi policy failed; member has no door access until repaired", err,
+					"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
+				// Fall through and persist the id so we don't recreate the door user next
+				// cycle; the fix_unifi_policy repair step assigns the policy later.
+			} else {
+				e.log.Debug("unifi policy assigned", "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
+			}
+		case isConflict(err):
+			if existing, found = e.adoptAfterConflict(ctx, row, err, sum); !found {
+				return false
+			}
+		default:
+			e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
+			return false
+		}
+	}
+	if found {
+		unifiID = existing.ID
+		if !e.adoptUnifiUser(ctx, row, existing, sum) {
+			return false
+		}
 	}
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
 		return false
 	}
-	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID)
+	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID, "adopted", found)
+	return true
+}
+
+// adoptMatch is what matchAdoptable found for one member.
+type adoptMatch struct {
+	User  unifi.User // the door user to adopt, when Found
+	Found bool
+	// Owner is set when no user was adoptable but one with the member's email
+	// belongs to another member, so a caller can say who has it.
+	Owner *domain.Member
+	// Ambiguous counts the unlinked users with the member's email when there
+	// is more than one; none of them is adopted then (Found is false).
+	Ambiguous int
+}
+
+// matchAdoptable picks the door user, among users, that row should adopt
+// instead of getting a new one: the one whose email matches row's personal
+// email (case-insensitively) and that no other row in rows points at — e.g. a
+// returning member whose stale id was cleared, or someone migrated to a new
+// controller but never relinked. Creating a second door user for them would
+// leave two credentials for one person.
+//
+//   - A row with no personal email never matches.
+//   - A user another row points at is never adopted, so two members don't
+//     share one door user (Owner names that row).
+//   - Two or more unlinked users with the email are ambiguous: picking one
+//     would be a guess, so none is adopted (same rule as cmd/relink-unifi).
+//
+// It is the single rule behind the plan's wording (doorPlan), the check
+// before creating (completeUnifi), and the 409 fallback (adoptAfterConflict).
+func matchAdoptable(row *domain.Member, users []unifi.User, rows []*domain.Member) adoptMatch {
+	var m adoptMatch
+	if row.PersonalEmail == "" {
+		return m
+	}
+	claimedBy := make(map[string]*domain.Member, len(rows))
+	for _, r := range rows {
+		if r.ID != row.ID && r.UnifiUserID != "" {
+			claimedBy[r.UnifiUserID] = r
+		}
+	}
+	var free []unifi.User
+	for _, u := range users {
+		if !strings.EqualFold(strings.TrimSpace(u.Email), strings.TrimSpace(row.PersonalEmail)) {
+			continue
+		}
+		if other := claimedBy[u.ID]; other != nil {
+			if m.Owner == nil {
+				m.Owner = other
+			}
+			continue
+		}
+		free = append(free, u)
+	}
+	switch len(free) {
+	case 0:
+	case 1:
+		m.User, m.Found, m.Owner = free[0], true, nil
+	default:
+		m.Ambiguous, m.Owner = len(free), nil
+	}
+	return m
+}
+
+// findAdoptableUnifiUser runs matchAdoptable against a fresh controller
+// listing and the current member rows.
+func (e *Engine) findAdoptableUnifiUser(ctx context.Context, row *domain.Member) (adoptMatch, error) {
+	if row.PersonalEmail == "" {
+		return adoptMatch{}, nil
+	}
+	users, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+		return e.door.ListUsers(ctx)
+	})
+	if err != nil {
+		return adoptMatch{}, err
+	}
+	rows, err := e.store.ListAll(ctx)
+	if err != nil {
+		return adoptMatch{}, err
+	}
+	return matchAdoptable(row, users, rows), nil
+}
+
+// recordAmbiguous reports n unlinked door users sharing row's email: nothing
+// is adopted or created until an operator removes or re-emails the extras.
+func (e *Engine) recordAmbiguous(sum *Summary, row *domain.Member, n int) {
+	e.recordErr(sum, fmt.Sprintf("%d unlinked UniFi users have this member's personal email; not adopting or "+
+		"creating one until the extras are removed or given another email in UniFi", n),
+		errors.New("ambiguous unifi user match"), "member_id", row.ID, "email", row.PersonalEmail)
+}
+
+// adoptAfterConflict handles a 409 from CreateUser: UniFi already has a user
+// with this email. That's usually our own create whose response was lost (so
+// the retry conflicted), or a user made in the console since completeUnifi's
+// first listing. Either way it goes through the same rules as that listing:
+// a user no other member points at is returned for adoptUnifiUser, and one
+// another member owns is never linked or changed — almost certainly the same
+// person with two member rows, which needs an operator. Records an error and
+// returns false when there is nothing to adopt.
+func (e *Engine) adoptAfterConflict(ctx context.Context, row *domain.Member, conflict error, sum *Summary) (unifi.User, bool) {
+	match, err := e.findAdoptableUnifiUser(ctx, row)
+	owner := match.Owner
+	switch {
+	case err != nil:
+		e.recordErr(sum, "look up unifi user after create conflict failed", err, "email", row.GoogleEmail)
+		return unifi.User{}, false
+	case match.Found:
+		e.log.Warn("unifi create conflict; adopting the existing door user", "member_id", row.ID, "unifi_user_id", match.User.ID)
+		return match.User, true
+	case match.Ambiguous > 1:
+		e.recordAmbiguous(sum, row, match.Ambiguous)
+		return unifi.User{}, false
+	case owner != nil:
+		e.recordErr(sum, fmt.Sprintf("unifi create conflict: the door user with this member's personal email already "+
+			"belongs to member %s %s (%s); same person with two member rows? Not linked", owner.FirstName, owner.LastName, owner.ID),
+			conflict, "member_id", row.ID, "other_member_id", owner.ID, "unifi_user_id", owner.UnifiUserID)
+		return unifi.User{}, false
+	default:
+		e.recordErr(sum, "unifi create conflict but no matching door user found", conflict,
+			"member_id", row.ID, "email", row.PersonalEmail)
+		return unifi.User{}, false
+	}
+}
+
+// adoptUnifiUser readies an existing door user for row: reactivates it if it
+// was deactivated (completeUnifi only runs for a row meant to have door
+// access) and adds the base policy alongside any it already has. A failed
+// reactivate returns false so nothing is linked; a failed policy add is left
+// for the fix_unifi_policy repair step, like a failed AssignPolicy on create.
+func (e *Engine) adoptUnifiUser(ctx context.Context, row *domain.Member, u unifi.User, sum *Summary) bool {
+	e.log.Warn("adopting existing unifi user by personal email instead of creating one",
+		"member_id", row.ID, "unifi_user_id", u.ID, "unifi_status", u.Status)
+	if !u.IsActive() {
+		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
+			return e.door.Reactivate(ctx, u.ID)
+		}); err != nil {
+			e.recordErr(sum, "reactivate adopted unifi user failed", err, "email", row.GoogleEmail, "unifi_user_id", u.ID)
+			return false
+		}
+	}
+	if !u.HasPolicy(e.opt.BaseAccessPolicyID) {
+		if err := e.door.EnsurePolicy(ctx, u, e.opt.BaseAccessPolicyID); err != nil {
+			e.recordErr(sum, "add unifi policy to adopted user failed; member has no door access until repaired", err,
+				"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", u.ID, "policy_id", e.opt.BaseAccessPolicyID)
+		}
+	}
 	return true
 }
 
@@ -778,7 +944,18 @@ func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, usernam
 }
 
 // reactivate brings a suspended member back. Returns true on success.
-func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary) bool {
+//
+// A row with no UniFi id (never had one, or a stale one was cleared) has no
+// door user to reactivate. With createDoor set it gets one via completeUnifi
+// in the same call — adopted by email if the person is already on the
+// controller — rather than coming back active with no door access. createDoor
+// is for rows doorman provisions doors for on its own (own-plan Wix members,
+// and manual members on an operator's explicit Reactivate); a family
+// dependent without one stays a missing_unifi_account for the operator to
+// link. A failed door user doesn't undo the reactivation: the row is still
+// marked active and the error is recorded in sum, and for own-plan members
+// the next pass's "complete UniFi" step retries.
+func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary, createDoor bool) bool {
 	if row.GoogleEmail != "" && e.googleOn() {
 		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 			return e.dir.Reactivate(ctx, row.GoogleEmail)
@@ -798,6 +975,10 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberActive); err != nil {
 		e.recordErr(sum, "set status active failed", err, "email", row.GoogleEmail)
 		return false
+	}
+	row.Status = domain.StatusMemberActive
+	if row.UnifiUserID == "" && createDoor {
+		e.completeUnifi(ctx, row, sum)
 	}
 	e.log.Debug("member reactivated", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")
 	return true
@@ -935,4 +1116,47 @@ func capIDs(ids []string) []string {
 		return append(ids[:max:max], fmt.Sprintf("…and %d more", len(ids)-max))
 	}
 	return ids
+}
+
+// doorPlan words the plan for a member about to get a door user: whether the
+// pass will adopt an existing UniFi user or create one (see matchAdoptable).
+// It lists the controller at most once per pass, and only if some action
+// needs it. It's for the plan text only: completeUnifi re-lists before acting,
+// since an earlier action in the same pass may have created or claimed a user.
+type doorPlan struct {
+	e      *Engine
+	rows   []*domain.Member
+	users  []unifi.User
+	err    error
+	listed bool
+}
+
+func (d *doorPlan) note(ctx context.Context, row *domain.Member) string {
+	if !d.listed {
+		d.listed = true
+		d.users, d.err = retry(ctx, d.e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+			return d.e.door.ListUsers(ctx)
+		})
+	}
+	if d.err != nil {
+		return "will adopt or create one (couldn't list UniFi users to say which)"
+	}
+	m := matchAdoptable(row, d.users, d.rows)
+	switch {
+	case m.Found:
+		state := ""
+		if !m.User.IsActive() {
+			state = ", deactivated, will reactivate"
+		}
+		return fmt.Sprintf("will adopt existing UniFi user %s (%s%s)",
+			strings.TrimSpace(m.User.FirstName+" "+m.User.LastName), m.User.Email, state)
+	case m.Ambiguous > 1:
+		return fmt.Sprintf("won't adopt or create one (WITHHELD: %d unlinked UniFi users have %s; "+
+			"remove or re-email the extras in UniFi)", m.Ambiguous, row.PersonalEmail)
+	case m.Owner != nil:
+		return fmt.Sprintf("will create a new UniFi user (the one with %s belongs to %s %s, so it won't be adopted)",
+			row.PersonalEmail, m.Owner.FirstName, m.Owner.LastName)
+	default:
+		return "will create a new UniFi user"
+	}
 }

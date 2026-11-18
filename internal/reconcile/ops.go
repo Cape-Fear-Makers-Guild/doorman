@@ -25,15 +25,17 @@ const (
 	OpReactivateManual      OpKind = "reactivate_manual"
 	OpDeleteManual          OpKind = "delete_manual"
 	OpResendWelcome         OpKind = "resend_welcome"
+	OpClearStaleUnifi       OpKind = "clear_stale_unifi"
+	OpClearStaleUnifiMany   OpKind = "clear_stale_unifi_many"
 )
 
 // Op is one engine mutation, described well enough to assert on and deferred
 // so the Runner decides when it runs (see Runner.Do). Kind and Args exist for
 // tests, audit detail and logging; run does the work. Only LinkAccounts,
-// LinkFamily and ResendWelcome return a nil member — every other op returns
-// the row it acted on (DeleteManual returns it as it was, since the row no
-// longer exists in the store by the time run returns), so a caller can build
-// an audit label without a lookup of its own.
+// LinkFamily, ResendWelcome and ClearStaleUnifiMany return a nil member —
+// every other op returns the row it acted on (DeleteManual returns it as it
+// was, since the row no longer exists in the store by the time run returns),
+// so a caller can build an audit label without a lookup of its own.
 type Op struct {
 	Kind OpKind
 	Args any
@@ -152,5 +154,34 @@ func ResendWelcome(id string) Op {
 	return Op{Kind: OpResendWelcome, Args: id,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
 			return nil, e.ResendWelcome(ctx, id)
+		}}
+}
+
+// ClearStaleUnifi drops a member's UniFi user id that the controller no
+// longer has (see Engine.ClearStaleUnifi). Returns the row as it was before
+// the clear.
+func ClearStaleUnifi(id string) Op {
+	return Op{Kind: OpClearStaleUnifi, Args: id,
+		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
+			return e.ClearStaleUnifi(ctx, id)
+		}}
+}
+
+// ClearStaleUnifiManyArgs is the Args value for the ClearStaleUnifiMany op.
+// An Op returns at most one member, so the batch result is written to *Out.
+type ClearStaleUnifiManyArgs struct {
+	IDs []string
+	Out *ClearStaleUnifiResult
+}
+
+// ClearStaleUnifiMany clears the stale UniFi ids of a batch of members (see
+// Engine.ClearStaleUnifiMany), writing the result to *out. The op itself
+// returns a nil member.
+func ClearStaleUnifiMany(ids []string, out *ClearStaleUnifiResult) Op {
+	return Op{Kind: OpClearStaleUnifiMany, Args: ClearStaleUnifiManyArgs{IDs: ids, Out: out},
+		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
+			res, err := e.ClearStaleUnifiMany(ctx, ids)
+			*out = res
+			return nil, err
 		}}
 }

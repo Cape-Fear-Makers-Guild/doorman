@@ -36,6 +36,9 @@ const (
 	MutateBecomeDependent Mutation = "become_dependent"
 	// MutateLeaveFamily detaches a member from its sponsor (clears SponsorID).
 	MutateLeaveFamily Mutation = "leave_family"
+	// MutateClearUnifi drops a stored UniFi user id the controller no longer
+	// knows (stale_unifi_id), leaving the row with no door user linked.
+	MutateClearUnifi Mutation = "clear_unifi"
 )
 
 // ErrNotAllowed is the sentinel every Allow rejection wraps, so a caller can
@@ -72,6 +75,9 @@ var ErrNotAllowed = errors.New("mutation not allowed for this member")
 //     a SponsorID: a family dependent becomes a manual member, and a Wix row
 //     with a sponsor fallback simply loses the fallback. Unlike the rest of
 //     the matrix, this keys on SponsorID rather than managed_by alone.
+//   - ClearUnifi (dropping a stale UniFi id) is offered for any managed_by
+//     whose row has a UniFi id at all. Whether that id is really stale is a
+//     controller fact, re-checked live by reconcile.Engine.ClearStaleUnifi.
 func Allow(m *Member, mut Mutation) error {
 	if m == nil {
 		return fmt.Errorf("%w: no member", ErrNotAllowed)
@@ -97,6 +103,10 @@ func Allow(m *Member, mut Mutation) error {
 		}
 		if m.ManagedBy != ManagedByFamily && m.ManagedBy != ManagedByWix {
 			return fmt.Errorf("%w: member %s is not a family dependent or sponsor-fallback member", ErrNotAllowed, m.ID)
+		}
+	case MutateClearUnifi:
+		if m.UnifiUserID == "" {
+			return fmt.Errorf("%w: member %s has no UniFi user id", ErrNotAllowed, m.ID)
 		}
 	case MutateBecomeDependent:
 		if m.ManagedBy != ManagedByManual && m.ManagedBy != ManagedByWix {

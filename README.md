@@ -245,6 +245,49 @@ a trusted LAN/VPN; it serves plain HTTP.
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
 ```
 
+### Clearing stale UniFi ids
+
+"Stale UniFi id (not on controller)" means a member row points at a UniFi user the
+controller doesn't have, for example a former member whose door user wasn't
+moved to a new controller. Suspending or reactivating that member would fail on
+the dead id. These aren't dismissable: the fix is to clear the id. The member's
+detail page offers **Clear stale UniFi id**, which re-checks the controller
+first, refuses if the user is there after all, and is recorded in the audit log.
+It only changes doorman's own row; nothing on UniFi changes. To clear the whole
+group at once, use **Clear all stale UniFi ids** on the Problems page. Its
+confirmation breaks the group down by what happens next to each member's door
+access. It re-checks every member against one controller listing, skips any whose
+id the controller has (or that were relinked since the page loaded), and audits
+each clear.
+
+A clear removes the member from the stale group right away. It then starts a
+read-only check pass (unless a pass is already running), which updates the rest
+of the dashboard: for example, an active member then shows as missing a UniFi
+account, and the Plan page shows the door user the next sync pass will give them.
+
+After a clear, the member is treated like one that never had a door user:
+
+- A suspended member is no longer flagged. If they come back (their own Wix
+  plan renews, or **Reactivate** on a manual member), they get a door user in
+  the same step. A family dependent that comes back needs its door user linked.
+- An active member on their own Wix plan gets a door user on the next sync pass.
+- A family dependent, or a manual member that's still active, shows "missing
+  UniFi account" until you link or re-provision one.
+
+Whenever doorman gives a member a door user, it first looks on the controller for
+an unlinked user with the member's personal email and adopts it (reactivating it
+and adding the base access policy alongside any others) instead of creating a
+duplicate. The plan says which it will do ("will adopt existing UniFi user …" or
+"will create a new UniFi user"). If two or more unlinked users have that email,
+it does neither and the plan marks it WITHHELD until you remove or re-email the
+extras in UniFi. The Links page doesn't offer such a user as a new family
+dependent either, since it belongs to the member with that email. If the controller can't be listed, it creates nothing and reports an
+error; for a member on their own Wix plan, the next sync pass tries again. A door
+user another member already points at is never adopted or changed: if UniFi
+refuses the create because that user has the email, doorman reports an error
+naming the other member (likely the same person with two member rows) for you
+to resolve.
+
 ### Family-plan dependents
 
 Wix ties every order to a single purchaser, but some plans (a family membership,

@@ -683,3 +683,35 @@ func TestDismissedEntries(t *testing.T) {
 		})
 	}
 }
+
+// ClearStaleUnifiID empties the id and drops only stale_unifi_id from the
+// cached problems, on both stores; an unknown id is ErrNotFound.
+func TestClearStaleUnifiID(t *testing.T) {
+	for name, s := range map[string]Store{"sqlite": newTestStore(t), "memory": NewMemory()} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			m := &domain.Member{WixMemberID: "wix-1", GoogleEmail: "j@cfmakers.com", UnifiUserID: "uid-old",
+				FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+			if err := s.Upsert(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SaveSnapshot(ctx, []domain.MemberStatus{{MemberID: m.ID,
+				Problems: []string{"no_access_method", "stale_unifi_id", "wix_ending_soon"}}}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ClearStaleUnifiID(ctx, m.ID); err != nil {
+				t.Fatalf("ClearStaleUnifiID: %v", err)
+			}
+			if got, _ := s.GetByID(ctx, m.ID); got.UnifiUserID != "" {
+				t.Errorf("unifi id = %q, want cleared", got.UnifiUserID)
+			}
+			statuses, _ := s.ListMemberStatus(ctx)
+			if got := statuses[m.ID].Problems; len(got) != 2 || got[0] != "no_access_method" || got[1] != "wix_ending_soon" {
+				t.Errorf("problems = %v, want [no_access_method wix_ending_soon]", got)
+			}
+			if err := s.ClearStaleUnifiID(ctx, "no-such-id"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("unknown id: err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}

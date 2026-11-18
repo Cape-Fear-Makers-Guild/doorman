@@ -12,19 +12,42 @@ import (
 templ (s *Server) ProblemsPage(v problemsView) {
 	@s.layout("doorman — problems", "problems") {
 		<h1>Problems</h1>
+		if v.Notice != "" {
+			<p class="form-notice">{ v.Notice }</p>
+		}
 
 		<h2>Member issues</h2>
 		for _, g := range v.MemberGroups {
-			<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+			<div class="group-head">
+				<h3>{ g.Label } ({ strconv.Itoa(len(g.Entries)) })</h3>
+				if g.ClearConfirm != "" {
+					<form class="inline" method="post" action="/problems/clear-stale-unifi" onsubmit={ templ.JSFuncCall("confirmProblemAction", templ.JSExpression("event"), g.ClearConfirm) }>
+						for _, e := range g.Entries {
+							<input type="hidden" name="member_id" value={ e.ID }/>
+						}
+						<button type="submit" class="small">Clear all stale UniFi ids</button>
+					</form>
+				}
+			</div>
 			<table class="sortable">
 				<thead>
-					<tr><th>Name</th><th>Email</th></tr>
+					<tr>
+						<th>Name</th><th>Email</th>
+						if g.ShowStatus {
+							<th>Status</th>
+						}
+					</tr>
 				</thead>
 				<tbody>
 					for _, e := range g.Entries {
 						<tr>
 							<td><a class="rowlink" href={ templ.URL("/members/" + e.ID) }>{ e.Name }</a></td>
 							<td>{ e.Email }</td>
+							if g.ShowStatus {
+								<td>
+									@badge(dependentStatusBadge(e.Status))
+								</td>
+							}
 						</tr>
 					}
 				</tbody>

@@ -112,19 +112,22 @@ type fakeDoor struct {
 	policies     []string
 	deactivated  []string
 	reactivated  []string
-	emailUpdates []string          // "id=email" per UpdateUserEmail call (link path)
-	unifiUsers   []unifi.User      // seeded return value for ListUsers, snapshot tests only
-	createErr    error             // if set, CreateUser returns it without recording a create
-	updateErr    error             // if set, UpdateUserEmail returns it without recording
-	usersByEmail map[string]string // email -> id returned by FindUserByEmail (adoption path)
-	getUserErr   error             // if set, GetUser returns it (Diagnose tests)
-	listErr      error             // if set, ListUsers returns it (snapshot tests)
-	policyErr    error             // if set, GetAccessPolicy returns it
-	policyName   string            // name returned by GetAccessPolicy
-	policyChecks int               // number of GetAccessPolicy calls
-	assignErr    error             // if set, AssignPolicy returns it without recording
-	ensured      [][]string        // policy ids sent by each EnsurePolicy call (the union)
-	ensureErr    error             // if set, EnsurePolicy returns it
+	emailUpdates []string     // "id=email" per UpdateUserEmail call (link path)
+	unifiUsers   []unifi.User // seeded return value for ListUsers, snapshot tests only
+	createErr    error        // if set, CreateUser returns it without recording a create
+	updateErr    error        // if set, UpdateUserEmail returns it without recording
+	// usersAfterConflict, if set, replaces unifiUsers when CreateUser fails with
+	// createErr: the user UniFi's 409 is about, which the pre-create listing
+	// didn't have (a lost-response create, or one made in the console).
+	usersAfterConflict []unifi.User
+	getUserErr         error      // if set, GetUser returns it (Diagnose tests)
+	listErr            error      // if set, ListUsers returns it (snapshot tests)
+	policyErr          error      // if set, GetAccessPolicy returns it
+	policyName         string     // name returned by GetAccessPolicy
+	policyChecks       int        // number of GetAccessPolicy calls
+	assignErr          error      // if set, AssignPolicy returns it without recording
+	ensured            [][]string // policy ids sent by each EnsurePolicy call (the union)
+	ensureErr          error      // if set, EnsurePolicy returns it
 }
 
 func (f *fakeDoor) GetAccessPolicy(_ context.Context, id string) (unifi.AccessPolicy, error) {
@@ -161,18 +164,13 @@ func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
+		if f.usersAfterConflict != nil {
+			f.unifiUsers = f.usersAfterConflict
+		}
 		return "", f.createErr
 	}
 	f.created = append(f.created, email)
 	return "uid-" + email, nil
-}
-func (f *fakeDoor) FindUserByEmail(_ context.Context, email string) (string, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if id, ok := f.usersByEmail[email]; ok {
-		return id, true, nil
-	}
-	return "", false, nil
 }
 func (f *fakeDoor) AssignPolicy(_ context.Context, _, policyID string) error {
 	f.mu.Lock()
@@ -573,7 +571,8 @@ func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
 }
 
 // Same hazard on the UniFi side: a create conflict adopts the existing door user
-// found by personal email rather than failing.
+// found by personal email rather than failing, adding the base policy alongside
+// the user's own instead of replacing them.
 func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
@@ -584,8 +583,9 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	}
 	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
 	door := &fakeDoor{
-		createErr:    &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
-		usersByEmail: map[string]string{"jane@personal.com": "uid-existing"},
+		createErr: &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
+		usersAfterConflict: []unifi.User{{ID: "uid-existing", Email: "jane@personal.com", Status: unifi.StatusActive,
+			AccessPolicyIDs: []string{"policy-shop"}}},
 	}
 	eng := newTestEngine(w, dir, mail, door, st)
 
@@ -598,6 +598,12 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	}
 	if row.UnifiUserID != "uid-existing" {
 		t.Errorf("unifi user id = %q, want adopted uid-existing", row.UnifiUserID)
+	}
+	if len(door.policies) != 0 {
+		t.Errorf("AssignPolicy calls = %v, want none (it would replace the user's policies)", door.policies)
+	}
+	if len(door.ensured) == 0 || len(door.ensured[0]) != 2 {
+		t.Errorf("EnsurePolicy calls = %v, want policy-shop + policy-base", door.ensured)
 	}
 }
 

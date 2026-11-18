@@ -49,6 +49,12 @@ type Store interface {
 	// returning ErrNotFound if no row has that id. Used to remap ids after a
 	// move to a new UniFi controller (cmd/relink-unifi).
 	SetUnifiUserID(ctx context.Context, id, unifiUserID string) error
+	// ClearStaleUnifiID empties a row's UniFi user id and, in the same
+	// transaction, drops "stale_unifi_id" from its cached problems, so the
+	// dashboard stops listing it before the next pass refreshes the snapshot
+	// (a row with no id can't have a stale one). Returns ErrNotFound if no
+	// row has that id.
+	ClearStaleUnifiID(ctx context.Context, id string) error
 	// MarkWelcomeSent flags the welcome email as delivered.
 	MarkWelcomeSent(ctx context.Context, id string) error
 	// ListWelcomePending returns active rows whose welcome email has not been sent,

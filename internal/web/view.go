@@ -39,6 +39,9 @@ type memberView struct {
 	// state database and can mutate a manual member (create/edit/deprovision/
 	// reactivate/delete), so the detail page can show or hide those actions.
 	CanWrite bool
+	// Notice is a one-off confirmation shown above the page, read from the
+	// redirect's query (see clearNotice).
+	Notice string
 }
 
 // dependentView is one row under a sponsor's Dependents section: a
@@ -538,6 +541,8 @@ func unifiBadge(v memberView) (class, text string) {
 // Unlike wixBadge/googleBadge/unifiBadge this reads the plain Member.Status
 // field directly — a dependent has no cross-system snapshot of its own to
 // weigh, since its entitlement rides on the sponsor's.
+// The Problems page reuses it for the stale_unifi_id group's Status column,
+// where active vs suspended decides what clearing the id does next.
 func dependentStatusBadge(status string) (class, text string) {
 	if status == domain.StatusMemberActive {
 		return "ok", "active"
