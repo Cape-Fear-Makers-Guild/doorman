@@ -6,3 +6,5 @@ deploy/secrets
 *.db-wal
 *.db-shm
 .env
+deploy/backups
+deploy/demo-data

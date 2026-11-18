@@ -37,6 +37,10 @@ jobs:
             type=raw,value=latest
             type=sha,prefix=,format=short
 
+      # The default docker driver can't export to the GitHub Actions cache.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
       - name: Build and push
         uses: docker/build-push-action@4f58ea79222b3b9dc2c8bbdd6debcef730109a75 # v6.9.0
         with:
@@ -44,3 +48,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # mode=max also caches the build stage's layers (the compiled-deps
+          # layer is the one that matters), not just the final image's.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
