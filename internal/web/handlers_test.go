@@ -178,6 +178,35 @@ func TestHandleMemberRows_FiltersServerSide(t *testing.T) {
 	}
 }
 
+// TestHandleMemberRows_ShowsAndSearchesUnifiRole checks the role a sync pass
+// read from UniFi user groups shows in the Plan column and is searchable, so
+// manual members (no Wix plan) can be found by role.
+func TestHandleMemberRows_ShowsAndSearchesUnifiRole(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	mentor := &domain.Member{GoogleEmail: "sam@cfmakers.com", GoogleUserID: "g1", UnifiUserID: "u1", FirstName: "Sam", LastName: "Mentor", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	other := &domain.Member{GoogleEmail: "bob@cfmakers.com", GoogleUserID: "g2", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	for _, m := range []*domain.Member{mentor, other} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SaveSnapshot(ctx, []domain.MemberStatus{
+		{MemberID: mentor.ID, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiRole: "Wired Wizards Mentor", SnapshotAt: time.Now()},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body := getBody(t, ts.URL, "/members/rows?q=wizards")
+	if !contains(body, "Sam Mentor") || !contains(body, "Wired Wizards Mentor") {
+		t.Errorf("/members/rows?q=wizards should match by role and show it; body:\n%s", body)
+	}
+	if contains(body, "Bob Jones") {
+		t.Errorf("/members/rows?q=wizards should exclude members without the role; body:\n%s", body)
+	}
+}
+
 // TestPagesRenderSortableTables checks every data-table page ships the markup the
 // client-side column sorter needs: a table.sortable with a <thead>. The sorting
 // itself is exercised in the browser (see cmd/screenshot), not here.

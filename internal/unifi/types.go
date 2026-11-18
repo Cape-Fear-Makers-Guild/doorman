@@ -41,6 +41,17 @@ type AccessPolicy struct {
 	Name string `json:"name"`
 }
 
+// UserGroup is a UniFi Access user group. Groups nest: UpID is the parent
+// group, and FullName is the slash-joined path from the site's root group
+// ("CFMG 2.0 NVR / Wired Wizards Mentor"); Name is the group's own name.
+// Doorman shows a member's group names as their role.
+type UserGroup struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	FullName string `json:"full_name"`
+	UpID     string `json:"up_id"`
+}
+
 // NFCCard is an NFC credential (key fob/card) assigned to a door user. ID is the
 // card's display id (the number printed on UniFi cards); Token is the
 // controller's hashed identity for it, which is not portable to another

@@ -210,7 +210,7 @@ func TestResolve(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ent := Resolve(tc.row, look, idx, now, window)
+			ent := Resolve(tc.row, look, idx, Roles{}, now, window)
 			if ent.Entitled != tc.wantEntitled {
 				t.Errorf("Entitled = %v, want %v", ent.Entitled, tc.wantEntitled)
 			}
@@ -238,12 +238,12 @@ func TestResolve_LookupOneOnlyAnswersForItsOwnMember(t *testing.T) {
 	idx := IndexOrders([]domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}, now)
 
 	row := &domain.Member{ManagedBy: domain.ManagedByFamily, SponsorID: "m1"}
-	ent := Resolve(row, LookupOne(sponsor), idx, now, 0)
+	ent := Resolve(row, LookupOne(sponsor), idx, Roles{}, now, 0)
 	if !ent.Entitled || ent.Source != SourceSponsor {
 		t.Errorf("Resolve with matching LookupOne = %+v, want entitled via sponsor", ent)
 	}
 
-	other := Resolve(&domain.Member{ManagedBy: domain.ManagedByFamily, SponsorID: "not-m1"}, LookupOne(sponsor), idx, now, 0)
+	other := Resolve(&domain.Member{ManagedBy: domain.ManagedByFamily, SponsorID: "not-m1"}, LookupOne(sponsor), idx, Roles{}, now, 0)
 	if other.Entitled || !other.SponsorMissing {
 		t.Errorf("Resolve for a different sponsor id via LookupOne = %+v, want SponsorMissing", other)
 	}

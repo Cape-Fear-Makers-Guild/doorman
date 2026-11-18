@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -529,4 +530,69 @@ func containsStr(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestSnapshot_RoleFromUnifiGroups verifies a member's role is the names of
+// the UniFi user groups their door user is in — sorted and joined when there
+// are several, blank when there are none — and that a failed group listing
+// costs only the roles, not the pass.
+func TestSnapshot_RoleFromUnifiGroups(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	for _, m := range []*domain.Member{
+		{GoogleEmail: "mentor@cfmakers.com", UnifiUserID: "uid-mentor", FirstName: "Sam", LastName: "Mentor"},
+		{GoogleEmail: "both@cfmakers.com", UnifiUserID: "uid-both", FirstName: "Bo", LastName: "Both"},
+		{GoogleEmail: "none@cfmakers.com", UnifiUserID: "uid-none", FirstName: "No", LastName: "Role"},
+	} {
+		m.ManagedBy, m.Status, m.WelcomeSent = domain.ManagedByManual, domain.StatusMemberActive, true
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{
+			{ID: "uid-mentor", Status: unifi.StatusActive},
+			{ID: "uid-both", Status: unifi.StatusActive},
+			{ID: "uid-none", Status: unifi.StatusActive},
+		},
+		groups: []fakeGroup{
+			{unifi.UserGroup{ID: "g-wwm", Name: "Wired Wizards Mentor"}, []string{"uid-mentor", "uid-both"}, nil},
+			{unifi.UserGroup{ID: "g-int", Name: "Intern"}, []string{"uid-both"}, nil},
+		},
+	}
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+
+	roles := func() map[string]string {
+		t.Helper()
+		statuses, err := st.ListMemberStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, _ := st.ListAll(ctx)
+		out := map[string]string{}
+		for _, m := range all {
+			out[m.UnifiUserID] = statuses[m.ID].UnifiRole
+		}
+		return out
+	}
+
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"uid-mentor": "Wired Wizards Mentor", "uid-both": "Intern, Wired Wizards Mentor", "uid-none": ""}
+	if got := roles(); !maps.Equal(got, want) {
+		t.Errorf("roles = %v, want %v", got, want)
+	}
+
+	door.groupsErr = &unifi.APIError{Op: "ListUserGroups", Status: 403} // non-transient: no retry backoff
+	sum, err := eng.ReconcileOnce(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Errors == 0 {
+		t.Error("a failed group listing should be counted as an error")
+	}
+	if got := roles(); !maps.Equal(got, map[string]string{"uid-mentor": "", "uid-both": "", "uid-none": ""}) {
+		t.Errorf("roles after failed group listing = %v, want all blank", got)
+	}
 }

@@ -120,14 +120,24 @@ type fakeDoor struct {
 	// createErr: the user UniFi's 409 is about, which the pre-create listing
 	// didn't have (a lost-response create, or one made in the console).
 	usersAfterConflict []unifi.User
-	getUserErr         error      // if set, GetUser returns it (Diagnose tests)
-	listErr            error      // if set, ListUsers returns it (snapshot tests)
-	policyErr          error      // if set, GetAccessPolicy returns it
-	policyName         string     // name returned by GetAccessPolicy
-	policyChecks       int        // number of GetAccessPolicy calls
-	assignErr          error      // if set, AssignPolicy returns it without recording
-	ensured            [][]string // policy ids sent by each EnsurePolicy call (the union)
-	ensureErr          error      // if set, EnsurePolicy returns it
+	getUserErr         error       // if set, GetUser returns it (Diagnose tests)
+	listErr            error       // if set, ListUsers returns it (snapshot tests)
+	policyErr          error       // if set, GetAccessPolicy returns it
+	policyName         string      // name returned by GetAccessPolicy
+	policyChecks       int         // number of GetAccessPolicy calls
+	assignErr          error       // if set, AssignPolicy returns it without recording
+	ensured            [][]string  // policy ids sent by each EnsurePolicy call (the union)
+	ensureErr          error       // if set, EnsurePolicy returns it
+	groups             []fakeGroup // user groups, for roles
+	groupsErr          error       // if set, ListUserGroups returns it
+}
+
+// fakeGroup is a UniFi user group, the ids of the door users in it, and the
+// access policies assigned to the group itself (a role carries the base one).
+type fakeGroup struct {
+	unifi.UserGroup
+	userIDs   []string
+	policyIDs []string
 }
 
 func (f *fakeDoor) GetAccessPolicy(_ context.Context, id string) (unifi.AccessPolicy, error) {
@@ -198,6 +208,46 @@ func (f *fakeDoor) ListUsers(context.Context) ([]unifi.User, error) {
 		return nil, f.listErr
 	}
 	return f.unifiUsers, nil
+}
+func (f *fakeDoor) ListUserGroups(context.Context) ([]unifi.UserGroup, error) {
+	if f.groupsErr != nil {
+		return nil, f.groupsErr
+	}
+	var out []unifi.UserGroup
+	for _, g := range f.groups {
+		out = append(out, g.UserGroup)
+	}
+	return out, nil
+}
+func (f *fakeDoor) ListUserGroupPolicies(_ context.Context, id string) ([]unifi.AccessPolicy, error) {
+	for _, g := range f.groups {
+		if g.ID == id {
+			var out []unifi.AccessPolicy
+			for _, p := range g.policyIDs {
+				out = append(out, unifi.AccessPolicy{ID: p})
+			}
+			return out, nil
+		}
+	}
+	return nil, nil
+}
+func (f *fakeDoor) ListUserGroupUsers(_ context.Context, id string) ([]unifi.User, error) {
+	for _, g := range f.groups {
+		if g.ID == id {
+			var out []unifi.User
+			for _, uid := range g.userIDs {
+				u := unifi.User{ID: uid, Status: unifi.StatusActive}
+				for _, known := range f.unifiUsers {
+					if known.ID == uid {
+						u = known
+					}
+				}
+				out = append(out, u)
+			}
+			return out, nil
+		}
+	}
+	return nil, nil
 }
 func (f *fakeDoor) GetUser(_ context.Context, _ string) (unifi.User, error) {
 	return unifi.User{}, f.getUserErr

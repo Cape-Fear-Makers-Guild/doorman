@@ -115,7 +115,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 func (s *SQLite) Close() error { return s.db.Close() }
 
 const memberColumns = `id, wix_member_id, google_email, google_user_id, unifi_user_id,
-	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, role, status, welcome_sent,
+	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, google_from_role, status, welcome_sent,
 	created_at, updated_at`
 
 func (s *SQLite) GetByWixID(ctx context.Context, wixID string) (*domain.Member, error) {
@@ -160,13 +160,13 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 			plan_name      = excluded.plan_name,
 			managed_by     = excluded.managed_by,
 			sponsor_id     = excluded.sponsor_id,
-			role           = excluded.role,
+			google_from_role = excluded.google_from_role,
 			status         = excluded.status,
 			welcome_sent   = excluded.welcome_sent,
 			updated_at     = excluded.updated_at
 	`,
 		m.ID, nullable(m.WixMemberID), m.GoogleEmail, m.GoogleUserID, m.UnifiUserID,
-		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, m.Role, m.Status,
+		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, boolToInt(m.GoogleFromRole), m.Status,
 		boolToInt(m.WelcomeSent), m.CreatedAt.Format(time.RFC3339), m.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
@@ -324,14 +324,14 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO member_status (member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 				wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
-				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		`,
 			st.MemberID, st.WixOrderStatus, st.WixSubscriptionID, st.WixPlanName, nullableTime(st.WixEndDate),
 			boolToInt(st.WixEntitled), boolToInt(st.GoogleExists), boolToInt(st.GoogleSuspended),
 			boolToInt(st.UnifiExists), st.UnifiStatus,
 			boolToInt(st.UnifiHasPIN), boolToInt(st.UnifiHasNFC), boolToInt(st.UnifiHasTouchPass), boolToInt(st.UnifiHasPolicy),
-			strings.Join(st.Problems, ","), st.SnapshotAt.UTC().Format(time.RFC3339),
+			st.UnifiRole, strings.Join(st.Problems, ","), st.SnapshotAt.UTC().Format(time.RFC3339),
 		); err != nil {
 			return fmt.Errorf("insert member_status %s: %w", st.MemberID, err)
 		}
@@ -369,7 +369,7 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 
 const memberStatusColumns = `member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 	wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
-	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, problems, snapshot_at`
+	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at`
 
 func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.MemberStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+memberStatusColumns+` FROM member_status`)
@@ -392,7 +392,7 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 		)
 		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixSubscriptionID, &st.WixPlanName, &endDate,
 			&entitled, &googleExists, &googleSuspended, &unifiExists, &st.UnifiStatus,
-			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &problems, &snapshotAt,
+			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &st.UnifiRole, &problems, &snapshotAt,
 		); err != nil {
 			return nil, err
 		}
@@ -621,11 +621,11 @@ func scanMember(row scanner) (*domain.Member, error) {
 		m                                      domain.Member
 		wixID, googleUserID, unifiID, personal sql.NullString
 		planName                               sql.NullString
-		welcomeSent                            int
+		welcomeSent, googleFromRole            int
 		createdAt, updatedAt                   string
 	)
 	err := row.Scan(&m.ID, &wixID, &m.GoogleEmail, &googleUserID, &unifiID,
-		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &m.Role, &m.Status,
+		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &googleFromRole, &m.Status,
 		&welcomeSent, &createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -639,6 +639,7 @@ func scanMember(row scanner) (*domain.Member, error) {
 	m.PersonalEmail = personal.String
 	m.PlanName = planName.String
 	m.WelcomeSent = welcomeSent != 0
+	m.GoogleFromRole = googleFromRole != 0
 	m.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
 	m.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
 	return &m, nil

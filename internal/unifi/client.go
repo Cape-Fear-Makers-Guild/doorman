@@ -259,6 +259,38 @@ func (c *HTTPClient) ListUsers(ctx context.Context) ([]User, error) {
 	}
 }
 
+// ListUserGroups fetches every user group. The endpoint isn't paginated.
+func (c *HTTPClient) ListUserGroups(ctx context.Context) ([]UserGroup, error) {
+	var data []UserGroup
+	if err := c.do(ctx, "ListUserGroups", http.MethodGet, "/api/v1/developer/user_groups", nil, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// ListUserGroupUsers fetches every door user in one user group. The users
+// come back without credentials or policies (no pin_code, nfc_cards, or
+// access_policies), so only their ids and names are meaningful.
+func (c *HTTPClient) ListUserGroupUsers(ctx context.Context, groupID string) ([]User, error) {
+	var data []User
+	if err := c.do(ctx, "ListUserGroupUsers", http.MethodGet,
+		"/api/v1/developer/user_groups/"+groupID+"/users/all", nil, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// ListUserGroupPolicies fetches the access policies assigned to a user group
+// itself (as distinct from those assigned to its users one by one).
+func (c *HTTPClient) ListUserGroupPolicies(ctx context.Context, groupID string) ([]AccessPolicy, error) {
+	var data []AccessPolicy
+	if err := c.do(ctx, "ListUserGroupPolicies", http.MethodGet,
+		"/api/v1/developer/user_groups/"+groupID+"/access_policies", nil, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
 // IsAPIError reports whether err is a server-side UniFi APIError (as opposed to a
 // transport/connection error). Doctor treats the former as "reached the console".
 func IsAPIError(err error) bool {

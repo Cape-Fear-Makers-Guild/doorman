@@ -83,12 +83,8 @@ type memberFormView struct {
 	Editing                    bool // false = create (/members/new), true = edit (/members/{id}/edit)
 	ID                         string
 	First, Last, PersonalEmail string
-	Role                       string
-	// RoleSuggestions are the distinct roles already in use, offered as a
-	// <datalist> so the same role is spelled the same way each time.
-	RoleSuggestions       []string
-	WithGoogle, WithUnifi bool // create-only toggles; ignored when Editing
-	Error                 string
+	WithGoogle, WithUnifi      bool // create-only toggles; ignored when Editing
+	Error                      string
 }
 
 // dependentFormView is the "add family member" form's state, scoped to one
@@ -384,12 +380,17 @@ func resendWelcomeConfirm(name string) string {
 // planActionOrder fixes the display order and heading for each action type.
 var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionProvision, "Provision new member"},
+	{domain.ActionProvisionRole, "Add role member from UniFi group"},
+	{domain.ActionConvertToRole, "Convert manual member to role member"},
 	{domain.ActionReactivate, "Reactivate member"},
 	{domain.ActionCompleteUnifi, "Create missing UniFi door user"},
 	{domain.ActionAdoptUnifi, "Link existing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
 	{domain.ActionFixUnifiPolicy, "Assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "Update name from Wix"},
+	{domain.ActionCreateGoogle, "Create Google account (role)"},
+	{domain.ActionRestoreGoogle, "Reactivate Google account (role)"},
+	{domain.ActionSuspendGoogle, "Suspend Google account, keep door access (role)"},
 	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
 	{domain.ActionResendWelcome, "Resend welcome email"},
 }
@@ -478,18 +479,20 @@ func ago(t time.Time) string {
 }
 
 // planCell is the members table's Plan column as text — the Wix plan, the
-// member's operator-set role, or both ("Family · Spouse") — used as the
-// column's sort key and search text, so manual members (who have no Wix plan)
-// sort and search by role instead of all landing blank. MemberRows renders
-// the role on its own line rather than this joined string.
+// member's role from their UniFi user groups, or both ("Maker · Wired
+// Wizards Mentor") — used as the column's sort key and search text, so
+// manual members (who have no Wix plan) sort and search by role instead of
+// all landing blank. MemberRows renders the role on its own line rather than
+// this joined string.
 func planCell(v memberView) string {
+	plan, role := v.Status.WixPlanName, v.Status.UnifiRole
 	switch {
-	case v.Status.WixPlanName == "":
-		return v.Member.Role
-	case v.Member.Role == "":
-		return v.Status.WixPlanName
+	case plan == "":
+		return role
+	case role == "":
+		return plan
 	default:
-		return v.Status.WixPlanName + " · " + v.Member.Role
+		return plan + " · " + role
 	}
 }
 
@@ -499,6 +502,15 @@ func planCell(v memberView) string {
 func wixBadge(v memberView) (class, text string) {
 	if v.Member.ManagedBy == domain.ManagedByManual {
 		return "muted", "N/A (manual)"
+	}
+	if v.Member.ManagedBy == domain.ManagedByUnifi {
+		if !v.HasStatus {
+			return "muted", "unknown"
+		}
+		if !v.Status.WixEntitled {
+			return "bad", "no role"
+		}
+		return "ok", "N/A (role)"
 	}
 	if v.Member.ManagedBy == domain.ManagedByFamily {
 		if !v.HasStatus {

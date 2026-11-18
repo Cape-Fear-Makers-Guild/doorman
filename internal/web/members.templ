@@ -51,6 +51,9 @@ templ MemberRows(members []memberView, empty string) {
 				if v.Member.ManagedBy == domain.ManagedByFamily {
 					@badge("muted", "family")
 				}
+				if v.Member.ManagedBy == domain.ManagedByUnifi {
+					@badge("muted", "role")
+				}
 				if v.Member.ManagedBy == domain.ManagedByWix && v.Member.SponsorID != "" {
 					@badge("muted", "sponsor fallback")
 				}
@@ -58,11 +61,11 @@ templ MemberRows(members []memberView, empty string) {
 			<td>{ displayEmail(v.Member) }</td>
 			<td data-sort={ planCell(v) }>
 				{ v.Status.WixPlanName }
-				if v.Status.WixPlanName != "" && v.Member.Role != "" {
+				if v.Status.WixPlanName != "" && v.Status.UnifiRole != "" {
 					<br/>
-					<span class="muted">{ v.Member.Role }</span>
-				} else if v.Member.Role != "" {
-					{ v.Member.Role }
+					<span class="muted">{ v.Status.UnifiRole }</span>
+				} else if v.Status.UnifiRole != "" {
+					{ v.Status.UnifiRole }
 				}
 			</td>
 			<td>@badge(wixBadge(v))</td>

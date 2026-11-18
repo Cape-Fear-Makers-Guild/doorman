@@ -43,8 +43,9 @@ type policyFix struct {
 // ReconcileOnce to plan/apply an ActionUpdateName). unifiOK reports whether
 // unifiUsers is a successful listing of the controller; only then is a stored
 // UnifiUserID missing from it flagged stale_unifi_id (a failed listing leaves
-// unifiUsers empty, which would otherwise flag every member).
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
+// unifiUsers empty, which would otherwise flag every member). roles is this
+// pass's UniFi user groups (see LoadRoles).
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, roles Roles, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
@@ -134,7 +135,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			// entitled(family member) := entitled(sponsor); a missing or
 			// ineligible sponsor is surfaced as a problem and treated as
 			// not-entitled rather than left orphaned-active (issue #57).
-			ent := Resolve(row, look, idx, now, endingSoon)
+			ent := Resolve(row, look, idx, roles, now, endingSoon)
 			st.WixEntitled = ent.Entitled
 			if ent.SponsorMissing {
 				problems = append(problems, "sponsor_missing")
@@ -162,7 +163,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			// this member's own regardless of which side entitles — so the
 			// dashboard still shows their own (possibly lapsed) Wix history, not
 			// the sponsor's.
-			ent := Resolve(row, look, idx, now, endingSoon)
+			ent := Resolve(row, look, idx, roles, now, endingSoon)
 			st.WixEntitled = ent.Entitled
 			if ent.HasOwn {
 				matchedWixID[row.WixMemberID] = true
@@ -188,6 +189,14 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
 				problems = append(problems, "unentitled_still_active")
 			}
+		} else if row.ManagedBy == domain.ManagedByUnifi {
+			// entitled(role member) := in a role. With the groups unreadable
+			// this pass, say nothing rather than flag everyone.
+			ent := Resolve(row, look, idx, roles, now, endingSoon)
+			st.WixEntitled = ent.Entitled || ent.RoleUnknown
+			if !st.WixEntitled && row.Status == domain.StatusMemberActive {
+				problems = append(problems, "unentitled_still_active")
+			}
 		}
 
 		email := strings.ToLower(row.GoogleEmail)
@@ -198,7 +207,9 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			if row.Status == domain.StatusMemberActive && st.GoogleSuspended {
 				problems = append(problems, "google_suspended_drift")
 			}
-		} else if row.Status == domain.StatusMemberActive && e.googleOn() {
+		} else if row.Status == domain.StatusMemberActive && e.googleOn() &&
+			(row.ManagedBy != domain.ManagedByUnifi || roles.WantsGoogle(row.UnifiUserID)) {
+			// A role member only expects an account if a role of theirs gets one.
 			// With Google provisioning off, a member without an account is
 			// exactly what the loop was told to produce, not a problem.
 			problems = append(problems, "missing_google_account")
@@ -209,16 +220,19 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				matchedUnifiID[row.UnifiUserID] = true
 				st.UnifiExists = true
 				st.UnifiStatus = uu.Status
+				st.UnifiRole = roles.Display(uu.ID)
 				st.UnifiHasPIN = uu.HasPIN()
 				st.UnifiHasNFC = uu.HasNFC()
 				st.UnifiHasTouchPass = uu.HasTouchPass()
-				st.UnifiHasPolicy = e.opt.BaseAccessPolicyID == "" || uu.HasPolicy(e.opt.BaseAccessPolicyID)
+				// A role's group carries the base policy for its members.
+				inRole := roles.Has(uu.ID)
+				st.UnifiHasPolicy = e.opt.BaseAccessPolicyID == "" || inRole || uu.HasPolicy(e.opt.BaseAccessPolicyID)
 				// Repair a missing base policy only for a member meant to have door
 				// access; an unentitled active row is about to be suspended, so
 				// don't fix what is being revoked. A deactivated user is handled by
 				// the drift fix first.
 				if e.opt.BaseAccessPolicyID != "" && row.Status == domain.StatusMemberActive &&
-					uu.Status == unifi.StatusActive && !uu.HasPolicy(e.opt.BaseAccessPolicyID) &&
+					uu.Status == unifi.StatusActive && !st.UnifiHasPolicy &&
 					(st.WixEntitled || row.ManagedBy == domain.ManagedByManual) {
 					policyFixes = append(policyFixes, policyFix{row: row, user: uu})
 				}
@@ -228,11 +242,17 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 					// automatically; an unentitled active row is a separate
 					// problem (unentitled_still_active) that the deprovision
 					// step corrects on its own, deactivating UniFi to match.
-					if st.WixEntitled {
+					// A role member counts as entitled while the groups are
+					// unreadable only so it isn't flagged; that's no basis
+					// for reactivating anything.
+					if st.WixEntitled && (row.ManagedBy != domain.ManagedByUnifi || roles.OK) {
 						driftFixes = append(driftFixes, row)
 					}
 				}
 				for _, p := range unifiProblems[uu.ID] {
+					if p == audit.MissingPolicy && inRole {
+						continue
+					}
 					problems = append(problems, p.Code())
 				}
 			} else if unifiOK {

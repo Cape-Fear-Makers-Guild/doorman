@@ -111,7 +111,7 @@ func ProvisionDependent(opt DependentOptions) Op {
 		}}
 }
 
-// UpdateManual edits a manual/family member's name/personal email/role (see
+// UpdateManual edits a manual/family member's name/personal email (see
 // Engine.UpdateManual).
 func UpdateManual(id string, opt ManualUpdateOptions) Op {
 	args := UpdateManualArgs{ID: id, Opt: opt}

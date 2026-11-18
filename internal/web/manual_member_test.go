@@ -95,7 +95,7 @@ func TestHandleCreateManualMember_Success(t *testing.T) {
 	ts, st := newTestServerWith(t, fr)
 
 	req, _ := http.NewRequest("POST", ts.URL+"/members/new", strings.NewReader(url.Values{
-		"first": {"Jane"}, "last": {"Doe"}, "personal_email": {"jane@personal.com"}, "role": {" Intern "},
+		"first": {"Jane"}, "last": {"Doe"}, "personal_email": {"jane@personal.com"},
 		"with_google": {"on"}, "with_unifi": {"on"},
 	}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -117,7 +117,7 @@ func TestHandleCreateManualMember_Success(t *testing.T) {
 		t.Fatalf("createCalls = %d, want 1", len(calls))
 	}
 	got := calls[0]
-	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || got.Role != "Intern" || !got.WithGoogle || !got.WithUnifi {
+	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || !got.WithGoogle || !got.WithUnifi {
 		t.Errorf("CreateManualMember called with %+v", got)
 	}
 	assertOneAudit(t, st, "member.create", "new-member-id", "admin")
@@ -173,13 +173,13 @@ func TestHandleUpdateManualMember_Success(t *testing.T) {
 	m := seedManualMember(t, st, domain.StatusMemberActive)
 
 	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/edit", url.Values{
-		"first": {"Janet"}, "last": {"Doerson"}, "personal_email": {"janet@personal.com"}, "role": {"Wired Wizard mentor"},
+		"first": {"Janet"}, "last": {"Doerson"}, "personal_email": {"janet@personal.com"},
 	})
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	calls := fr.updateCalls()
-	if len(calls) != 1 || calls[0].ID != m.ID || calls[0].Opt.First != "Janet" || calls[0].Opt.Role != "Wired Wizard mentor" {
+	if len(calls) != 1 || calls[0].ID != m.ID || calls[0].Opt.First != "Janet" {
 		t.Errorf("updateCalls = %+v", calls)
 	}
 	assertOneAudit(t, st, "member.edit", m.ID, "admin")
@@ -609,79 +609,5 @@ func TestMemberPage_FamilyMemberNeverShowsDependents(t *testing.T) {
 	}
 	if strings.Contains(body, ">Dependents<") {
 		t.Error("a family-managed member's own page should never show a Dependents section")
-	}
-}
-
-func TestHandleEditMemberForm_PrefillsRoleAndSuggestsExisting(t *testing.T) {
-	fr := &fakeReconciler{}
-	ts, st := newTestServerWith(t, fr)
-	m := seedManualMember(t, st, domain.StatusMemberActive)
-	m.Role = "Intern"
-	if err := st.Upsert(context.Background(), m); err != nil {
-		t.Fatal(err)
-	}
-	other := &domain.Member{
-		GoogleEmail: "bwiz@cfmakers.com", FirstName: "Bo", LastName: "Wiz", Role: "Wired Wizard mentor",
-		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
-	}
-	if err := st.Upsert(context.Background(), other); err != nil {
-		t.Fatal(err)
-	}
-
-	status, body := getBody(t, ts.URL, "/members/"+m.ID+"/edit")
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", status)
-	}
-	for _, want := range []string{
-		`name="role" value="Intern"`,
-		`<option value="Intern">`,
-		`<option value="Wired Wizard mentor">`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("edit form missing %q", want)
-		}
-	}
-}
-
-func TestRoleSuggestions_DistinctCaseInsensitiveSorted(t *testing.T) {
-	got := roleSuggestions([]*domain.Member{
-		{Role: "mentor"}, {Role: ""}, {Role: "Intern"}, {Role: "intern"}, {Role: "Board"},
-	})
-	want := []string{"Board", "Intern", "mentor"}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("roleSuggestions = %v, want %v", got, want)
-	}
-}
-
-func TestMemberRows_ShowAndSearchRole(t *testing.T) {
-	ts, st := newTestServerWith(t, &fakeReconciler{})
-	m := seedManualMember(t, st, domain.StatusMemberActive)
-	m.Role = "Wired Wizard mentor"
-	if err := st.Upsert(context.Background(), m); err != nil {
-		t.Fatal(err)
-	}
-	seedWixMember(t, st)
-
-	_, body := getBody(t, ts.URL, "/members")
-	if !strings.Contains(body, `data-sort="Wired Wizard mentor"`) {
-		t.Errorf("members table should show the role in the Plan column")
-	}
-	_, rows := getBody(t, ts.URL, "/members/rows?q=wizard")
-	if !strings.Contains(rows, "Jane") || strings.Contains(rows, "Wanda") {
-		t.Errorf("search by role should match only Jane; got %s", rows)
-	}
-}
-
-func TestPlanCell(t *testing.T) {
-	for _, tc := range []struct{ plan, role, want string }{
-		{"", "", ""},
-		{"", "Intern", "Intern"},
-		{"Family", "", "Family"},
-		{"Family", "Spouse", "Family · Spouse"},
-	} {
-		v := memberView{Member: &domain.Member{Role: tc.role}, Status: domain.MemberStatus{WixPlanName: tc.plan}}
-		if got := planCell(v); got != tc.want {
-			t.Errorf("planCell(%q, %q) = %q, want %q", tc.plan, tc.role, got, tc.want)
-		}
 	}
 }

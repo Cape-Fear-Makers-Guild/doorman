@@ -216,15 +216,13 @@ func seed(dbPath, fixturePath string) error {
 		})
 	}
 
-	// One manual member with a gap, to show the "manual" badge + missing_unifi_account,
-	// and a role in the Plan column.
+	// One manual member with a gap, to show the "manual" badge + missing_unifi_account.
 	manual := &domain.Member{
 		GoogleEmail:   "priya.shah@" + orgDomain,
 		GoogleUserID:  "gid-priya",
 		FirstName:     "Priya",
 		LastName:      "Shah",
 		PersonalEmail: "priya.shah@gmail.com",
-		Role:          "Wired Wizard mentor",
 		ManagedBy:     domain.ManagedByManual,
 		Status:        domain.StatusMemberActive,
 		WelcomeSent:   true,
@@ -239,27 +237,43 @@ func seed(dbPath, fixturePath string) error {
 		SnapshotAt:   now,
 	})
 
-	// A healthy manual member with a different role, so the members table
-	// shows roles grouping manual members rather than one undifferentiated lump.
-	intern := &domain.Member{
-		GoogleEmail:   "tbaker@" + orgDomain,
-		GoogleUserID:  "gid-theo",
-		UnifiUserID:   "uid-theo",
-		FirstName:     "Theo",
-		LastName:      "Baker",
-		PersonalEmail: "theo.baker@gmail.com",
-		Role:          "Intern",
-		ManagedBy:     domain.ManagedByManual,
-		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
+	// Role members: door users in a UniFi user group carrying the base policy,
+	// added by the sync pass. Theo's Intern role gets a Google account; Sammy's
+	// mentor role is door-only. Nora left her group, so the next pass will
+	// suspend her (the "no role" Wix badge + unentitled_still_active).
+	for _, r := range []struct {
+		first, last, user, role string
+		google                  bool
+	}{
+		{"Theo", "Baker", "tbaker", "Intern", true},
+		{"Sammy", "Lin", "slin", "Wired Wizards Mentor", false},
+		{"Nora", "Quist", "nquist", "", false},
+	} {
+		m := &domain.Member{
+			UnifiUserID:    "uid-" + r.user,
+			FirstName:      r.first,
+			LastName:       r.last,
+			PersonalEmail:  strings.ToLower(r.first+"."+r.last) + "@gmail.com",
+			ManagedBy:      domain.ManagedByUnifi,
+			Status:         domain.StatusMemberActive,
+			WelcomeSent:    true,
+			GoogleFromRole: r.google,
+		}
+		if r.google {
+			m.GoogleEmail, m.GoogleUserID = r.user+"@"+orgDomain, "gid-"+r.user
+		}
+		if err := st.Upsert(ctx, m); err != nil {
+			return fmt.Errorf("upsert role member %s: %w", r.user, err)
+		}
+		ms := domain.MemberStatus{
+			MemberID: m.ID, GoogleExists: r.google, UnifiExists: true, UnifiStatus: "ACTIVE",
+			UnifiRole: r.role, WixEntitled: r.role != "", UnifiHasNFC: true, UnifiHasPolicy: r.role != "", SnapshotAt: now,
+		}
+		if r.role == "" {
+			ms.Problems = []string{"unentitled_still_active"}
+		}
+		statuses = append(statuses, ms)
 	}
-	if err := st.Upsert(ctx, intern); err != nil {
-		return fmt.Errorf("upsert intern member: %w", err)
-	}
-	statuses = append(statuses, domain.MemberStatus{
-		MemberID: intern.ID, GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE",
-		UnifiHasNFC: true, UnifiHasPolicy: true, SnapshotAt: now,
-	})
 
 	// A member whose stored UniFi id isn't on the controller (e.g. after the move
 	// to a new controller, which assigns new ids) — shows stale_unifi_id.
@@ -478,7 +492,7 @@ func seed(dbPath, fixturePath string) error {
 	if err := addDependent(&domain.Member{
 		SponsorID: aliceNguyenID, GoogleEmail: "mnguyen@" + orgDomain, GoogleUserID: "gid-milo",
 		UnifiUserID: "uid-milo", FirstName: "Milo", LastName: "Nguyen", PersonalEmail: "milo.nguyen@gmail.com",
-		Role: "Kid", ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
+		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
 	}, domain.MemberStatus{
 		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
 		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true, UnifiHasPolicy: true,

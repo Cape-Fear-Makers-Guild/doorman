@@ -59,6 +59,7 @@ const (
 	staleAfterNextPass                        // active, own Wix plan: next sync pass gives a door user
 	staleAfterManual                          // active manual: Deprovision + Reactivate to get one
 	staleAfterLink                            // active dependent or sponsor fallback: link on Links page
+	staleAfterRole                            // active role member: no door user, so no role; suspended next pass
 )
 
 func staleAfterFor(m *domain.Member) staleAfter {
@@ -71,6 +72,8 @@ func staleAfterFor(m *domain.Member) staleAfter {
 		return staleAfterNextPass
 	case m.ManagedBy == domain.ManagedByManual:
 		return staleAfterManual
+	case m.ManagedBy == domain.ManagedByUnifi:
+		return staleAfterRole
 	default:
 		return staleAfterLink
 	}
@@ -97,6 +100,9 @@ func clearStaleUnifiConfirm(v memberView) string {
 		return head + "On the next sync pass, " + adopt + "."
 	case staleAfterManual:
 		return head + "They'll show as missing a UniFi account. To give them one, Deprovision and then Reactivate them."
+	case staleAfterRole:
+		return head + "Their role came from that door user, so the next sync pass suspends them. If they're still " +
+			"in a role group under a new door user, the pass adds that door user as a new role member."
 	default:
 		return head + "They'll show as missing a UniFi account; link their door user on the Links page."
 	}
@@ -125,6 +131,8 @@ func clearAllStaleUnifiConfirm(members []*domain.Member) string {
 		"active family or sponsor-fallback: shown as missing a UniFi account until linked on the Links page.")
 	line(counts[staleAfterManual],
 		"active manual: shown as missing a UniFi account; Deprovision and Reactivate to give them one.")
+	line(counts[staleAfterRole],
+		"active role members: suspended by the next sync pass, since their role came from that door user.")
 	return b.String()
 }
 

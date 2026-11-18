@@ -31,6 +31,12 @@ type Config struct {
 	UnifiBearerToken        string
 	UnifiBaseAccessPolicyID string
 	UnifiTLSInsecure        bool
+	// UnifiGoogleRoles names the roles (UniFi user groups carrying the base
+	// access policy) whose members also get a Google Workspace account; members
+	// of any other role get door access only. Env UNIFI_GOOGLE_ROLES, a
+	// comma-separated list of group names, matched case-insensitively. Empty
+	// (the default) means no role member gets Google.
+	UnifiGoogleRoles []string
 	// GoogleProvisioning gates whether the reconcile loop touches Google
 	// Workspace accounts at all: creating one for a new member, suspending it on
 	// lapse, reactivating it on renewal, and resetting its password for a welcome
@@ -246,6 +252,12 @@ func loadRaw() (*Config, []string) {
 		DiscordBotToken:         os.Getenv("DISCORD_BOT_TOKEN"),
 		DiscordGuildID:          os.Getenv("DISCORD_GUILD_ID"),
 		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
+	}
+
+	for _, r := range strings.Split(os.Getenv("UNIFI_GOOGLE_ROLES"), ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			c.UnifiGoogleRoles = append(c.UnifiGoogleRoles, r)
+		}
 	}
 
 	var problems []string

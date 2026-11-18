@@ -21,8 +21,8 @@ templ (s *Server) MemberPage(v memberView) {
 			<tr><th>Google email</th><td>{ v.Member.GoogleEmail }</td></tr>
 			<tr><th>Personal email</th><td>{ v.Member.PersonalEmail }</td></tr>
 			<tr><th>Plan</th><td>{ v.Status.WixPlanName }</td></tr>
-			if v.Member.Role != "" || v.Member.ManagedBy != domain.ManagedByWix {
-				<tr><th>Role</th><td>{ v.Member.Role }</td></tr>
+			if v.Status.UnifiRole != "" {
+				<tr><th>Role</th><td>{ v.Status.UnifiRole }</td></tr>
 			}
 			if v.Member.SponsorID != "" {
 				<tr>

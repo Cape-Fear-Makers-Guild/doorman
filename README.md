@@ -56,10 +56,33 @@ and **never persisted**.
 
 **Manual members** (created via the web dashboard) are flagged `managed_by=manual`
 and are structurally excluded from the deprovision diff — they are never
-auto-suspended. Manual and family members can carry an optional free-text
-**role** (e.g. "Intern", "Wired Wizard mentor"), shown in the members table's
-Plan column so they can be told apart and grouped; it's display-only and no
-sync pass reads it.
+auto-suspended.
+
+**Roles** come from UniFi Access **user groups**, and a group that carries the
+base access policy (`UNIFI_BASE_ACCESS_POLICY_ID`) entitles its members just as
+an active Wix subscription does:
+
+- **Role members** (`managed_by=unifi`) are created automatically: each sync
+  pass adds a member for every door user in a role group that doorman has no
+  record of, linked to that door user (doorman never creates a door user for
+  them). A manual member in a role group is converted to a role member.
+- **Leaving every role group suspends them** on the next sync pass (door user
+  deactivated, Google suspended), unless a Wix subscription still covers them.
+  These count toward the mass-suspension guard. To revoke a role member's
+  access, remove them from the group; deactivating their door user in the
+  console is undone by the next pass, since they're still entitled.
+- **Google is per role:** only roles listed in `UNIFI_GOOGLE_ROLES`
+  (comma-separated, e.g. `Intern`) get a Google account and welcome email;
+  every other role (e.g. "Wired Wizards Mentor") is door-only. A role member
+  who drops out of every listed role has the Google account suspended but
+  keeps door access. A member converted from manual keeps any Google account
+  they already had.
+- If the user groups can't be read, no role member is created or converted
+  and no suspension a role might have prevented is applied that pass.
+
+The dashboard shows a member's groups (roles and any plain groups) in the
+members table's Plan column and on their detail page, and role members carry a
+"role" badge.
 
 **Family-plan dependents** (`managed_by=family`) ride on another member's
 entitlement instead of having a Wix order of their own — see
@@ -172,7 +195,7 @@ A member's detail page carries the write actions that used to be the
 and re-send the welcome message) works for any member — manual or Wix-managed —
 and shows only once a Google account exists; resetting a password and
 re-sending an email doesn't touch status or the entitlement diff, so it's safe
-regardless of how the member is managed. **Edit** (name/personal email/role),
+regardless of how the member is managed. **Edit** (name/personal email),
 **Deprovision**/**Reactivate** (hand-suspend or restore Google + UniFi access,
 bypassing the entitlement diff), and **Delete** (remove the row without
 touching Google/UniFi) are manual-member-only (`managed_by=manual`, created via
@@ -511,6 +534,7 @@ All config comes from the environment; required values are validated at startup.
 | `UNIFI_BASE_URL` | ✅ | `https://<console-ip>:12445` |
 | `UNIFI_BEARER_TOKEN` | ✅ | UniFi Access API token |
 | `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create. Validated against the controller at startup and every pass: sync mode refuses to start on an invalid id, and while it is invalid no door users are created or repaired |
+| `UNIFI_GOOGLE_ROLES` | – | comma-separated role names (UniFi user groups carrying the base policy) whose role members also get a Google account, e.g. `Intern`; case-insensitive. Default empty: every role is door-only. See [Roles](#how-it-works). |
 | `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
 | `UNIFI_CONSOLE_URL` | – | the human-facing UniFi Access console, e.g. `https://unifi.ui.com/consoles/<console-id>` — distinct from `UNIFI_BASE_URL`'s API endpoint. Powers the member detail page's "open in UniFi Access" link; omitted entirely if unset. |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |

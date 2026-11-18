@@ -114,6 +114,7 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		MaxSuspendPerPass:    a.cfg.MaxSuspendPerPass,
 		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
 		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
+		GoogleRoles:          a.cfg.UnifiGoogleRoles,
 	})
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 

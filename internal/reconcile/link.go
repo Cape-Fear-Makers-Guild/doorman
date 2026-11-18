@@ -144,7 +144,7 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	// The dependent has no order of its own yet (this is a brand-new family
 	// row); its entitlement is purely the sponsor's.
 	ent := Resolve(&domain.Member{SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily},
-		LookupOne(sponsor), IndexOrders(orders, e.opt.Now()), e.opt.Now(), 0)
+		LookupOne(sponsor), IndexOrders(orders, e.opt.Now()), Roles{}, e.opt.Now(), 0)
 	status := domain.StatusMemberSuspended
 	if ent.Entitled {
 		status = domain.StatusMemberActive
@@ -236,7 +236,7 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 	// Resolve needs SponsorID to consider the sponsor side at all.
 	prospective := *row
 	prospective.SponsorID = sponsorID
-	ent := Resolve(&prospective, LookupOne(sponsor), IndexOrders(orders, now), now, 0)
+	ent := Resolve(&prospective, LookupOne(sponsor), IndexOrders(orders, now), Roles{}, now, 0)
 	status := domain.StatusMemberSuspended
 	if ent.Entitled {
 		status = domain.StatusMemberActive

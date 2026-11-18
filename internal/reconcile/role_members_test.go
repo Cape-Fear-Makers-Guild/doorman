@@ -1,0 +1,366 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package reconcile
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/unifi"
+)
+
+// Role fixtures: "Wired Wizards Mentor" and "Intern" carry the base policy
+// (so they're roles); "Book club" doesn't (display only). Intern is the one
+// role listed in GoogleRoles.
+const (
+	gMentor = "g-mentor"
+	gIntern = "g-intern"
+	gClub   = "g-club"
+)
+
+func roleGroups(mentors, interns, club []string) []fakeGroup {
+	return []fakeGroup{
+		{unifi.UserGroup{ID: gMentor, Name: "Wired Wizards Mentor"}, mentors, []string{"policy-base"}},
+		{unifi.UserGroup{ID: gIntern, Name: "Intern"}, interns, []string{"other-policy", "policy-base"}},
+		{unifi.UserGroup{ID: gClub, Name: "Book club"}, club, []string{"other-policy"}},
+	}
+}
+
+func newRoleEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store.Store) *Engine {
+	return New(w, d, m, door, st, discardLogger(), Options{
+		WorkspaceDomain:    "cfmakers.com",
+		BaseAccessPolicyID: "policy-base",
+		GoogleRoles:        []string{"intern"}, // case-insensitive match
+		Now:                func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
+	})
+}
+
+// someOrders keeps the suspend guard's "Wix returned no orders" check from
+// withholding every suspension in tests that aren't about Wix at all. The
+// order has ended, so it provisions no one.
+func someOrders() *fakeWix {
+	return &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-other", PlanName: "Maker"}}}
+}
+
+func memberByUnifi(t *testing.T, st store.Store, uid string) *domain.Member {
+	t.Helper()
+	all, err := st.ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		if m.UnifiUserID == uid {
+			return m
+		}
+	}
+	return nil
+}
+
+func planTypes(t *testing.T, st store.Store) []string {
+	t.Helper()
+	runs, err := st.ListReconcileRuns(context.Background(), 1)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("no run recorded: %v", err)
+	}
+	actions, err := st.ListPlanActions(context.Background(), runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, a := range actions {
+		out = append(out, a.Type)
+	}
+	return out
+}
+
+// TestRoles_ProvisionsRoleMembers: a door user in a role with no row gets a
+// role member linked to it; a mentor gets door access only, an intern also a
+// Google account and the welcome email; someone only in a group without the
+// base policy gets nothing.
+func TestRoles_ProvisionsRoleMembers(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	dir, mail := newFakeDir(), &fakeMail{}
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{
+			{ID: "u-mason", FirstName: "Mason", LastName: "Wahlers", Email: "mason@gmail.com", Status: unifi.StatusActive, PINCode: []byte(`{"token":"x"}`)},
+			{ID: "u-ivy", FirstName: "Ivy", LastName: "Intern", Email: "ivy@gmail.com", Status: unifi.StatusActive},
+			{ID: "u-reader", FirstName: "Rea", LastName: "Der", Email: "rea@gmail.com", Status: unifi.StatusActive},
+		},
+		groups: roleGroups([]string{"u-mason"}, []string{"u-ivy"}, []string{"u-reader"}),
+	}
+	eng := newRoleEngine(someOrders(), dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	mason := memberByUnifi(t, st, "u-mason")
+	if mason == nil || mason.ManagedBy != domain.ManagedByUnifi || mason.Status != domain.StatusMemberActive ||
+		mason.PersonalEmail != "mason@gmail.com" || mason.FirstName != "Mason" {
+		t.Fatalf("mason = %+v, want an active role member linked to u-mason", mason)
+	}
+	if mason.GoogleEmail != "" {
+		t.Errorf("mentor got a Google account %q; mentors are door-only", mason.GoogleEmail)
+	}
+	ivy := memberByUnifi(t, st, "u-ivy")
+	if ivy == nil || ivy.GoogleEmail != "iintern@cfmakers.com" || !ivy.GoogleFromRole || !ivy.WelcomeSent {
+		t.Fatalf("ivy = %+v, want a Google account held by the Intern role, welcomed", ivy)
+	}
+	if !slices.Equal(mail.sent, []string{"ivy@gmail.com"}) {
+		t.Errorf("welcome emails = %v, want only ivy's", mail.sent)
+	}
+	if memberByUnifi(t, st, "u-reader") != nil {
+		t.Error("a group without the base policy isn't a role, but its member got a row")
+	}
+	if len(door.created) != 0 {
+		t.Errorf("created door users %v; role members always link the existing one", door.created)
+	}
+
+	// Second pass: nothing new to do.
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := planTypes(t, st); len(got) != 0 {
+		t.Errorf("second pass planned %v, want nothing", got)
+	}
+	statuses, _ := st.ListMemberStatus(ctx)
+	if got := statuses[mason.ID]; len(got.Problems) != 0 || !got.WixEntitled || !got.UnifiHasPolicy || got.UnifiRole != "Wired Wizards Mentor" {
+		t.Errorf("mason status = %+v; want entitled, policy via the group, no problems", got)
+	}
+}
+
+// TestRoles_LeavingRoleSuspends: a role member in no role any more is
+// suspended across Google and UniFi; rejoining reactivates them.
+func TestRoles_LeavingRoleSuspends(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	row := &domain.Member{UnifiUserID: "u-mason", GoogleEmail: "mwahlers@cfmakers.com", GoogleFromRole: true,
+		FirstName: "Mason", ManagedBy: domain.ManagedByUnifi, Status: domain.StatusMemberActive, WelcomeSent: true}
+	if err := st.Upsert(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	dir := newFakeDir()
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}},
+		groups:     roleGroups(nil, nil, []string{"u-mason"}), // only in the non-role group
+	}
+	eng := newRoleEngine(someOrders(), dir, &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberSuspended {
+		t.Fatalf("status = %q, want suspended after leaving every role", got.Status)
+	}
+	if !slices.Equal(door.deactivated, []string{"u-mason"}) || !slices.Equal(dir.suspended, []string{"mwahlers@cfmakers.com"}) {
+		t.Errorf("deactivated %v, suspended %v; want door user and Google account", door.deactivated, dir.suspended)
+	}
+
+	door.groups = roleGroups([]string{"u-mason"}, nil, nil)
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive {
+		t.Fatalf("status = %q, want active again after rejoining a role", got.Status)
+	}
+	if !slices.Equal(door.reactivated, []string{"u-mason"}) || !slices.Equal(dir.reactivd, []string{"mwahlers@cfmakers.com"}) {
+		t.Errorf("reactivated door %v, google %v", door.reactivated, dir.reactivd)
+	}
+}
+
+// TestRoles_UnreadableGroupsWithholdSuspension: if the groups can't be read,
+// role members aren't suspended (nor anyone a role might cover), and no role
+// member is created.
+func TestRoles_UnreadableGroupsWithholdSuspension(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	row := &domain.Member{UnifiUserID: "u-mason", FirstName: "Mason", ManagedBy: domain.ManagedByUnifi,
+		Status: domain.StatusMemberActive, WelcomeSent: true}
+	if err := st.Upsert(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}, {ID: "u-new", Status: unifi.StatusActive}},
+		groups:     roleGroups([]string{"u-mason", "u-new"}, nil, nil),
+		groupsErr:  &unifi.APIError{Op: "ListUserGroups", Status: 403},
+	}
+	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Errors == 0 {
+		t.Error("an unreadable group listing should be counted as an error")
+	}
+	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.deactivated) != 0 {
+		t.Errorf("status = %q, deactivated %v; want no suspension while roles are unknown", got.Status, door.deactivated)
+	}
+	if memberByUnifi(t, st, "u-new") != nil {
+		t.Error("created a role member while the groups were unreadable")
+	}
+	statuses, _ := st.ListMemberStatus(ctx)
+	if p := statuses[row.ID].Problems; slices.Contains(p, "unentitled_still_active") {
+		t.Errorf("problems = %v; shouldn't flag a role member as unentitled when roles are unknown", p)
+	}
+}
+
+// TestRoles_ConvertsManualMembers: a manual member in a role becomes a role
+// member. Its Google account counts as held by the role only if one of its
+// roles gets Google, so a mentor's pre-existing account is never suspended.
+func TestRoles_ConvertsManualMembers(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	mentor := &domain.Member{UnifiUserID: "u-sam", GoogleEmail: "svarga@cfmakers.com", FirstName: "Sammy",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true}
+	intern := &domain.Member{UnifiUserID: "u-theo", GoogleEmail: "tbaker@cfmakers.com", FirstName: "Theo",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true}
+	plain := &domain.Member{UnifiUserID: "u-pat", FirstName: "Pat",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true}
+	for _, m := range []*domain.Member{mentor, intern, plain} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := newFakeDir()
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{
+			{ID: "u-sam", Status: unifi.StatusActive}, {ID: "u-theo", Status: unifi.StatusActive}, {ID: "u-pat", Status: unifi.StatusActive},
+		},
+		groups: roleGroups([]string{"u-sam"}, []string{"u-theo"}, nil),
+	}
+	eng := newRoleEngine(someOrders(), dir, &fakeMail{}, door, st)
+
+	for range 2 { // second pass: the converted rows take part in the cascade
+		if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		m          *domain.Member
+		managedBy  string
+		fromRole   bool
+		descriptor string
+	}{
+		{mentor, domain.ManagedByUnifi, false, "mentor"},
+		{intern, domain.ManagedByUnifi, true, "intern"},
+		{plain, domain.ManagedByManual, false, "manual member in no role"},
+	} {
+		got, _ := st.GetByID(ctx, c.m.ID)
+		if got.ManagedBy != c.managedBy || got.GoogleFromRole != c.fromRole || got.Status != domain.StatusMemberActive {
+			t.Errorf("%s = managed_by %q, google_from_role %v, status %q; want %q, %v, active",
+				c.descriptor, got.ManagedBy, got.GoogleFromRole, got.Status, c.managedBy, c.fromRole)
+		}
+	}
+	if len(dir.suspended) != 0 || len(dir.created) != 0 {
+		t.Errorf("google suspended %v, created %v; conversion leaves accounts as they are", dir.suspended, dir.created)
+	}
+}
+
+// TestRoles_GoogleFollowsGoogleRoles: dropping from Intern to Mentor-only
+// suspends the Google account the Intern role was holding open but keeps
+// door access; going back to Intern reactivates it; a mentor who becomes an
+// intern with no account gets one.
+func TestRoles_GoogleFollowsGoogleRoles(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	ivy := &domain.Member{UnifiUserID: "u-ivy", GoogleEmail: "iintern@cfmakers.com", GoogleFromRole: true, FirstName: "Ivy",
+		LastName: "Intern", PersonalEmail: "ivy@gmail.com", ManagedBy: domain.ManagedByUnifi, Status: domain.StatusMemberActive, WelcomeSent: true}
+	mo := &domain.Member{UnifiUserID: "u-mo", FirstName: "Mo", LastName: "Mentor", PersonalEmail: "mo@gmail.com",
+		ManagedBy: domain.ManagedByUnifi, Status: domain.StatusMemberActive, WelcomeSent: true}
+	for _, m := range []*domain.Member{ivy, mo} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, mail := newFakeDir(), &fakeMail{}
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{{ID: "u-ivy", Status: unifi.StatusActive}, {ID: "u-mo", Status: unifi.StatusActive}},
+		groups:     roleGroups([]string{"u-ivy"}, []string{"u-mo"}, nil), // Ivy → mentor; Mo → intern
+	}
+	eng := newRoleEngine(someOrders(), dir, mail, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	gotIvy, _ := st.GetByID(ctx, ivy.ID)
+	if gotIvy.Status != domain.StatusMemberActive || gotIvy.GoogleFromRole || !slices.Equal(dir.suspended, []string{"iintern@cfmakers.com"}) {
+		t.Errorf("ivy = status %q google_from_role %v, google suspended %v; want active, false, her account",
+			gotIvy.Status, gotIvy.GoogleFromRole, dir.suspended)
+	}
+	if len(door.deactivated) != 0 {
+		t.Errorf("deactivated door users %v; a Google-only change keeps door access", door.deactivated)
+	}
+	gotMo, _ := st.GetByID(ctx, mo.ID)
+	if gotMo.GoogleEmail != "mmentor@cfmakers.com" || !gotMo.GoogleFromRole || !slices.Equal(mail.sent, []string{"mo@gmail.com"}) {
+		t.Errorf("mo = google %q from_role %v, welcomes %v; want a new account and welcome", gotMo.GoogleEmail, gotMo.GoogleFromRole, mail.sent)
+	}
+
+	door.groups = roleGroups(nil, []string{"u-ivy", "u-mo"}, nil) // Ivy back to intern
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	gotIvy, _ = st.GetByID(ctx, ivy.ID)
+	if !gotIvy.GoogleFromRole || !slices.Equal(dir.reactivd, []string{"iintern@cfmakers.com"}) {
+		t.Errorf("ivy google_from_role %v, google reactivated %v; want her account back", gotIvy.GoogleFromRole, dir.reactivd)
+	}
+}
+
+// TestRoles_LapsedWixMemberInRoleStaysEntitled: a role entitles a Wix member
+// whose subscription has lapsed, so they aren't suspended.
+func TestRoles_LapsedWixMemberInRoleStaysEntitled(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	row := &domain.Member{WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "u-jane", FirstName: "Jane",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true}
+	if err := st.Upsert(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	w := someOrders()
+	w.orders = append(w.orders, domain.Order{ID: "o2", Status: domain.StatusEnded, BuyerMemberID: "wix-1", PlanName: "Maker"})
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{{ID: "u-jane", Status: unifi.StatusActive}},
+		groups:     roleGroups([]string{"u-jane"}, nil, nil),
+	}
+	eng := newRoleEngine(w, newFakeDir(), &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || got.ManagedBy != domain.ManagedByWix {
+		t.Errorf("jane = %q/%q; want still active and Wix-managed", got.Status, got.ManagedBy)
+	}
+	if len(door.deactivated) != 0 {
+		t.Errorf("deactivated %v; the role entitles her", door.deactivated)
+	}
+}
+
+// TestRoles_MatchingEmailIsNotDuplicated: a role door user whose email
+// belongs to an existing, unlinked member doesn't get a second row.
+func TestRoles_MatchingEmailIsNotDuplicated(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	row := &domain.Member{PersonalEmail: "Mare@Example.com", FirstName: "Mare", ManagedBy: domain.ManagedByManual,
+		Status: domain.StatusMemberActive, WelcomeSent: true}
+	if err := st.Upsert(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	door := &fakeDoor{
+		unifiUsers: []unifi.User{{ID: "u-mare", FirstName: "Mare", Email: "mare@example.com", Status: unifi.StatusActive}},
+		groups:     roleGroups([]string{"u-mare"}, nil, nil),
+	}
+	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(planTypes(t, st), domain.ActionProvisionRole) {
+		t.Error("planned a new role member for a door user an existing member matches by email")
+	}
+}

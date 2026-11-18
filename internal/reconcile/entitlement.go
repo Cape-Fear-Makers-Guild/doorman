@@ -156,22 +156,31 @@ const (
 	SourceNone    = "none"
 	SourceOwn     = "own"
 	SourceSponsor = "sponsor"
+	SourceRole    = "role"
 )
 
 // Entitlement is the resolved verdict for one member row, plus everything a
 // caller needs to display or act on it — the executable form of the
 // invariant documented on domain.Member.SponsorID:
 //
-//	entitled(member) := entitled(own orders) OR entitled(sponsor)
+//	entitled(member) := entitled(own orders) OR entitled(sponsor) OR in a role
 //
-// where the sponsor must satisfy domain.CanSponsor. Resolve is pure: it takes
+// where the sponsor must satisfy domain.CanSponsor, and a role is a UniFi
+// user group carrying the base access policy (see Roles). Resolve is pure: it takes
 // a clock and a sponsor lookup as arguments instead of reaching for a store or
 // a wall clock itself, so every caller — the reconcile pass, the dashboard
 // snapshot, and the link/provision paths — can compute the same answer from
 // whatever shape of data it already has in hand.
 type Entitlement struct {
 	Entitled bool
-	Source   string // SourceNone | SourceOwn | SourceSponsor
+	Source   string // SourceNone | SourceOwn | SourceSponsor | SourceRole
+
+	// Roles are the roles row's door user is in (see Roles.Names); any one
+	// entitles it. RoleUnknown is true when the pass couldn't read the UniFi
+	// user groups and row has a door user that might be in one — so a
+	// not-entitled verdict can't be trusted to suspend on.
+	Roles       []string
+	RoleUnknown bool
 
 	Own    BuyerOrder // this member's own Wix order, if it has one
 	HasOwn bool
@@ -192,10 +201,11 @@ type Entitlement struct {
 	EndingSoon bool
 }
 
-// Resolve computes row's Entitlement against idx (this pass's Wix orders) and
-// look (how to find row's sponsor, if it has one). endingSoon is the
+// Resolve computes row's Entitlement against idx (this pass's Wix orders),
+// look (how to find row's sponsor, if it has one), and roles (this pass's
+// UniFi user groups; the zero Roles where they don't matter). endingSoon is the
 // dashboard's configured window (Options.EndingSoonDays).
-func Resolve(row *domain.Member, look SponsorLookup, idx Orders, now time.Time, endingSoon time.Duration) Entitlement {
+func Resolve(row *domain.Member, look SponsorLookup, idx Orders, roles Roles, now time.Time, endingSoon time.Duration) Entitlement {
 	var ent Entitlement
 
 	// Own: a family dependent has no order of its own by construction; a
@@ -220,12 +230,20 @@ func Resolve(row *domain.Member, look SponsorLookup, idx Orders, now time.Time, 
 		}
 	}
 
-	ent.Entitled = ownEntitled || sponsorEntitled
+	if row.UnifiUserID != "" {
+		ent.Roles = roles.Names(row.UnifiUserID)
+		ent.RoleUnknown = !roles.OK
+	}
+	roleEntitled := len(ent.Roles) > 0
+
+	ent.Entitled = ownEntitled || sponsorEntitled || roleEntitled
 	switch {
 	case ownEntitled:
 		ent.Source = SourceOwn
 	case sponsorEntitled:
 		ent.Source = SourceSponsor
+	case roleEntitled:
+		ent.Source = SourceRole
 	default:
 		ent.Source = SourceNone
 	}

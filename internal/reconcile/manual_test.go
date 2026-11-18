@@ -27,14 +27,10 @@ func newManualTestEngineWithMail() (*Engine, *fakeDir, *fakeMail, store.Store) {
 func mustProvisionManual(t *testing.T, eng *Engine) *domain.Member {
 	t.Helper()
 	m, err := eng.ProvisionManual(context.Background(), ManualOptions{
-		First: "Jane", Last: "Doe", PersonalEmail: "jane@personal.com", Role: "Intern",
-		WithGoogle: true, WithUnifi: true,
+		First: "Jane", Last: "Doe", PersonalEmail: "jane@personal.com", WithGoogle: true, WithUnifi: true,
 	})
 	if err != nil {
 		t.Fatalf("ProvisionManual: %v", err)
-	}
-	if m.Role != "Intern" {
-		t.Fatalf("ProvisionManual Role = %q, want Intern", m.Role)
 	}
 	return m
 }
@@ -44,7 +40,7 @@ func TestUpdateManual(t *testing.T) {
 	m := mustProvisionManual(t, eng)
 
 	updated, err := eng.UpdateManual(context.Background(), m.ID, ManualUpdateOptions{
-		First: "Janet", Last: "Doerson", PersonalEmail: "janet@personal.com", Role: "Wired Wizard mentor",
+		First: "Janet", Last: "Doerson", PersonalEmail: "janet@personal.com",
 	})
 	if err != nil {
 		t.Fatalf("UpdateManual: %v", err)
@@ -61,8 +57,8 @@ func TestUpdateManual(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if row.FirstName != "Janet" || row.Role != "Wired Wizard mentor" {
-		t.Errorf("store row = %q / role %q, want Janet / Wired Wizard mentor", row.FirstName, row.Role)
+	if row.FirstName != "Janet" {
+		t.Errorf("store row FirstName = %q, want Janet", row.FirstName)
 	}
 }
 

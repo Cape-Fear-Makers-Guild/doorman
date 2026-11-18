@@ -11,12 +11,15 @@ import (
 	"time"
 )
 
-// ManagedBy distinguishes Wix-driven members from manually-created ones and
-// family dependents whose access rides on a sponsor's entitlement.
+// ManagedBy distinguishes Wix-driven members from manually-created ones,
+// family dependents whose access rides on a sponsor's entitlement, and role
+// members whose access comes from a UniFi Access user group (see
+// reconcile.Roles).
 const (
 	ManagedByWix    = "wix"
 	ManagedByManual = "manual"
 	ManagedByFamily = "family"
+	ManagedByUnifi  = "unifi"
 )
 
 // Member status values.
@@ -37,7 +40,7 @@ type Member struct {
 	LastName      string
 	PersonalEmail string // recoveryEmail + welcome-email target
 	PlanName      string
-	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily
+	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily | ManagedByUnifi
 	// SponsorID is the Member.ID of the entitled Wix member this member's access
 	// can fall back to (see CanSponsor for the eligibility rule, and
 	// reconcile.Resolve for the executable entitled(own) OR entitled(sponsor)
@@ -46,14 +49,16 @@ type Member struct {
 	// — e.g. someone who joined individually, canceled, and is now covered by a
 	// spouse's family plan without deleting their own Wix history.
 	SponsorID string
-	// Role is an operator-set free-text label for a manual or family member
-	// ("Intern", "Wired Wizard mentor"). Display-only: a sync pass never reads
-	// it. Empty for Wix members, which take their plan from Wix instead.
-	Role        string
-	Status      string // StatusMemberActive | StatusMemberSuspended
-	WelcomeSent bool
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// GoogleFromRole marks a role member (ManagedByUnifi) whose Google account
+	// is held open by a role listed in UNIFI_GOOGLE_ROLES: doorman created it
+	// for that role, or the member was converted while in one. Losing every
+	// such role suspends the Google account (keeping door access) and clears
+	// this; a role member whose account predates any of that keeps it.
+	GoogleFromRole bool
+	Status         string // StatusMemberActive | StatusMemberSuspended
+	WelcomeSent    bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // CanSponsor reports why m is not eligible to sponsor a family dependent's
@@ -119,6 +124,10 @@ type MemberStatus struct {
 	GoogleSuspended   bool
 	UnifiExists       bool
 	UnifiStatus       string
+	// UnifiRole is the member's role from their UniFi Access user groups
+	// ("Wired Wizards Mentor"), comma-joined if they're in several; "" when
+	// in none. Display-only.
+	UnifiRole         string
 	UnifiHasPIN       bool
 	UnifiHasNFC       bool
 	UnifiHasTouchPass bool
@@ -264,6 +273,20 @@ const (
 	// dependent, a sponsor-covered or manual member), matched by personal
 	// email. It never creates one.
 	ActionAdoptUnifi = "adopt_unifi"
+	// ActionProvisionRole creates a member row for a door user in a role group
+	// (a UniFi user group carrying the base access policy) that doorman has no
+	// row for, linked to that door user. Google only if the role is listed in
+	// UNIFI_GOOGLE_ROLES.
+	ActionProvisionRole = "provision_role"
+	// ActionConvertToRole turns a manual member in a role group into a role
+	// member, so leaving the group revokes their access.
+	ActionConvertToRole = "convert_to_role"
+	// ActionCreateGoogle, ActionRestoreGoogle, and ActionSuspendGoogle keep a
+	// role member's Google account in step with whether any of their roles is
+	// listed in UNIFI_GOOGLE_ROLES. Door access is untouched.
+	ActionCreateGoogle  = "create_google"
+	ActionRestoreGoogle = "restore_google"
+	ActionSuspendGoogle = "suspend_google"
 )
 
 // PlannedAction is one intended mutation computed during a reconcile pass. On a

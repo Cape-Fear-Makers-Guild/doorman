@@ -74,7 +74,7 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 	// the sponsor's.
 	now := e.opt.Now()
 	ent := Resolve(&domain.Member{SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily},
-		LookupOne(sponsor), IndexOrders(orders, now), now, 0)
+		LookupOne(sponsor), IndexOrders(orders, now), Roles{}, now, 0)
 	sponsorEntitled := ent.Entitled
 
 	if opt.WithUnifi {

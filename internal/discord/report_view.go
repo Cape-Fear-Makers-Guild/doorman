@@ -36,12 +36,17 @@ const (
 // matching the dashboard's plan page.
 var actionVerbs = []struct{ typ, done, pending string }{
 	{domain.ActionProvision, "provisioned", "provision"},
+	{domain.ActionProvisionRole, "added role member from UniFi group", "add role member from UniFi group"},
+	{domain.ActionConvertToRole, "converted manual member to role member", "convert manual member to role member"},
 	{domain.ActionReactivate, "reactivated", "reactivate"},
 	{domain.ActionCompleteUnifi, "created missing UniFi door user", "create missing UniFi door user"},
 	{domain.ActionAdoptUnifi, "linked existing UniFi door user", "link existing UniFi door user"},
 	{domain.ActionFixUnifiDrift, "restored UniFi door access", "restore UniFi door access"},
 	{domain.ActionFixUnifiPolicy, "assigned missing UniFi access policy", "assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "updated name from Wix", "update name from Wix"},
+	{domain.ActionCreateGoogle, "created Google account for role", "create Google account for role"},
+	{domain.ActionRestoreGoogle, "reactivated Google account for role", "reactivate Google account for role"},
+	{domain.ActionSuspendGoogle, "suspended Google account (role, door kept)", "suspend Google account (role, door kept)"},
 	{domain.ActionDeprovision, "suspended", "suspend"},
 	{domain.ActionResendWelcome, "resent welcome email", "resend welcome email"},
 }

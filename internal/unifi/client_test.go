@@ -233,3 +233,51 @@ func TestGetAccessPolicy(t *testing.T) {
 		t.Errorf("got %+v", p)
 	}
 }
+
+// TestUserGroups decodes the group list and a group's members using the
+// shapes a real controller returned (trimmed).
+func TestUserGroups(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/developer/user_groups":
+			fmt.Fprint(w, `{"code":"SUCCESS","msg":"success","data":[{
+				"full_name":"CFMG 2.0 NVR / Wired Wizards Mentor","id":"g1",
+				"name":"Wired Wizards Mentor","up_id":"root","up_ids":["root"]}]}`)
+		case "/api/v1/developer/user_groups/g1/users/all":
+			fmt.Fprint(w, `{"code":"SUCCESS","msg":"success","data":[{
+				"id":"u1","first_name":"Sammy","last_name":"Varga","full_name":"Sammy Varga",
+				"status":"ACTIVE","user_email":"sammy@example.com","email":"","username":""}]}`)
+		case "/api/v1/developer/user_groups/g1/access_policies":
+			fmt.Fprint(w, `{"code":"SUCCESS","msg":"success","data":[{
+				"id":"p1","name":"Full Access","resources":[{"id":"dg1","type":"door_group"}],
+				"schedule_id":"s1"}]}`)
+		default:
+			t.Errorf("unexpected path %q", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", false)
+	policies, err := c.ListUserGroupPolicies(context.Background(), "g1")
+	if err != nil {
+		t.Fatalf("ListUserGroupPolicies: %v", err)
+	}
+	if len(policies) != 1 || policies[0] != (AccessPolicy{ID: "p1", Name: "Full Access"}) {
+		t.Fatalf("policies = %+v, want [Full Access p1]", policies)
+	}
+	groups, err := c.ListUserGroups(context.Background())
+	if err != nil {
+		t.Fatalf("ListUserGroups: %v", err)
+	}
+	want := UserGroup{ID: "g1", Name: "Wired Wizards Mentor", FullName: "CFMG 2.0 NVR / Wired Wizards Mentor", UpID: "root"}
+	if len(groups) != 1 || groups[0] != want {
+		t.Fatalf("groups = %+v, want [%+v]", groups, want)
+	}
+	users, err := c.ListUserGroupUsers(context.Background(), "g1")
+	if err != nil {
+		t.Fatalf("ListUserGroupUsers: %v", err)
+	}
+	if len(users) != 1 || users[0].ID != "u1" {
+		t.Fatalf("users = %+v, want one user u1", users)
+	}
+}

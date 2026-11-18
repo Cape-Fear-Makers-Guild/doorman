@@ -73,6 +73,12 @@ type DoorAccess interface {
 	// by completeUnifi to adopt an existing user before creating one, and by
 	// ClearStaleUnifi to confirm an id is really gone.
 	ListUsers(ctx context.Context) ([]unifi.User, error)
+	// ListUserGroups, ListUserGroupPolicies, and ListUserGroupUsers read UniFi
+	// user groups: a group carrying the base access policy is a role, which
+	// entitles its members (see LoadRoles).
+	ListUserGroups(ctx context.Context) ([]unifi.UserGroup, error)
+	ListUserGroupPolicies(ctx context.Context, groupID string) ([]unifi.AccessPolicy, error)
+	ListUserGroupUsers(ctx context.Context, groupID string) ([]unifi.User, error)
 	// GetUser fetches a single door user by id; used only by Diagnose's
 	// connectivity probe.
 	GetUser(ctx context.Context, userID string) (unifi.User, error)
@@ -111,6 +117,9 @@ type Options struct {
 	// retry a pending one. Implied by NoGoogleProvisioning, since the email
 	// exists to deliver a Google login.
 	NoWelcomeEmail bool
+	// GoogleRoles are the roles (UNIFI_GOOGLE_ROLES) whose role members get a
+	// Google account; see Roles.WantsGoogle.
+	GoogleRoles []string
 }
 
 // googleOn reports whether the loop may mutate Google Workspace accounts.
@@ -260,6 +269,12 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			"policy_id", e.opt.BaseAccessPolicyID)
 	}
 
+	// Roles (UniFi user groups carrying the base policy) entitle their members
+	// alongside Wix, so they're read before any entitlement decision. A
+	// failed read leaves roles.OK false: role members aren't created or
+	// converted, and no suspension that a role might have prevented is applied.
+	roles := e.LoadRoles(ctx, &sum)
+
 	// 1. provision anyone entitled with no row yet. Everyone who already has a
 	// row (however entitled) is decided below, in the unified walk.
 	for _, wixID := range idx.EntitledIDs() {
@@ -324,7 +339,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			continue
 		}
 		activeNonManual++
-		if !Resolve(row, look, idx, now, endingSoon).Entitled {
+		if ent := Resolve(row, look, idx, roles, now, endingSoon); !ent.Entitled && !ent.RoleUnknown {
 			plannedSuspends++
 		}
 	}
@@ -339,17 +354,24 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 
 	for _, row := range all {
 		if row.ManagedBy == domain.ManagedByManual {
+			if roles.Has(row.UnifiUserID) {
+				plan = e.planConvertToRole(ctx, plan, row, roles, apply, &sum)
+				continue
+			}
 			if row.Status == domain.StatusMemberActive && row.UnifiUserID == "" {
 				plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
 			}
 			continue
 		}
-		ent := Resolve(row, look, idx, now, endingSoon)
+		ent := Resolve(row, look, idx, roles, now, endingSoon)
 		switch {
 		case ent.Entitled && row.Status == domain.StatusMemberSuspended:
 			reason := "entitled again; reactivate"
-			if ent.Source == SourceSponsor {
+			switch ent.Source {
+			case SourceSponsor:
 				reason = "sponsor entitled again; reactivate"
+			case SourceRole:
+				reason = "in role " + strings.Join(ent.Roles, ", ") + " again; reactivate"
 			}
 			if row.GoogleEmail != "" && !e.googleOn() {
 				reason += googleSkipped
@@ -371,19 +393,26 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			}
 		case !ent.Entitled && row.Status == domain.StatusMemberActive:
 			reason := "no longer entitled; suspend"
-			if row.SponsorID != "" {
+			switch {
+			case row.ManagedBy == domain.ManagedByUnifi:
+				reason = "no longer in a role; suspend"
+			case row.SponsorID != "":
 				reason = "sponsor no longer entitled; suspend"
 			}
 			if row.GoogleEmail != "" && !e.googleOn() {
 				reason += googleSkipped
 			}
-			if blockReason != "" {
-				reason += " (WITHHELD: " + blockReason + ")"
+			withheld := blockReason
+			if ent.RoleUnknown {
+				withheld = "UniFi user groups couldn't be read, so a role may still entitle them"
+			}
+			if withheld != "" {
+				reason += " (WITHHELD: " + withheld + ")"
 			}
 			e.log.Debug("decision: suspend", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy,
 				"withheld", blockReason != ""}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionDeprovision, row, reason))
-			if applySuspend {
+			if applySuspend && !ent.RoleUnknown {
 				if e.deprovision(ctx, row, &sum) {
 					sum.Suspended++
 					plan[len(plan)-1].Done = true
@@ -393,7 +422,8 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// already active and complete except UniFi; ensure any partial
 			// provisioning finishes. Gated on SourceOwn: a dependent or
 			// sponsor-fallback row with no UniFi user is never given a new one;
-			// the next case only links an existing one (planAdopt).
+			// the next case only links an existing one (planAdopt). A role
+			// member always has a door user, by construction.
 			e.log.Debug("decision: complete unifi", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			reason := "active but missing UniFi door user; " + doors.note(ctx, row)
 			if policyErr != nil {
@@ -408,7 +438,14 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			// user for it, but links one that's plainly theirs.
 			plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
 		}
+		if row.ManagedBy == domain.ManagedByUnifi && ent.Entitled && row.Status == domain.StatusMemberActive {
+			plan = e.planRoleGoogle(ctx, plan, row, roles, apply, &sum)
+		}
 	}
+
+	// 2b. create a role member for each door user in a role that no row
+	// claims yet.
+	plan = e.planProvisionRoles(ctx, plan, all, roles, apply, &sum)
 
 	// 3. pending welcome emails (delivery failed or was deferred). With the
 	// welcome email off there is nothing to retry — and a retry resets the
@@ -447,7 +484,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
 	// nothing about whether stored ids are still on the controller.
 	unifiOK := err == nil
-	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, &sum)
+	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
@@ -1015,7 +1052,9 @@ func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, usernam
 // marked active and the error is recorded in sum, and for own-plan members
 // the next pass's "complete UniFi" step retries.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary, createDoor bool) bool {
-	if row.GoogleEmail != "" && e.googleOn() {
+	// A role member's Google account comes back only if a Google role is
+	// what held it open (planRoleGoogle decides the rest).
+	if row.GoogleEmail != "" && e.googleOn() && (row.ManagedBy != domain.ManagedByUnifi || row.GoogleFromRole) {
 		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 			return e.dir.Reactivate(ctx, row.GoogleEmail)
 		}); err != nil {

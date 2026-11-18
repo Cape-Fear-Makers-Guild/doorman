@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -61,36 +60,6 @@ func (s *Server) writeOpError(w http.ResponseWriter, r *http.Request, err error)
 	}
 }
 
-// renderMemberForm renders the add/edit member form with the given status,
-// first filling in fv.RoleSuggestions from the roles already in use. A store
-// error there only costs the suggestions, so it's logged, not surfaced.
-func (s *Server) renderMemberForm(w http.ResponseWriter, r *http.Request, status int, fv memberFormView) {
-	all, err := s.store.ListAll(r.Context())
-	if err != nil {
-		s.log.Warn("list members for role suggestions", "err", err)
-	}
-	fv.RoleSuggestions = roleSuggestions(all)
-	s.renderStatus(w, r, status, s.MemberFormPage(fv))
-}
-
-// roleSuggestions returns the distinct non-empty roles across members,
-// sorted case-insensitively. Roles differing only in case are collapsed to
-// the first spelling seen, so a stray "intern" doesn't sit beside "Intern".
-func roleSuggestions(members []*domain.Member) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range members {
-		key := strings.ToLower(m.Role)
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, m.Role)
-	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i]) < strings.ToLower(out[j]) })
-	return out
-}
-
 // handleNewMemberForm serves the "add manual member" form. It 404s in
 // dashboard-only (read-only) mode, same as any other page this process can't
 // act on.
@@ -99,7 +68,7 @@ func (s *Server) handleNewMemberForm(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.renderMemberForm(w, r, http.StatusOK, memberFormView{WithGoogle: true, WithUnifi: true})
+	s.render(w, r, s.MemberFormPage(memberFormView{WithGoogle: true, WithUnifi: true}))
 }
 
 // handleCreateManualMember provisions a new manual member from the form
@@ -118,17 +87,16 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 		First:         strings.TrimSpace(r.FormValue("first")),
 		Last:          strings.TrimSpace(r.FormValue("last")),
 		PersonalEmail: strings.TrimSpace(r.FormValue("personal_email")),
-		Role:          strings.TrimSpace(r.FormValue("role")),
 		WithGoogle:    r.FormValue("with_google") != "",
 		WithUnifi:     r.FormValue("with_unifi") != "",
 	}
 	if fv.First == "" || fv.Last == "" {
 		fv.Error = "first and last name are required"
-		s.renderMemberForm(w, r, http.StatusBadRequest, fv)
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	member, err := s.reconciler.Do(r.Context(), reconcile.ProvisionManual(reconcile.ManualOptions{
-		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail, Role: fv.Role,
+		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
 		WithGoogle: fv.WithGoogle, WithUnifi: fv.WithUnifi,
 	}))
 	if err != nil {
@@ -137,7 +105,7 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 			return
 		}
 		fv.Error = err.Error()
-		s.renderMemberForm(w, r, http.StatusBadRequest, fv)
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	s.recordAudit(r, "member.create", member.ID, "created manual member "+memberLabel(member))
@@ -160,10 +128,9 @@ func (s *Server) handleEditMemberForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
-	s.renderMemberForm(w, r, http.StatusOK, memberFormView{
+	s.render(w, r, s.MemberFormPage(memberFormView{
 		Editing: true, ID: id, First: m.FirstName, Last: m.LastName, PersonalEmail: m.PersonalEmail,
-		Role: m.Role,
-	})
+	}))
 }
 
 // handleUpdateManualMember applies an edit posted by handleEditMemberForm.
@@ -185,15 +152,14 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 		First:         strings.TrimSpace(r.FormValue("first")),
 		Last:          strings.TrimSpace(r.FormValue("last")),
 		PersonalEmail: strings.TrimSpace(r.FormValue("personal_email")),
-		Role:          strings.TrimSpace(r.FormValue("role")),
 	}
 	if fv.First == "" || fv.Last == "" {
 		fv.Error = "first and last name are required"
-		s.renderMemberForm(w, r, http.StatusBadRequest, fv)
+		s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		return
 	}
 	updated, err := s.reconciler.Do(r.Context(), reconcile.UpdateManual(id, reconcile.ManualUpdateOptions{
-		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail, Role: fv.Role,
+		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
 	}))
 	if err != nil {
 		switch {
@@ -201,7 +167,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 			s.writeOpError(w, r, err)
 		default:
 			fv.Error = err.Error()
-			s.renderMemberForm(w, r, http.StatusBadRequest, fv)
+			s.renderStatus(w, r, http.StatusBadRequest, s.MemberFormPage(fv))
 		}
 		return
 	}
