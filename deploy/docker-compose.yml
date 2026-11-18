@@ -58,6 +58,10 @@ services:
     build: ./backup
     image: doorman-backup:latest
     restart: unless-stopped
+    # backup.sh is PID 1 and sleeps for hours with no SIGTERM handler, so
+    # without an init `docker compose stop` waits out the 10s grace period
+    # and SIGKILLs it. init (tini) forwards the signal and stops it at once.
+    init: true
     read_only: true
     tmpfs:
       - /tmp
