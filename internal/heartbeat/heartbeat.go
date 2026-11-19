@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package heartbeat pings a dead-man's-switch service (healthchecks.io or
-// similar) after each scheduled sync pass, so an off-box monitor notices when
-// doorman stops running passes: power or network loss, a crash-looping
-// container, or a hung loop. Everything else that reports on doorman runs on
-// the same box, and goes quiet in exactly those cases.
+// similar) after each successful scheduled sync pass, so an off-box monitor
+// notices when doorman goes too long without one — whatever the cause: power or
+// network loss, a crash-looping container, a hung loop, or a pass that keeps
+// failing. It is the slow catch-all; the Discord bot reports individual pass
+// errors as they happen. Everything else that reports on doorman runs on the
+// same box, and goes quiet when the box does.
 package heartbeat
 
 import (
@@ -47,38 +49,30 @@ func New(rawURL string, log *slog.Logger) *Pinger {
 // Enabled reports whether a heartbeat URL is configured.
 func (p *Pinger) Enabled() bool { return p != nil && p.url != "" }
 
-// Success reports a clean pass: a GET to the URL itself.
-func (p *Pinger) Success(ctx context.Context) { p.ping(ctx, "", "success") }
-
-// Fail reports a pass that ended in errors: a GET to the URL's /fail endpoint,
-// so the service alerts now instead of after its grace period.
-func (p *Pinger) Fail(ctx context.Context) { p.ping(ctx, "/fail", "fail") }
-
-// ping is best effort: a failure is logged (without the URL) and otherwise
-// ignored, so it never fails or delays the pass beyond DefaultTimeout.
-func (p *Pinger) ping(ctx context.Context, suffix, kind string) {
+// Ping reports a successful pass with a GET to the URL. It is best effort: a
+// failure is logged (without the URL) and otherwise ignored, so it never fails
+// the pass or delays it beyond DefaultTimeout. Nothing is ever sent for a
+// failed pass; the service alerts once successes stop arriving.
+func (p *Pinger) Ping(ctx context.Context) {
 	if !p.Enabled() {
 		return
 	}
-	// Detached from ctx's cancellation so the ping for the pass that just
-	// finished still goes out during shutdown; the client timeout bounds it.
-	ctx = context.WithoutCancel(ctx)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url+suffix, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
 	if err != nil {
-		p.log.Warn("heartbeat ping not sent", "kind", kind, "err", redact(err))
+		p.log.Warn("heartbeat ping not sent", "err", redact(err))
 		return
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.log.Warn("heartbeat ping failed", "kind", kind, "err", redact(err))
+		p.log.Warn("heartbeat ping failed", "err", redact(err))
 		return
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		p.log.Warn("heartbeat ping rejected", "kind", kind, "status", resp.StatusCode)
+		p.log.Warn("heartbeat ping rejected", "status", resp.StatusCode)
 		return
 	}
-	p.log.Debug("heartbeat ping sent", "kind", kind)
+	p.log.Debug("heartbeat ping sent")
 }
 
 // redact strips the request URL from a *url.Error, which net/http wraps around

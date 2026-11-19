@@ -301,7 +301,7 @@ func logIntegrations(log *slog.Logger, cfg *config.Config) {
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until
-// ctx is canceled. Each pass ends with a HEARTBEAT_URL ping when one is set.
+// ctx is canceled. Each successful pass pings HEARTBEAT_URL when one is set.
 func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
 	hb := heartbeat.New(a.cfg.HeartbeatURL, a.log)
 	if hb.Enabled() {
@@ -320,19 +320,16 @@ func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
 	}
 }
 
-// tick runs one scheduled pass and reports it to the heartbeat: success only
-// for a pass that finished with no errors at all, fail otherwise. A pass cut
-// short by shutdown reports nothing, so a deploy doesn't page anyone.
+// tick runs one scheduled pass and pings the heartbeat only if it finished with
+// no errors at all. A failed pass sends nothing: the Discord bot already reports
+// it, and the heartbeat's job is to alert once successes stop for a while.
 func (a *app) tick(ctx context.Context, d *deps, apply bool, hb *heartbeat.Pinger) {
 	sum, err := d.runner.RunSync(ctx, apply)
 	if err != nil {
 		a.log.Error("reconcile cycle failed", "err", err)
+		return
 	}
-	switch {
-	case ctx.Err() != nil:
-	case err == nil && sum.Errors == 0:
-		hb.Success(ctx)
-	default:
-		hb.Fail(ctx)
+	if sum.Errors == 0 && ctx.Err() == nil {
+		hb.Ping(ctx)
 	}
 }

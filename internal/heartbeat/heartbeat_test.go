@@ -11,14 +11,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 )
 
 func TestNilAndEmptyAreDisabled(t *testing.T) {
 	var p *Pinger
-	p.Success(context.Background()) // must not panic
-	p.Fail(context.Background())
+	p.Ping(context.Background()) // must not panic
 	if p.Enabled() {
 		t.Fatal("nil pinger reports enabled")
 	}
@@ -27,7 +25,7 @@ func TestNilAndEmptyAreDisabled(t *testing.T) {
 	}
 }
 
-func TestSuccessAndFailPaths(t *testing.T) {
+func TestPingPath(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,26 +36,13 @@ func TestSuccessAndFailPaths(t *testing.T) {
 	defer srv.Close()
 
 	p := New(srv.URL+"/ping/abc/", nil) // trailing slash is trimmed
-	p.Success(context.Background())
-	p.Fail(context.Background())
+	p.Ping(context.Background())
 
-	want := []string{"GET /ping/abc", "GET /ping/abc/fail"}
+	want := []string{"GET /ping/abc"}
 	mu.Lock()
 	defer mu.Unlock()
 	if strings.Join(paths, ",") != strings.Join(want, ",") {
 		t.Fatalf("paths = %v, want %v", paths, want)
-	}
-}
-
-func TestPingStillSentAfterCancel(t *testing.T) {
-	var hit atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hit.Store(true) }))
-	defer srv.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	New(srv.URL, nil).Success(ctx)
-	if !hit.Load() {
-		t.Fatal("ping skipped on a canceled context")
 	}
 }
 
@@ -68,7 +53,7 @@ func TestFailureIsLoggedWithoutURL(t *testing.T) {
 
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	New(secret, log).Success(context.Background())
+	New(secret, log).Ping(context.Background())
 
 	out := buf.String()
 	if !strings.Contains(out, "heartbeat ping failed") {
@@ -85,7 +70,7 @@ func TestNon2xxIsLogged(t *testing.T) {
 	}))
 	defer srv.Close()
 	var buf bytes.Buffer
-	New(srv.URL, slog.New(slog.NewTextHandler(&buf, nil))).Success(context.Background())
+	New(srv.URL, slog.New(slog.NewTextHandler(&buf, nil))).Ping(context.Background())
 	if !strings.Contains(buf.String(), "status=404") {
 		t.Fatalf("expected status in log, got %q", buf.String())
 	}

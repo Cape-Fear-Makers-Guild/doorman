@@ -552,7 +552,7 @@ All config comes from the environment; required values are validated at startup.
 | `DISCORD_BOT_TOKEN` | – | bot token from the Discord developer portal. See [Discord bot](#discord-bot). |
 | `DISCORD_GUILD_ID` | – | the guild the bot serves: commands register there instantly (rather than globally, which takes up to an hour) and interactions from other guilds are refused. |
 | `DISCORD_CHANNEL_ID` | – | the one channel the bot answers in; it refuses every other channel. |
-| `HEARTBEAT_URL` | – | dead-man's-switch ping URL, e.g. a healthchecks.io check. In `check`/`sync` mode, each scheduled sync pass GETs it when the pass is clean and `<url>/fail` when it has errors. A failed ping is logged and ignored. Unset: no pings. Treat it as a secret. See [Heartbeat](#heartbeat). |
+| `HEARTBEAT_URL` | – | dead-man's-switch ping URL, e.g. a healthchecks.io check. In `check`/`sync` mode, each scheduled sync pass that finishes with no errors GETs it; failed passes send nothing. A failed ping is logged and ignored. Unset: no pings. Treat it as a secret. See [Heartbeat](#heartbeat). |
 
 The three `DISCORD_*` rows are needed **together** — set all three to get a bot,
 leave them empty for none. See [Discord bot](#discord-bot).
@@ -568,19 +568,22 @@ the same box. If that box loses power or network, the container crash-loops, or
 the sync loop hangs, they all go quiet together, which looks just like "nothing
 changed". Set `HEARTBEAT_URL` to have an outside service notice instead.
 
-After every scheduled sync pass (`check` or `sync` mode; `viewer` runs none),
-Doorman sends a `GET` to `HEARTBEAT_URL` if the pass finished with no errors, or
-to `HEARTBEAT_URL/fail` if it had any. Passes you start from the dashboard or
-Discord don't ping, and neither does a pass cut short by shutdown. A ping is best
-effort with a 10s timeout: a failure is logged without the URL and never fails
-the pass.
+After every scheduled sync pass that finishes with no errors (`check` or `sync`
+mode; `viewer` runs none), Doorman sends a `GET` to `HEARTBEAT_URL`. A pass with
+errors sends nothing, and neither does a pass you start from the dashboard or
+Discord. The heartbeat is a slow catch-all, not an error alarm: the Discord bot
+already reports each failed pass in detail as it happens. The outside service
+alerts once it has gone too long without a *successful* pass, whatever the
+reason: the box or container is down, the loop is hung, or passes keep failing.
+A ping is best effort with a 10s timeout: a failure is logged without the URL
+and never fails the pass.
 
 With [healthchecks.io](https://healthchecks.io): create a check, set its
-**Period** to `POLL_INTERVAL` (10 minutes by default) and its **Grace** to about
-twice that, and copy its ping URL (`https://hc-ping.com/<uuid>`) into
-`HEARTBEAT_URL`. A missed pass alerts after period + grace; a pass with errors
-alerts right away through `/fail`. A pass that keeps failing keeps the check
-down, so you'll hear about it once when it breaks and once when it recovers.
+**Period** to `POLL_INTERVAL` (10 minutes by default) and its **Grace** to how
+long you're willing to go without a successful pass (an hour or two rides out
+brief Wix/Google/UniFi hiccups), and copy its ping URL
+(`https://hc-ping.com/<uuid>`) into `HEARTBEAT_URL`. You'll hear once when it
+goes down and once when successes resume.
 
 ### Provisioning switches
 
