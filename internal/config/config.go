@@ -107,6 +107,12 @@ type Config struct {
 	// DiscordChannelID confines the bot to a single channel; it refuses every
 	// interaction from outside it.
 	DiscordChannelID string
+
+	// HeartbeatURL is an optional dead-man's-switch URL (e.g. a healthchecks.io
+	// check's ping URL). After each scheduled pass in check/sync mode, serve
+	// GETs it on a clean pass and <url>/fail on a pass with errors. Empty
+	// disables it. Env HEARTBEAT_URL. It embeds the check's secret: never log it.
+	HeartbeatURL string
 }
 
 // WelcomeEmailLive reports whether welcome emails will actually be sent: the
@@ -252,6 +258,7 @@ func loadRaw() (*Config, []string) {
 		DiscordBotToken:         os.Getenv("DISCORD_BOT_TOKEN"),
 		DiscordGuildID:          os.Getenv("DISCORD_GUILD_ID"),
 		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
+		HeartbeatURL:            strings.TrimSpace(os.Getenv("HEARTBEAT_URL")),
 	}
 
 	for _, r := range strings.Split(os.Getenv("UNIFI_GOOGLE_ROLES"), ",") {

@@ -78,6 +78,9 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
       DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      # Optional dead-man's-switch ping URL, e.g. https://hc-ping.com/<uuid>
+      # (see README "Heartbeat"). Empty sends no pings.
+      HEARTBEAT_URL: ${HEARTBEAT_URL:-}
     volumes:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro

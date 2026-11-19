@@ -16,6 +16,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/config"
 	"github.com/cfmakers/doorman/internal/discord"
+	"github.com/cfmakers/doorman/internal/heartbeat"
 	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/web"
@@ -300,9 +301,13 @@ func logIntegrations(log *slog.Logger, cfg *config.Config) {
 }
 
 // reconcileLoop runs a reconcile pass immediately, then on POLL_INTERVAL, until
-// ctx is canceled.
+// ctx is canceled. Each pass ends with a HEARTBEAT_URL ping when one is set.
 func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
-	a.tick(ctx, d, apply)
+	hb := heartbeat.New(a.cfg.HeartbeatURL, a.log)
+	if hb.Enabled() {
+		a.log.Info("heartbeat enabled: each scheduled sync pass pings HEARTBEAT_URL")
+	}
+	a.tick(ctx, d, apply, hb)
 	ticker := time.NewTicker(a.cfg.PollInterval)
 	defer ticker.Stop()
 	for {
@@ -310,13 +315,24 @@ func (a *app) reconcileLoop(ctx context.Context, d *deps, apply bool) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			a.tick(ctx, d, apply)
+			a.tick(ctx, d, apply, hb)
 		}
 	}
 }
 
-func (a *app) tick(ctx context.Context, d *deps, apply bool) {
-	if _, err := d.runner.RunSync(ctx, apply); err != nil {
+// tick runs one scheduled pass and reports it to the heartbeat: success only
+// for a pass that finished with no errors at all, fail otherwise. A pass cut
+// short by shutdown reports nothing, so a deploy doesn't page anyone.
+func (a *app) tick(ctx context.Context, d *deps, apply bool, hb *heartbeat.Pinger) {
+	sum, err := d.runner.RunSync(ctx, apply)
+	if err != nil {
 		a.log.Error("reconcile cycle failed", "err", err)
+	}
+	switch {
+	case ctx.Err() != nil:
+	case err == nil && sum.Errors == 0:
+		hb.Success(ctx)
+	default:
+		hb.Fail(ctx)
 	}
 }
