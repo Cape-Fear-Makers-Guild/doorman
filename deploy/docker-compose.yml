@@ -1,4 +1,28 @@
 services:
+  # Tailscale sidecar: the only way into the dashboard. doorman shares this
+  # container's network namespace and publishes no host port, so the LAN
+  # can't reach it; `tailscale serve` (tailscale/serve.json) terminates HTTPS
+  # at https://doorman.<tailnet>.ts.net and proxies to doorman on loopback.
+  # Outbound traffic (UniFi on the LAN, Wix, Google) leaves through this
+  # container's normal Docker network, as before. See README "Tailscale access".
+  tailscale:
+    image: tailscale/tailscale:v1.104.4
+    hostname: doorman # the MagicDNS name: doorman.<tailnet>.ts.net
+    restart: unless-stopped
+    environment:
+      # Only used to register the node the first time; after that the node's
+      # own credentials live in the tailscale-state volume. Use a tagged,
+      # non-ephemeral key. Optional once registered.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      # Userspace networking: no /dev/net/tun or NET_ADMIN needed. Inbound
+      # tailnet traffic only reaches what serve.json exposes.
+      TS_USERSPACE: "true"
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+
   doorman:
     build:
       context: ..
@@ -7,8 +31,12 @@ services:
     command: ["serve"]
     restart: unless-stopped
     read_only: true
-    ports:
-      - "8080:8080"
+    # No `ports:` — doorman is reachable only over Tailscale (see above).
+    # Compose forbids `ports` with this network_mode anyway. If the tailscale
+    # container is recreated, recreate doorman too (`docker compose up -d`).
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
     environment:
       # --- non-secret config (safe to commit) ---
       WIX_SITE_ID: ${WIX_SITE_ID:?set WIX_SITE_ID}
@@ -36,7 +64,9 @@ services:
       # default on. Set in .env, e.g. WELCOME_EMAIL=off.
       GOOGLE_PROVISIONING: ${GOOGLE_PROVISIONING:-on}
       WELCOME_EMAIL: ${WELCOME_EMAIL:-on}
-      WEB_ADDR: :8080
+      # Loopback only: just `tailscale serve`, in the same network namespace,
+      # can reach it — not the LAN, and not other containers on this host.
+      WEB_ADDR: 127.0.0.1:8080
       WEB_USERNAME: admin
       # --- secrets: provided via .env / host environment, never committed ---
       WIX_API_KEY: ${WIX_API_KEY:?set WIX_API_KEY}
@@ -78,3 +108,4 @@ services:
 
 volumes:
   doorman-data: {}
+  tailscale-state: {} # the node's tailnet identity; deleting it means re-registering

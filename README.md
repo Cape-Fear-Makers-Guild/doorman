@@ -742,7 +742,49 @@ docker compose up -d --build
 ```
 
 The container is distroless, static, non-root, read-only root FS with a writable
-`/data` volume. Runs on the LAN (reaches UniFi `:12445`; outbound to Wix + Google).
+`/data` volume. It makes outbound connections to UniFi on the LAN (`:12445`), Wix,
+and Google, but the dashboard is reachable **only over Tailscale**, not from the LAN.
+
+### Tailscale access
+
+The compose file runs a `tailscale` sidecar, and doorman shares its network
+namespace. No port is published on the host, and doorman listens on
+`127.0.0.1:8080` only. The single way in is `tailscale serve`
+(`deploy/tailscale/serve.json`), which terminates HTTPS and proxies to doorman:
+
+```
+https://doorman.<your-tailnet>.ts.net
+```
+
+One-time setup:
+
+1. In the Tailscale admin console, enable **MagicDNS** and **HTTPS certificates**.
+2. Add a tag for the node, e.g. `tag:doorman`, and an ACL/grant that lets only
+   the people who should see member data reach `tag:doorman` on port 443.
+   Being on the tailnet shouldn't by itself grant access to the dashboard.
+3. Create an auth key that is **tagged** (`tag:doorman`) and **not ephemeral**,
+   and put it in `deploy/.env` as `TS_AUTHKEY`. A tagged node's key doesn't
+   expire. An ephemeral node would be removed from the tailnet while it's down.
+
+The auth key is only used the first time, to register the node. After that the
+node's own credentials live in the `tailscale-state` volume, so the key can be
+single-use with a short expiry, and you can remove it from `.env`. Deleting that
+volume (e.g. `docker compose down -v`) means registering again with a new key.
+
+Notes:
+
+- Use the full `.ts.net` name. The short `doorman` name resolves over MagicDNS,
+  but the certificate doesn't cover it.
+- The first HTTPS request can take a few seconds while the certificate is issued.
+  It renews automatically. The hostname appears in public Certificate
+  Transparency logs, which reveals the name only, not access.
+- doorman's network belongs to the `tailscale` container. If that container is
+  recreated, recreate doorman too, which `docker compose up -d` does.
+- Don't set `TS_EXTRA_ARGS=--accept-routes` if a subnet router on the tailnet
+  advertises the LAN subnet. doorman's UniFi traffic would then go through
+  the tailnet instead of the LAN.
+- `deploy/docker-compose.demo.yml` (seeded demo data, no credentials) still
+  publishes `:8080` directly for local use.
 
 ### Querying the database
 
