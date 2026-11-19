@@ -357,6 +357,9 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	start := e.opt.Now()
 	var sum Summary
 	var plan []domain.PlannedAction
+	// created maps a plan index to the member id a creation action stored,
+	// since a provision's PlannedAction has no member id of its own.
+	created := map[int]string{}
 
 	orders, err := retry(ctx, e.log, "wix.ListEntitlementOrders", func() ([]domain.Order, error) {
 		return e.wix.ListEntitlementOrders(ctx)
@@ -426,9 +429,10 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				Reason: reason, WixSubscriptionID: subscriptionFor(wixID, idx),
 			})
 			if applyCreate && policyErr == nil {
-				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
+				if id := e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum); id != "" {
 					sum.Provisioned++
 					plan[len(plan)-1].Done = true
+					created[len(plan)-1] = id
 				}
 			}
 		case err != nil:
@@ -576,7 +580,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	// 2b. create a role member for each door user in a role that no row
 	// claims yet.
-	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, &sum)
+	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, created, &sum)
 
 	// 3. pending welcome emails (delivery failed or was deferred). With the
 	// welcome email off there is nothing to retry — and a retry resets the
@@ -700,6 +704,9 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		"duration", sum.Duration.String(), "apply", apply)
 
 	setSubscriptionIDs(plan, byID, idx)
+	if apply {
+		e.auditApplied(ctx, plan, created)
+	}
 	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
@@ -763,20 +770,20 @@ func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, wel
 // With Google provisioning off the member gets a row and a UniFi door user only,
 // and makes no Directory or Gmail call; with the welcome email off the row is
 // stored as already welcomed so no later pass resets its password to retry.
-// Returns true on success.
-func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) bool {
+// Returns the new member's id on success, or "" on failure.
+func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) string {
 	// Before the first side effect: a bad policy id would otherwise leave an
 	// orphan Google account and a door user with no access.
 	if err := e.requirePolicy(ctx); err != nil {
 		e.recordErr(sum, "provision withheld", err, "wix_member_id", wixID)
-		return false
+		return ""
 	}
 	wm, err := retry(ctx, e.log, "wix.GetMember", func() (wix.Member, error) {
 		return e.wix.GetMember(ctx, wixID)
 	})
 	if err != nil {
 		e.recordErr(sum, "get wix member failed", err, "wix_member_id", wixID)
-		return false
+		return ""
 	}
 
 	personal := wm.PersonalEmail()
@@ -794,17 +801,17 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		}
 		if err := e.store.Upsert(ctx, row); err != nil {
 			e.recordErr(sum, "persist new member failed", err, "wix_member_id", wixID)
-			return false
+			return ""
 		}
 		e.log.Debug("member provisioned without google (GOOGLE_PROVISIONING=off)", "member_id", row.ID, "wix_member_id", wixID)
 		e.completeUnifi(ctx, row, sum)
-		return true
+		return row.ID
 	}
 
 	email, err := PickUsername(ctx, wm.FirstName, wm.LastName, e.opt.WorkspaceDomain, e.dir.UserExists)
 	if err != nil {
 		e.recordErr(sum, "pick username failed", err, "wix_member_id", wixID)
-		return false
+		return ""
 	}
 	tempPW := onboarding.GenerateRandomPassword()
 
@@ -812,7 +819,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	googleID, err := e.createGoogleUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
 	if err != nil {
 		e.recordErr(sum, "create google user failed", err, "email", email)
-		return false
+		return ""
 	}
 
 	row := &domain.Member{
@@ -831,7 +838,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	}
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist new member failed", err, "email", email)
-		return false
+		return ""
 	}
 	e.log.Debug("member provisioned in google", "member_id", row.ID, "wix_member_id", wixID, "google_user_id", googleID)
 
@@ -842,7 +849,7 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 	if e.welcomeOn() && e.sendWelcome(ctx, row, email, tempPW) {
 		sum.WelcomeSent++
 	}
-	return true
+	return row.ID
 }
 
 // createGoogleUser creates the Workspace account, adopting an existing one on a 409

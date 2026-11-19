@@ -326,11 +326,13 @@ func WixSubscriptionURL(siteID, subscriptionID string) string {
 	return "https://manage.wix.com/dashboard/" + siteID + "/subscriptions/" + subscriptionID
 }
 
-// AuditEntry records one mutation made by a person: who did it, what it was,
-// and when. From the web dashboard, Actor is the HTTP Basic Auth username — the
-// only identity available until per-user OAuth lands (see issue #20) — so it's
-// effectively "the shared login" rather than a real individual. From Discord
-// (a /doorman sync), Actor is "discord:<username> (<user id>)".
+// AuditEntry records one mutation: who did it, what it was, and when. From the
+// web dashboard, Actor is the HTTP Basic Auth username — the only identity
+// available until per-user OAuth lands (see issue #20) — so it's effectively
+// "the shared login" rather than a real individual. From Discord (a /doorman
+// sync), Actor is "discord:<username> (<user id>)". For a change a sync pass
+// applied on its own, Actor is "reconcile" (reconcile.AuditActor) and Action
+// is "member.<plan action type>".
 type AuditEntry struct {
 	ID       int64 // store-assigned; 0 until persisted
 	At       time.Time

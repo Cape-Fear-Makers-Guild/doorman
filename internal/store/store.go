@@ -94,7 +94,8 @@ type Store interface {
 	// ListPlanActions returns the planned actions recorded for a specific pass.
 	ListPlanActions(ctx context.Context, runID int64) ([]domain.PlannedAction, error)
 
-	// RecordAuditEntry appends one audit-log row for a web-dashboard mutation.
+	// RecordAuditEntry appends one audit-log row for a mutation made from the
+	// dashboard or Discord, or applied by a sync pass.
 	// entry.At defaults to time.Now().UTC() if zero.
 	RecordAuditEntry(ctx context.Context, entry domain.AuditEntry) error
 	// ListAuditEntries returns the most recent audit-log rows, newest first,

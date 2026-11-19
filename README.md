@@ -219,6 +219,17 @@ sync pass. In viewer mode (no sync credentials) the page still
 renders but has no "Run checks" button, since there's nothing local to probe
 with.
 
+### Audit log
+
+The **Audit** page lists every change made to a member or account: who made it,
+what it was, and when. A change made from the dashboard is recorded under the
+dashboard login, and a `/doorman sync` from Discord under the Discord user. A
+change a sync pass applies on its own (provision, suspend, reactivate, a UniFi
+fix, a welcome email resent, and so on) is recorded under the actor
+`reconcile`, one row per change, with the reason the plan gave for it. A
+read-only pass, or an action a pass withheld or failed to carry out, writes no
+row.
+
 ### Member detail page
 
 A member's detail page carries the write actions that used to be the

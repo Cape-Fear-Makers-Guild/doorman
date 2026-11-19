@@ -26,8 +26,9 @@ import (
 // each door user in a role with no member row. A door user whose email
 // matches an existing row is left alone: that row's own adopt step links it
 // (completeUnifi / planAdopt), after which the role entitles that row instead.
+// Each member it creates is recorded in created, keyed by plan index.
 func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAction, all []*domain.Member,
-	roles Roles, apply bool, withheld string, sum *Summary) []domain.PlannedAction {
+	roles Roles, apply bool, withheld string, created map[int]string, sum *Summary) []domain.PlannedAction {
 	for _, u := range unclaimedRoleUsers(all, roles) {
 		google := e.googleOn() && roles.WantsGoogle(u.ID)
 		reason := "in role " + strings.Join(roles.Names(u.ID), ", ") + " with no member yet; links the existing door user"
@@ -53,9 +54,10 @@ func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAc
 			Reason: reason,
 		})
 		if apply {
-			if e.provisionRoleMember(ctx, u, google, sum) {
+			if id := e.provisionRoleMember(ctx, u, google, sum); id != "" {
 				sum.Provisioned++
 				plan[len(plan)-1].Done = true
+				created[len(plan)-1] = id
 			}
 		}
 	}
@@ -100,8 +102,8 @@ func unclaimedRoleUsers(all []*domain.Member, roles Roles) []unifi.User {
 // it a Google account if google. The row is stored first, door-only, so a
 // failed Google create just leaves planRoleGoogle to retry it next pass. A
 // deactivated door user is reactivated by the snapshot's drift fix, like any
-// entitled member's.
-func (e *Engine) provisionRoleMember(ctx context.Context, u unifi.User, google bool, sum *Summary) bool {
+// entitled member's. Returns the new member's id, or "" on failure.
+func (e *Engine) provisionRoleMember(ctx context.Context, u unifi.User, google bool, sum *Summary) string {
 	row := &domain.Member{
 		UnifiUserID:   u.ID,
 		FirstName:     u.FirstName,
@@ -113,13 +115,13 @@ func (e *Engine) provisionRoleMember(ctx context.Context, u unifi.User, google b
 	}
 	if err := e.store.Upsert(ctx, row); err != nil {
 		e.recordErr(sum, "persist new role member failed", err, "unifi_user_id", u.ID)
-		return false
+		return ""
 	}
 	e.log.Debug("role member provisioned", "member_id", row.ID, "unifi_user_id", u.ID, "google", google)
 	if google {
 		e.createRoleGoogle(ctx, row, sum)
 	}
-	return true
+	return row.ID
 }
 
 // planConvertToRole turns a manual member in a role into a role member. Its

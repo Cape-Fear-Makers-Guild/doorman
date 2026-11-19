@@ -22,6 +22,20 @@ package, the `reconcile_runs` table, `RECONCILE_*` env vars, routes, and the
 `plan.reconcile` audit action keep "reconcile". They name the same thing, so
 don't rename the internals to match.
 
+## Issue priority is an org-level issue field, not a label
+
+Priority on GitHub issues is the Cape-Fear-Makers-Guild org's **Priority** issue
+field (Urgent / High / Medium / Low). It is not a label (don't create or apply
+`priority: *` labels) and not a Project field. `gh issue create/edit` can't set
+it yet, so use GraphQL with the `issue_fields` feature header:
+
+```sh
+# field + option ids
+gh api graphql -H "GraphQL-Features: issue_fields" -f query='{organization(login:"Cape-Fear-Makers-Guild"){issueFields(first:20){nodes{... on IssueFieldSingleSelect{id name options{id name}}}}}}'
+# set it (issueId is the issue's node id: gh issue view N --json id)
+gh api graphql -H "GraphQL-Features: issue_fields" -f query='mutation{setIssueFieldValue(input:{issueId:"<ISSUE_ID>",issueFields:[{fieldId:"<FIELD_ID>",singleSelectOptionId:"<OPTION_ID>"}]}){clientMutationId}}'
+```
+
 ## Sharing screenshots of UI changes
 
 **Screenshots of any UI change are highly encouraged — share them directly in the

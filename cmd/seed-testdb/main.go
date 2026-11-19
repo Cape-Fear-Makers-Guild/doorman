@@ -727,10 +727,15 @@ func seed(dbPath, fixturePath string) error {
 		}
 	}
 
-	// A handful of dashboard-mutation audit entries (issue #71), covering most
-	// of the action codes recordAudit emits, so the /audit page renders
-	// meaningfully for screenshots.
+	// A handful of audit entries (issue #71): dashboard mutations covering most
+	// of the action codes recordAudit emits, plus changes a sync pass applied
+	// on its own (issue #116), so the /audit page renders meaningfully for
+	// screenshots.
 	auditEntries := []domain.AuditEntry{
+		{At: now.Add(-50 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionDeprovision),
+			TargetID: "seed-sofia", Detail: "Sofia Marino <smarino@" + orgDomain + ">: no longer entitled; suspend"},
+		{At: now.Add(-49 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionFixUnifiPolicy),
+			TargetID: "seed-marcus", Detail: "Marcus Bell <mbell@" + orgDomain + ">: active but UniFi door user lacks the base access policy"},
 		{At: now.Add(-26 * time.Hour), Actor: "admin", Action: "member.create", TargetID: manual.ID,
 			Detail: "created manual member Priya Shah <" + manual.PersonalEmail + ">"},
 		{At: now.Add(-5 * time.Hour), Actor: "admin", Action: "link.apply", TargetID: "wix-erin",
