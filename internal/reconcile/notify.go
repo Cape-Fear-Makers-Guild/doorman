@@ -52,6 +52,13 @@ type PassReport struct {
 	// pass had errors and this one has none.
 	Errors    []string
 	Recovered bool
+
+	// WithheldCreations and WithheldSuspensions are what a safety guard
+	// withheld this pass. Like Errors (where the guard's reason is), they're
+	// set only when the error list changed, so a guard that keeps firing on
+	// the same reason is announced once.
+	WithheldCreations   int
+	WithheldSuspensions int
 }
 
 // Empty reports whether r has nothing to say.
@@ -142,6 +149,7 @@ func buildReport(run domain.ReconcileRun, plan []domain.PlannedAction, base base
 	if !slices.Equal(errs, prevErrs) {
 		if len(errs) > 0 {
 			r.Errors = errs
+			r.WithheldCreations, r.WithheldSuspensions = run.WithheldCreations, run.WithheldSuspensions
 		} else {
 			r.Recovered = true
 		}

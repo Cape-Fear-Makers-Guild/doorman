@@ -112,6 +112,7 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		WorkspaceAdminEmail:  a.cfg.GoogleImpersonate,
 		EndingSoonDays:       a.cfg.WebEndingSoonDays,
 		MaxSuspendPerPass:    a.cfg.MaxSuspendPerPass,
+		MaxProvisionPerPass:  a.cfg.MaxProvisionPerPass,
 		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
 		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
 		GoogleRoles:          a.cfg.UnifiGoogleRoles,

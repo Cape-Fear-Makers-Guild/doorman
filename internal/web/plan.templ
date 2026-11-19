@@ -63,6 +63,7 @@ templ PlanPanel(pv planView) {
 		}
 
 		@failedPassNotice(pv.Recent)
+		@guardNotice(pv)
 		if pv.LatestRun != nil {
 			<h2>
 				Pending actions
@@ -111,6 +112,51 @@ templ PlanPanel(pv planView) {
 			</tbody>
 		</table>
 	</div>
+}
+
+// guardNotice explains what a safety guard withheld on the latest pass and,
+// when this process can run passes, offers to apply exactly that many anyway
+// (issue #114). Each button confirms first: a guard fires when something
+// looks wrong, so the person is asked to rule that out.
+templ guardNotice(pv planView) {
+	if pv.LatestRun != nil && (pv.LatestRun.WithheldCreations > 0 || pv.LatestRun.WithheldSuspensions > 0) {
+		<div class="form-warning guard-notice">
+			<strong>A safety guard withheld changes on the last pass.</strong>
+			<ul>
+				for _, reason := range guardReasons(pv.LatestRun.ErrorMessages) {
+					<li>{ reason }</li>
+				}
+			</ul>
+			<p>
+				Check the actions marked WITHHELD below. If they're real (a first
+				deployment, a big sign-up drive, a real mass lapse), apply them anyway.
+			</p>
+			if pv.HasRunner && !pv.Running {
+				<div class="actions-bar">
+					if n := pv.LatestRun.WithheldCreations; n > 0 {
+						<button
+							class="danger"
+							hx-post="/plan/override"
+							hx-vals={ `{"creations":"` + strconv.Itoa(n) + `"}` }
+							hx-target="#plan-panel"
+							hx-swap="outerHTML"
+							hx-confirm={ createOverrideConfirm(n) }
+						>Apply { strconv.Itoa(n) } withheld { plural(n, "creation", "creations") } anyway</button>
+					}
+					if n := pv.LatestRun.WithheldSuspensions; n > 0 {
+						<button
+							class="danger"
+							hx-post="/plan/override"
+							hx-vals={ `{"suspensions":"` + strconv.Itoa(n) + `"}` }
+							hx-target="#plan-panel"
+							hx-swap="outerHTML"
+							hx-confirm={ suspendOverrideConfirm(n) }
+						>Apply { strconv.Itoa(n) } withheld { plural(n, "suspension", "suspensions") } anyway</button>
+					}
+				</div>
+			}
+		</div>
+	}
 }
 
 // PlanDetailPage is a read-only view of one past pass's recorded plan. It has no

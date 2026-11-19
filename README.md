@@ -46,6 +46,35 @@ welcome email only while `WELCOME_EMAIL` is on — see
 The plan of each pass is saved so it's visible in the web dashboard (see the
 **Plan** page), whether or not the pass applied it.
 
+### Safety guards
+
+Two checks stop a pass from acting on data that looks wrong. Each counts what
+the pass would do before doing any of it, and if it fires, the pass withholds
+that whole kind of action: the plan marks each one WITHHELD with the reason,
+and the pass records an error (posted to Discord, if the bot is set up).
+
+- **Mass creation:** a lost, empty, or wrong-path members database makes every
+  entitled person look new, and a pass would create them all again: new Google
+  accounts under fresh usernames, welcome emails, duplicate door users. If a
+  pass plans more creations (new Wix members plus new role members) than
+  `MAX_PROVISION_PER_PASS` (default 5) or 10% of the entitled members with
+  rows, whichever is more, it creates none of them. If the members table has
+  **no rows at all**, it creates nothing, however few are planned.
+- **Mass suspension:** a bad Wix read (an empty or truncated order list) looks
+  like everyone lapsed. If a pass plans more suspensions than
+  `MAX_SUSPEND_PER_PASS` (default 5) or 10% of active members, whichever is
+  more, or Wix returned no orders at all, it suspends none of them.
+
+When a guard fires, the Plan page says why and offers **Apply N withheld
+creations anyway** (or suspensions), behind a confirmation. It runs a full sync
+pass allowed to make up to that many: if the count has grown since (say Wix
+added a member in between), the guard withholds them again and the page asks
+again with the new count. The override is recorded in the audit log as
+`plan.override`. This is also how a **first deployment** gets started: its
+members table is empty, so the first pass withholds every creation until you
+confirm them (or link existing accounts on the Links page first). The override
+is only on the dashboard; `/doorman sync` in Discord points you there.
+
 > **Upgrading:** the periodic pass is now read-only unless you opt in. A deployment that
 > relied on automatic provisioning must run `doorman serve --mode=sync` (or set
 > `RECONCILE_MODE=sync`). This replaces the old `DRY_RUN`/`--dry-run` flag.
@@ -169,7 +198,9 @@ page polls itself until it finishes. Each pass's plan is stored, so the page als
 shows a history of recent passes — read-only, applied, or otherwise — that you can
 open to review what was pending at the time (those historical views have no
 trigger buttons). In `viewer` mode the page still shows the last recorded plan,
-but the trigger buttons are hidden.
+but the trigger buttons are hidden. When a [safety guard](#safety-guards) withheld
+actions on the latest pass, the page explains why and offers to apply them
+anyway.
 
 Note the asymmetry in `check` mode: the periodic loop only ever runs read-only
 passes on its own, but **Run full sync** still performs a real, mutating
@@ -464,7 +495,10 @@ report.
   actions withheld by a safety guard) are posted when they first appear and
   when the set of errors changes, and a **recovered** message is posted once
   when a pass is clean again. An error that persists unchanged isn't
-  re-posted every poll interval.
+  re-posted every poll interval. When a [safety guard](#safety-guards) fires,
+  the message leads with how many creations or suspensions it withheld and a
+  link to the Plan page (set `DASHBOARD_URL` for the link to work), where they
+  can be applied anyway.
 
 Each list shows up to 15 entries, then "+N more"; the dashboard's Plan page has
 everything. In the action lists, people are identified by name only (or Wix
@@ -548,7 +582,9 @@ All config comes from the environment; required values are validated at startup.
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
 | `WEB_PASSWORD` | `serve` only | Basic Auth password for the dashboard |
 | `WEB_ENDING_SOON_DAYS` | – | days out a canceled-but-entitled Wix order is flagged "ending soon", default `14` |
-| `MAX_SUSPEND_PER_PASS` | – | mass-suspension guard floor, default `5`: a pass may suspend this many members (or 10% of active members, whichever is more); beyond that, or if Wix returns zero orders, suspensions are withheld and the pass records an error |
+| `MAX_SUSPEND_PER_PASS` | – | mass-suspension guard floor, default `5`: a pass may suspend this many members (or 10% of active members, whichever is more); beyond that, or if Wix returns zero orders, suspensions are withheld and the pass records an error. See [Safety guards](#safety-guards). |
+| `MAX_PROVISION_PER_PASS` | – | mass-creation guard floor, default `5`: a pass may create this many members, new Wix members and role members together (or 10% of entitled members with rows, whichever is more); beyond that, or if the members table is empty, creations are withheld and the pass records an error. See [Safety guards](#safety-guards). |
+| `DASHBOARD_URL` | – | the dashboard's URL as people reach it, e.g. `https://doorman.<tailnet>.ts.net`. Lets Discord messages link to the Plan page; unset, they name the page without a link. |
 | `DISCORD_BOT_TOKEN` | – | bot token from the Discord developer portal. See [Discord bot](#discord-bot). |
 | `DISCORD_GUILD_ID` | – | the guild the bot serves: commands register there instantly (rather than globally, which takes up to an hour) and interactions from other guilds are refused. |
 | `DISCORD_CHANNEL_ID` | – | the one channel the bot answers in; it refuses every other channel. |

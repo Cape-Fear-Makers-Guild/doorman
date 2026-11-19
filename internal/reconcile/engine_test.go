@@ -257,7 +257,18 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+// seedBystander stores one suspended manual member, so the empty-database
+// tripwire (createGuard) doesn't withhold the creations that tests outside
+// guard_test.go are about. Suspended and manual, it takes part in nothing.
+func seedBystander(st store.Store) {
+	_ = st.Upsert(context.Background(), &domain.Member{
+		FirstName: "Bystander", LastName: "Row", PersonalEmail: "bystander@example.invalid",
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended, WelcomeSent: true,
+	})
+}
+
 func newTestEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store.Store) *Engine {
+	seedBystander(st)
 	return New(w, d, m, door, st, discardLogger(), Options{
 		WorkspaceDomain:    "cfmakers.com",
 		BaseAccessPolicyID: "policy-base",

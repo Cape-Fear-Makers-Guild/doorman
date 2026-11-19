@@ -571,7 +571,9 @@ func TestSnapshot_RoleFromUnifiGroups(t *testing.T) {
 		all, _ := st.ListAll(ctx)
 		out := map[string]string{}
 		for _, m := range all {
-			out[m.UnifiUserID] = statuses[m.ID].UnifiRole
+			if m.UnifiUserID != "" { // skip seedBystander's row
+				out[m.UnifiUserID] = statuses[m.ID].UnifiRole
+			}
 		}
 		return out
 	}

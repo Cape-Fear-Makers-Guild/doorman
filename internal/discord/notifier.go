@@ -29,8 +29,10 @@ import (
 type Notifier struct {
 	send      func(context.Context, *discordgo.MessageEmbed) error
 	wixSiteID string
-	log       *slog.Logger
-	queue     chan reconcile.PassReport
+	// dashboardURL is NotifierConfig.DashboardURL.
+	dashboardURL string
+	log          *slog.Logger
+	queue        chan reconcile.PassReport
 	// retryDelays are the waits before each retry; its length is the number
 	// of retries. sendTimeout bounds each attempt.
 	retryDelays []time.Duration
@@ -44,6 +46,9 @@ type NotifierConfig struct {
 	// WixSiteID (WIX_SITE_ID) lets reports link each member to their Wix
 	// subscription. Empty leaves names unlinked.
 	WixSiteID string
+	// DashboardURL (DASHBOARD_URL) is the dashboard's base URL, so a report
+	// can link to its Plan page. Empty names the page without linking it.
+	DashboardURL string
 }
 
 // NewNotifier builds a Notifier that posts to the bot's configured channel.
@@ -65,12 +70,13 @@ func newNotifier(send func(context.Context, *discordgo.MessageEmbed) error, cfg 
 		log = slog.Default()
 	}
 	return &Notifier{
-		send:        send,
-		wixSiteID:   cfg.WixSiteID,
-		log:         log,
-		queue:       make(chan reconcile.PassReport, queueSize),
-		retryDelays: []time.Duration{5 * time.Second, 15 * time.Second, 40 * time.Second},
-		sendTimeout: 30 * time.Second,
+		send:         send,
+		wixSiteID:    cfg.WixSiteID,
+		dashboardURL: cfg.DashboardURL,
+		log:          log,
+		queue:        make(chan reconcile.PassReport, queueSize),
+		retryDelays:  []time.Duration{5 * time.Second, 15 * time.Second, 40 * time.Second},
+		sendTimeout:  30 * time.Second,
 	}
 }
 
@@ -110,7 +116,7 @@ func (n *Notifier) Run(ctx context.Context) {
 
 // deliver posts one report, retrying transient failures.
 func (n *Notifier) deliver(ctx context.Context, r reconcile.PassReport) {
-	embed := reportEmbed(r, n.wixSiteID)
+	embed := reportEmbed(r, n.wixSiteID, n.dashboardURL)
 	for attempt := 0; ; attempt++ {
 		sendCtx, cancel := context.WithTimeout(ctx, n.sendTimeout)
 		err := n.send(sendCtx, embed)

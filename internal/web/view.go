@@ -10,6 +10,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/unifi"
 )
 
@@ -617,4 +618,32 @@ func auditViews(entries []domain.AuditEntry, memberIDs map[string]bool) []auditV
 func statusView(statuses map[string]domain.MemberStatus, memberID string) memberView {
 	st, ok := statuses[memberID]
 	return memberView{Status: st, HasStatus: ok}
+}
+
+// guardReasons picks the safety guards' lines out of a run's error messages
+// (see reconcile.CreateGuardError and SuspendGuardError).
+func guardReasons(messages []string) []string {
+	var out []string
+	for _, m := range messages {
+		if strings.HasPrefix(m, reconcile.CreateGuardError+": ") || strings.HasPrefix(m, reconcile.SuspendGuardError+": ") {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// createOverrideConfirm is the confirmation shown before overriding the
+// mass-creation guard.
+func createOverrideConfirm(n int) string {
+	return fmt.Sprintf("This creates up to %d %s: Google accounts, UniFi door users, and welcome emails. "+
+		"If the members database was lost or points at the wrong file, cancel and restore it first, "+
+		"or every one of them becomes a duplicate. Continue?", n, plural(n, "member", "members"))
+}
+
+// suspendOverrideConfirm is the confirmation shown before overriding the
+// mass-suspension guard.
+func suspendOverrideConfirm(n int) string {
+	return fmt.Sprintf("This suspends up to %d %s in Google and UniFi. "+
+		"If Wix returned bad or incomplete data, cancel: this would lock real members out. Continue?",
+		n, plural(n, "member", "members"))
 }

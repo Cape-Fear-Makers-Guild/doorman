@@ -130,7 +130,7 @@ func (b *Bot) awaitOutcome(ctx context.Context, r reply, edit, post func(context
 	select {
 	case out := <-r.done:
 		canEdit := edit != nil && b.now().Sub(ackedAt) < editWindow
-		b.deliverOutcome(ctx, outcomeEmbed(r.apply, out), canEdit, edit, post)
+		b.deliverOutcome(ctx, outcomeEmbed(r.apply, out, b.dashboardURL), canEdit, edit, post)
 	case <-ctx.Done():
 	}
 }

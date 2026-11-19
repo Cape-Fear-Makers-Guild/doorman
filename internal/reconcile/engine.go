@@ -104,6 +104,15 @@ type Options struct {
 	// MaxSuspendFraction is the largest share of active non-manual members a
 	// single pass may suspend (above the MaxSuspendPerPass floor). Defaults to 0.10.
 	MaxSuspendFraction float64
+	// MaxProvisionPerPass is the floor of the mass-creation guard: a pass may
+	// always create up to this many members (new Wix members plus new role
+	// members). Beyond it, creations are capped at MaxProvisionFraction of the
+	// entitled non-manual members. Defaults to 5.
+	MaxProvisionPerPass int
+	// MaxProvisionFraction is the largest share of entitled non-manual members
+	// a single pass may create (above the MaxProvisionPerPass floor). Defaults
+	// to 0.10.
+	MaxProvisionFraction float64
 
 	// NoGoogleProvisioning runs the loop UniFi-only (GOOGLE_PROVISIONING=off):
 	// no Google account is created for a new member, nor suspended, reactivated,
@@ -136,23 +145,104 @@ const googleSkipped = "; Google account left as is (GOOGLE_PROVISIONING=off)"
 
 // suspendGuard decides whether a pass's planned suspensions look like real
 // lapses or like a bad Wix read (empty/truncated order list, schema change).
-// It returns a non-empty reason when suspensions must be withheld.
-func (e *Engine) suspendGuard(orderCount, planned, active int) string {
-	if planned == 0 {
+// It returns a non-empty reason when suspensions must be withheld. allow is a
+// person's override (PassOptions.AllowSuspensions): up to that many planned
+// suspensions go ahead whatever the limit.
+func (e *Engine) suspendGuard(orderCount, planned, active, allow int) string {
+	if planned == 0 || planned <= allow {
 		return ""
 	}
 	if orderCount == 0 {
 		return fmt.Sprintf("Wix returned no orders but %d active members would be suspended", planned)
 	}
-	limit := e.opt.MaxSuspendPerPass
-	if f := int(float64(active) * e.opt.MaxSuspendFraction); f > limit {
-		limit = f
-	}
+	limit := max(e.opt.MaxSuspendPerPass, int(float64(active)*e.opt.MaxSuspendFraction))
 	if planned > limit {
 		return fmt.Sprintf("%d suspensions planned exceeds the safety limit of %d (of %d active members)", planned, limit, active)
 	}
 	return ""
 }
+
+// createGuard decides whether a pass's planned creations (new Wix members and
+// new role members) look like real sign-ups or like lost state: an empty,
+// missing, or wrong members database makes every entitled person look new.
+// It returns a non-empty reason when creations must be withheld. rows is the
+// number of member rows of any kind, entitled the number of entitled
+// non-manual rows, and allow a person's override (PassOptions.AllowCreations).
+func (e *Engine) createGuard(rows, planned, entitled, allow int) string {
+	if planned == 0 || planned <= allow {
+		return ""
+	}
+	if rows == 0 {
+		return fmt.Sprintf("the members database is empty but %d members would be created", planned)
+	}
+	limit := max(e.opt.MaxProvisionPerPass, int(float64(entitled)*e.opt.MaxProvisionFraction))
+	if planned > limit {
+		return fmt.Sprintf("%d creations planned exceeds the safety limit of %d (of %d entitled members)", planned, limit, entitled)
+	}
+	return ""
+}
+
+// evalCreateGuard counts the creations this pass plans and runs createGuard
+// on them, recording an error when it fires. It returns the guard's reason
+// ("" when creations may go ahead) and whether this pass applies creations.
+// Its counts come from the members table as it stands before step 1, so a
+// Wix member who is also an unclaimed role door user may be counted twice:
+// the guard only needs to be close.
+func (e *Engine) evalCreateGuard(ctx context.Context, idx Orders, roles Roles, now time.Time,
+	po PassOptions, sum *Summary) (reason string, apply bool) {
+	rows, err := e.store.ListAll(ctx)
+	if err != nil {
+		// Without the table there's no telling what's new: withhold.
+		e.recordErr(sum, "list members for creation guard failed", err)
+		return "the members table couldn't be read", false
+	}
+	byID := make(map[string]*domain.Member, len(rows))
+	byWix := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+		if row.WixMemberID != "" {
+			byWix[row.WixMemberID] = true
+		}
+	}
+	look := LookupIn(byID)
+	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
+	var entitled int
+	for _, row := range rows {
+		if row.ManagedBy == domain.ManagedByManual {
+			continue
+		}
+		if Resolve(row, look, idx, roles, now, endingSoon).Entitled {
+			entitled++
+		}
+	}
+	planned := len(unclaimedRoleUsers(rows, roles))
+	for _, wixID := range idx.EntitledIDs() {
+		if !byWix[wixID] {
+			planned++
+		}
+	}
+	reason = e.createGuard(len(rows), planned, entitled, po.AllowCreations)
+	e.log.Debug("create guard evaluated", "rows", len(rows), "entitled_non_manual", entitled,
+		"planned_creations", planned, "floor", e.opt.MaxProvisionPerPass,
+		"fraction", e.opt.MaxProvisionFraction, "allow", po.AllowCreations,
+		"withheld", reason != "", "reason", reason)
+	if reason != "" {
+		e.recordErr(sum, CreateGuardError, errors.New(reason))
+		sum.WithheldCreations = planned
+	}
+	return reason, po.Apply && reason == ""
+}
+
+// Guard error prefixes: the run's error line for a guard that fired starts
+// with one of these, followed by ": " and the guard's reason.
+const (
+	SuspendGuardError = "suspensions withheld by safety guard"
+	CreateGuardError  = "creations withheld by safety guard"
+)
+
+// withheldNote is appended to a planned action's reason when a guard
+// withholds it.
+func withheldNote(reason string) string { return " (WITHHELD: " + reason + ")" }
 
 // Engine performs reconcile passes.
 type Engine struct {
@@ -190,6 +280,12 @@ func New(w WixClient, dir Directory, mail Mailer, door DoorAccess, st store.Stor
 	if opt.MaxSuspendFraction <= 0 {
 		opt.MaxSuspendFraction = 0.10
 	}
+	if opt.MaxProvisionPerPass <= 0 {
+		opt.MaxProvisionPerPass = 5
+	}
+	if opt.MaxProvisionFraction <= 0 {
+		opt.MaxProvisionFraction = 0.10
+	}
 	return &Engine{wix: w, dir: dir, mail: mail, door: door, store: st, log: log, opt: opt}
 }
 
@@ -205,7 +301,12 @@ type Summary struct {
 	// order they occurred — persisted alongside the run so the dashboard can show
 	// *why* a pass failed, not just how many times (issue #51).
 	ErrorMessages []string
-	Duration      time.Duration
+	// WithheldCreations and WithheldSuspensions are how many creations and
+	// suspensions a safety guard withheld this pass (0 when it didn't fire):
+	// the count a person approves to override it (see PassOptions).
+	WithheldCreations   int
+	WithheldSuspensions int
+	Duration            time.Duration
 }
 
 // recordErr logs the error (as before) and also appends a display line to sum,
@@ -233,6 +334,26 @@ func (e *Engine) recordErr(sum *Summary, msg string, err error, kv ...any) {
 // full pass would do. The plan is built in the same walk that applies it, so what
 // the dashboard shows is exactly what an applied pass performs.
 func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error) {
+	return e.Reconcile(ctx, PassOptions{Apply: apply})
+}
+
+// PassOptions is how one pass runs. The zero value is a read-only pass with
+// every safety guard in force.
+type PassOptions struct {
+	// Apply performs the planned actions; false only plans them.
+	Apply bool
+	// AllowCreations overrides the mass-creation guard (and the empty-database
+	// tripwire) for a pass that plans at most this many creations. A person
+	// sets it after reviewing what the guard withheld; if the pass plans more
+	// than they approved, the guard applies as usual and asks again.
+	AllowCreations int
+	// AllowSuspensions is the same override for the mass-suspension guard.
+	AllowSuspensions int
+}
+
+// Reconcile is ReconcileOnce with per-pass options.
+func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error) {
+	apply := po.Apply
 	start := e.opt.Now()
 	var sum Summary
 	var plan []domain.PlannedAction
@@ -275,6 +396,11 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	// converted, and no suspension that a role might have prevented is applied.
 	roles := e.LoadRoles(ctx, &sum)
 
+	// Mass-creation guard: count what this pass would create, Wix members and
+	// role members alike, before creating any of it. A lost, empty, or
+	// wrong-path members database makes every entitled person look new.
+	createBlock, applyCreate := e.evalCreateGuard(ctx, idx, roles, now, po, &sum)
+
 	// 1. provision anyone entitled with no row yet. Everyone who already has a
 	// row (however entitled) is decided below, in the unified walk.
 	for _, wixID := range idx.EntitledIDs() {
@@ -292,11 +418,14 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			if policyErr != nil {
 				reason += policyWithheld
 			}
+			if createBlock != "" {
+				reason += withheldNote(createBlock)
+			}
 			plan = append(plan, domain.PlannedAction{
 				Type: domain.ActionProvision, WixMemberID: wixID, Label: planByBuyer[wixID],
 				Reason: reason, WixSubscriptionID: subscriptionFor(wixID, idx),
 			})
-			if apply && policyErr == nil {
+			if applyCreate && policyErr == nil {
 				if e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum) {
 					sum.Provisioned++
 					plan[len(plan)-1].Done = true
@@ -343,12 +472,14 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 			plannedSuspends++
 		}
 	}
-	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual)
+	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual, po.AllowSuspensions)
 	e.log.Debug("suspend guard evaluated", "wix_orders", len(orders), "active_non_manual", activeNonManual,
 		"planned_suspensions", plannedSuspends, "floor", e.opt.MaxSuspendPerPass,
-		"fraction", e.opt.MaxSuspendFraction, "withheld", blockReason != "", "reason", blockReason)
+		"fraction", e.opt.MaxSuspendFraction, "allow", po.AllowSuspensions,
+		"withheld", blockReason != "", "reason", blockReason)
 	if blockReason != "" {
-		e.recordErr(&sum, "suspensions withheld by safety guard", errors.New(blockReason))
+		e.recordErr(&sum, SuspendGuardError, errors.New(blockReason))
+		sum.WithheldSuspensions = plannedSuspends
 	}
 	applySuspend := apply && blockReason == ""
 
@@ -407,7 +538,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 				withheld = "UniFi user groups couldn't be read, so a role may still entitle them"
 			}
 			if withheld != "" {
-				reason += " (WITHHELD: " + withheld + ")"
+				reason += withheldNote(withheld)
 			}
 			e.log.Debug("decision: suspend", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy,
 				"withheld", blockReason != ""}, entitlementAttrs(ent, now)...)...)
@@ -445,7 +576,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 
 	// 2b. create a role member for each door user in a role that no row
 	// claims yet.
-	plan = e.planProvisionRoles(ctx, plan, all, roles, apply, &sum)
+	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, &sum)
 
 	// 3. pending welcome emails (delivery failed or was deferred). With the
 	// welcome email off there is nothing to retry — and a retry resets the
@@ -561,7 +692,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 	sum.Duration = e.opt.Now().Sub(start)
 	e.log.Debug("plan built", "actions", len(plan),
 		"by_type", countBy(plan, func(a domain.PlannedAction) string { return string(a.Type) }),
-		"withheld", blockReason != "", "errors", sum.Errors)
+		"suspensions_withheld", blockReason != "", "creations_withheld", createBlock != "", "errors", sum.Errors)
 	e.log.Info("reconcile complete",
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
@@ -573,6 +704,7 @@ func (e *Engine) ReconcileOnce(ctx context.Context, apply bool) (Summary, error)
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
 		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
+		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
 	}, plan)
 	return sum, nil
 }

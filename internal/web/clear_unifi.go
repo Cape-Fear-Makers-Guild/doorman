@@ -189,7 +189,7 @@ func (s *Server) refreshAfterClear(cleared, skipped int) string {
 		q.Set("skipped", strconv.Itoa(skipped))
 	}
 	if cleared > 0 {
-		if s.reconciler.Trigger(false) {
+		if s.reconciler.Trigger(reconcile.PassOptions{}) {
 			q.Set("check", "started")
 		} else {
 			q.Set("check", "running")

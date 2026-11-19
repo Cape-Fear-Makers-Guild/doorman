@@ -18,7 +18,7 @@ var allIntegrationVars = []string{
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
-		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS",
+		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS", "MAX_PROVISION_PER_PASS", "DASHBOARD_URL",
 		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE",
 		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL",
 		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
@@ -384,5 +384,42 @@ func TestFeatureSwitches_Invalid(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
+	}
+}
+
+// TestGuardAndDashboardURL covers issue #114's settings: the mass-creation
+// guard's floor, and the optional dashboard URL the Discord bot links to.
+func TestGuardAndDashboardURL(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxProvisionPerPass != 5 || cfg.DashboardURL != "" {
+		t.Errorf("defaults: MaxProvisionPerPass=%d DashboardURL=%q, want 5 and empty", cfg.MaxProvisionPerPass, cfg.DashboardURL)
+	}
+
+	t.Setenv("MAX_PROVISION_PER_PASS", "12")
+	t.Setenv("DASHBOARD_URL", " https://doorman.example.ts.net/ ")
+	if cfg, err = LoadForServe(ServeFlags{}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxProvisionPerPass != 12 || cfg.DashboardURL != "https://doorman.example.ts.net" {
+		t.Errorf("set: MaxProvisionPerPass=%d DashboardURL=%q, want 12 and the trimmed URL", cfg.MaxProvisionPerPass, cfg.DashboardURL)
+	}
+
+	for _, bad := range []string{"doorman.example.ts.net", "ftp://doorman", "https://"} {
+		t.Setenv("DASHBOARD_URL", bad)
+		if _, err := LoadForServe(ServeFlags{}); err == nil || !strings.Contains(err.Error(), "DASHBOARD_URL") {
+			t.Errorf("DASHBOARD_URL=%q: err = %v, want a DASHBOARD_URL problem", bad, err)
+		}
+	}
+	t.Setenv("DASHBOARD_URL", "")
+	t.Setenv("MAX_PROVISION_PER_PASS", "many")
+	if _, err := LoadForServe(ServeFlags{}); err == nil || !strings.Contains(err.Error(), "MAX_PROVISION_PER_PASS") {
+		t.Errorf("bad MAX_PROVISION_PER_PASS: err = %v", err)
 	}
 }

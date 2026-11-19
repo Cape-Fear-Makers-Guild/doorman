@@ -32,6 +32,7 @@ func roleGroups(mentors, interns, club []string) []fakeGroup {
 }
 
 func newRoleEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store.Store) *Engine {
+	seedBystander(st)
 	return New(w, d, m, door, st, discardLogger(), Options{
 		WorkspaceDomain:    "cfmakers.com",
 		BaseAccessPolicyID: "policy-base",

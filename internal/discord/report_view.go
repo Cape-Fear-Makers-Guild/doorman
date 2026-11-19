@@ -57,11 +57,12 @@ var actionVerbs = []struct{ typ, done, pending string }{
 var listLimits = []int{maxListed, 10, 5, 3, 1}
 
 // reportEmbed renders a pass report. wixSiteID enables links to each member's
-// Wix subscription; empty disables them.
-func reportEmbed(r reconcile.PassReport, wixSiteID string) *discordgo.MessageEmbed {
+// Wix subscription, and dashboardURL a link to the dashboard's Plan page;
+// empty disables them.
+func reportEmbed(r reconcile.PassReport, wixSiteID, dashboardURL string) *discordgo.MessageEmbed {
 	var desc string
 	for _, limit := range listLimits {
-		if desc = reportDescription(r, wixSiteID, limit); len(desc) <= maxDescription {
+		if desc = reportDescription(r, wixSiteID, dashboardURL, limit); len(desc) <= maxDescription {
 			break
 		}
 	}
@@ -90,8 +91,11 @@ func reportEmbed(r reconcile.PassReport, wixSiteID string) *discordgo.MessageEmb
 }
 
 // reportDescription is the report body with each list capped at limit lines.
-func reportDescription(r reconcile.PassReport, wixSiteID string, limit int) string {
+func reportDescription(r reconcile.PassReport, wixSiteID, dashboardURL string, limit int) string {
 	var sections []string
+	if g := guardLine(r.WithheldCreations, r.WithheldSuspensions, dashboardURL); g != "" {
+		sections = append(sections, g)
+	}
 	if r.Apply {
 		if len(r.Changed) > 0 {
 			sections = append(sections, actionSection("Changes", r.Changed, true, wixSiteID, limit))
@@ -114,6 +118,33 @@ func reportDescription(r reconcile.PassReport, wixSiteID string, limit int) stri
 		sections = append(sections, "**Recovered:** the pass completed with no errors.")
 	}
 	return strings.Join(sections, "\n\n")
+}
+
+// guardLine summarises what the safety guards withheld (issue #114) and where
+// a person can override them. Empty when nothing was withheld. Why the guard
+// fired is in the pass's error list (and the Plan page).
+func guardLine(creations, suspensions int, dashboardURL string) string {
+	var parts []string
+	if creations > 0 {
+		parts = append(parts, plural(creations, "creation"))
+	}
+	if suspensions > 0 {
+		parts = append(parts, plural(suspensions, "suspension"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "**Safety guard:** withheld " + strings.Join(parts, " and ") +
+		". If they're real, apply them anyway from " + planPageLink(dashboardURL) + "."
+}
+
+// planPageLink names the dashboard's Plan page, as a link when the
+// dashboard's URL (DASHBOARD_URL) is configured.
+func planPageLink(dashboardURL string) string {
+	if dashboardURL == "" {
+		return "the dashboard's Plan page"
+	}
+	return "the [Plan page](" + strings.TrimRight(dashboardURL, "/") + "/plan)"
 }
 
 // actionSection lists actions under a heading, grouped in display order.

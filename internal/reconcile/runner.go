@@ -60,8 +60,8 @@ func (r *Runner) RunSync(ctx context.Context, apply bool) (Summary, error) {
 // The pass runs on the runner's base context, not the HTTP request's: it isn't
 // cancelled when the triggering request returns, but it is tied to the process
 // lifecycle so shutdown can cancel it (via baseCtx) and Wait for it to unwind.
-func (r *Runner) Trigger(apply bool) bool {
-	_, started := r.Start(apply)
+func (r *Runner) Trigger(po PassOptions) bool {
+	_, started := r.StartPass(po)
 	return started
 }
 
@@ -78,6 +78,12 @@ type Outcome struct {
 // never waits on a caller that has stopped listening. If not started, done is
 // nil.
 func (r *Runner) Start(apply bool) (done <-chan Outcome, started bool) {
+	return r.StartPass(PassOptions{Apply: apply})
+}
+
+// StartPass is Start with per-pass options (a person's override of a safety
+// guard, from the dashboard).
+func (r *Runner) StartPass(po PassOptions) (done <-chan Outcome, started bool) {
 	if !r.mu.TryLock() {
 		return nil, false
 	}
@@ -86,9 +92,9 @@ func (r *Runner) Start(apply bool) (done <-chan Outcome, started bool) {
 	go func() {
 		defer r.mu.Unlock()
 		defer r.busy.Store(false)
-		sum, err := r.engine.ReconcileOnce(r.baseCtx, apply)
+		sum, err := r.engine.Reconcile(r.baseCtx, po)
 		if err != nil {
-			r.log.Error("triggered sync pass failed", "apply", apply, "err", err)
+			r.log.Error("triggered sync pass failed", "apply", po.Apply, "err", err)
 		}
 		ch <- Outcome{Summary: sum, Err: err}
 	}()

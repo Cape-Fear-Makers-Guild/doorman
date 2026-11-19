@@ -8,6 +8,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -88,6 +89,13 @@ type Config struct {
 	// MaxSuspendPerPass is the floor of the mass-suspension guard (see
 	// reconcile.Options.MaxSuspendPerPass). 0 means the engine default.
 	MaxSuspendPerPass int
+	// MaxProvisionPerPass is the floor of the mass-creation guard (see
+	// reconcile.Options.MaxProvisionPerPass). 0 means the engine default.
+	MaxProvisionPerPass int
+	// DashboardURL is the dashboard's base URL as people reach it (e.g.
+	// https://doorman.<tailnet>.ts.net), so the Discord bot can link to its
+	// pages. Optional: empty names the page without a link. Env DASHBOARD_URL.
+	DashboardURL string
 	// Mode is doorman serve's resolved run mode (see the Mode type). Only set by
 	// LoadForServe; zero value for every other command.
 	Mode Mode
@@ -259,6 +267,7 @@ func loadRaw() (*Config, []string) {
 		DiscordGuildID:          os.Getenv("DISCORD_GUILD_ID"),
 		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
 		HeartbeatURL:            strings.TrimSpace(os.Getenv("HEARTBEAT_URL")),
+		DashboardURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("DASHBOARD_URL")), "/"),
 	}
 
 	for _, r := range strings.Split(os.Getenv("UNIFI_GOOGLE_ROLES"), ",") {
@@ -299,6 +308,14 @@ func loadRaw() (*Config, []string) {
 
 	if c.MaxSuspendPerPass, err = parseIntOr("MAX_SUSPEND_PER_PASS", 5); err != nil {
 		problems = append(problems, err.Error())
+	}
+	if c.MaxProvisionPerPass, err = parseIntOr("MAX_PROVISION_PER_PASS", 5); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if c.DashboardURL != "" {
+		if u, perr := url.Parse(c.DashboardURL); perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			problems = append(problems, fmt.Sprintf("invalid DASHBOARD_URL %q: want an http(s) URL such as https://doorman.example.ts.net", c.DashboardURL))
+		}
 	}
 
 	return c, problems

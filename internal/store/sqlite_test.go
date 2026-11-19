@@ -588,6 +588,23 @@ func TestSQLite_FailedRunAndSubscriptionIDRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.ListReconcileRuns(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs[0].WithheldCreations != 84 || runs[0].WithheldSuspensions != 12 {
+		t.Errorf("withheld = %d/%d, want 84/12", runs[0].WithheldCreations, runs[0].WithheldSuspensions)
+	}
+}
+
 // TestSQLite_ConnectionPragmas pins the per-connection settings OpenSQLite
 // passes in its DSN: losing busy_timeout would make the service's writes fail
 // with SQLITE_BUSY whenever deploy/sqlite-shell.sh or the backup sidecar

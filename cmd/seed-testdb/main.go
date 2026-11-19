@@ -42,6 +42,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 )
 
@@ -664,9 +665,24 @@ func seed(dbPath, fixturePath string) error {
 	// mutated); false marks an applied one. The newest pass is read-only and
 	// carries a plan covering every action type, so the /plan page and its
 	// per-pass detail view both render a full, grouped plan.
-	pending := []domain.PlannedAction{
-		{Type: domain.ActionProvision, WixMemberID: "wix-owen", Label: "Owen Brooks", Email: "owen.brooks@example.com", Reason: "entitled Wix member with no account yet"},
-		{Type: domain.ActionProvision, WixMemberID: "wix-tara", Label: "Tara Lindqvist", Email: "tara.lindqvist@example.com", Reason: "entitled Wix member with no account yet"},
+	//
+	// Its provisions trip the mass-creation guard (issue #114): eight are
+	// planned against a limit of five, so all eight are withheld and the Plan
+	// page offers to apply them anyway.
+	const guardReason = "8 creations planned exceeds the safety limit of 5 (of 12 entitled members)"
+	var pending []domain.PlannedAction
+	for _, p := range []struct{ id, name string }{
+		{"wix-owen", "Owen Brooks"}, {"wix-tara", "Tara Lindqvist"}, {"wix-amir", "Amir Haddad"},
+		{"wix-bea", "Bea Lorenz"}, {"wix-colm", "Colm Byrne"}, {"wix-dara", "Dara Singh"},
+		{"wix-eli", "Eli Novak"}, {"wix-fern", "Fern Akiyama"},
+	} {
+		pending = append(pending, domain.PlannedAction{
+			Type: domain.ActionProvision, WixMemberID: p.id, Label: p.name,
+			Email:  strings.ToLower(strings.ReplaceAll(p.name, " ", ".")) + "@example.com",
+			Reason: "entitled Wix member with no account yet (WITHHELD: " + guardReason + ")",
+		})
+	}
+	pending = append(pending, []domain.PlannedAction{
 		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
 		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
 		{Type: domain.ActionAdoptUnifi, MemberID: ivyID, Label: "Ivy Nguyen", Email: "inguyen@" + orgDomain, Reason: "active but missing UniFi door user; will adopt existing UniFi user Ivy Nguyen (ivy.nguyen@gmail.com)"},
@@ -675,7 +691,7 @@ func seed(dbPath, fixturePath string) error {
 		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
 		{Type: domain.ActionDeprovision, MemberID: "seed-felix", Label: "Felix Ito", Email: "fito@" + orgDomain, Reason: "no longer entitled; suspend"},
 		{Type: domain.ActionResendWelcome, MemberID: "seed-hana", Label: "Hana Berg", Email: "hberg@" + orgDomain, Reason: "welcome email not yet delivered"},
-	}
+	}...)
 	// An earlier applied pass with its own actions, so opening a non-newest pass in
 	// the history isn't empty either.
 	appliedActions := []domain.PlannedAction{
@@ -699,7 +715,11 @@ func seed(dbPath, fixturePath string) error {
 			StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1,
 			ErrorMessages: []string{"snapshot: list google users failed: oauth2: cannot fetch token: 400 Bad Request, invalid_grant: Invalid email or User ID"},
 		}},
-		{run: domain.ReconcileRun{StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 12, Provisioned: 2, Reactivated: 1, Suspended: 1, WelcomeSent: 1, DryRun: true}, actions: pending},
+		{run: domain.ReconcileRun{
+			StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 12, Provisioned: 8, Reactivated: 1, Suspended: 2,
+			WelcomeSent: 1, DryRun: true, Errors: 1, WithheldCreations: 8,
+			ErrorMessages: []string{reconcile.CreateGuardError + ": " + guardReason},
+		}, actions: pending},
 	}
 	for _, r := range runs {
 		if err := st.SaveReconcileRun(ctx, r.run, r.actions); err != nil {

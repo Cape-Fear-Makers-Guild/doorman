@@ -26,7 +26,7 @@ import (
 // write, mirroring the shape of reconcile.Op's constructors.
 type fakeReconciler struct {
 	mu          sync.Mutex
-	triggers    []bool
+	triggers    []reconcile.PassOptions
 	running     atomic.Bool
 	apply       atomic.Bool
 	linkApply   atomic.Bool
@@ -258,16 +258,29 @@ func (f *fakeReconciler) Diagnose(_ context.Context) []domain.Check {
 	return f.diagnoseChecks
 }
 
-func (f *fakeReconciler) Trigger(apply bool) bool {
+func (f *fakeReconciler) Trigger(po reconcile.PassOptions) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.triggers = append(f.triggers, apply)
+	f.triggers = append(f.triggers, po)
 	return !f.triggerNoop
 }
+
+// calls is each triggered pass's apply flag, in order.
 func (f *fakeReconciler) calls() []bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]bool(nil), f.triggers...)
+	var out []bool
+	for _, po := range f.triggers {
+		out = append(out, po.Apply)
+	}
+	return out
+}
+
+// passes is each triggered pass's options, in order.
+func (f *fakeReconciler) passes() []reconcile.PassOptions {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]reconcile.PassOptions(nil), f.triggers...)
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *store.Memory) {

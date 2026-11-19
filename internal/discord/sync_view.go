@@ -48,7 +48,7 @@ func viewerModeEmbed(apply bool) *discordgo.MessageEmbed {
 }
 
 // outcomeEmbed is what the reply becomes once the pass ends.
-func outcomeEmbed(apply bool, out reconcile.Outcome) *discordgo.MessageEmbed {
+func outcomeEmbed(apply bool, out reconcile.Outcome, dashboardURL string) *discordgo.MessageEmbed {
 	name := passName(apply)
 	if out.Err != nil {
 		// No detail: the error can carry internals (see errorEmbed). The
@@ -64,7 +64,10 @@ func outcomeEmbed(apply bool, out reconcile.Outcome) *discordgo.MessageEmbed {
 	color := accentColor
 	if s.Errors > 0 {
 		color = badColor
-		lines = append(lines, plural(s.Errors, "error")+". See the dashboard's Plan page.")
+		lines = append(lines, plural(s.Errors, "error")+". See "+planPageLink(dashboardURL)+".")
+	}
+	if g := guardLine(s.WithheldCreations, s.WithheldSuspensions, dashboardURL); g != "" {
+		lines = append(lines, g)
 	}
 	return &discordgo.MessageEmbed{
 		Title:       fmt.Sprintf("%s finished in %s", name, humanDuration(s.Duration)),

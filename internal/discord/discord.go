@@ -49,15 +49,19 @@ type Config struct {
 	// to Doorman. cli/serve.go rejects the combination at startup, so in practice
 	// this branch only guards against a caller that skipped that check.
 	ChannelID string
+	// DashboardURL (DASHBOARD_URL) is the dashboard's base URL, so a reply can
+	// link to its Plan page. Empty names the page without linking it.
+	DashboardURL string
 }
 
 // Bot is the running gateway client. Construct with New, then call Run.
 type Bot struct {
 	// guildID is Config.GuildID; the token is deliberately not retained past
 	// New, so the secret isn't reachable from a %+v of a Bot.
-	guildID   string
-	channelID string
-	reporter  Reporter
+	guildID      string
+	channelID    string
+	dashboardURL string
+	reporter     Reporter
 	// sync is nil in viewer mode, where this process runs no passes.
 	sync    *Sync
 	log     *slog.Logger
@@ -162,13 +166,14 @@ func New(cfg Config, reporter Reporter, sync *Sync, log *slog.Logger) (*Bot, err
 	session.Identify.Intents = discordgo.IntentsNone
 
 	b := &Bot{
-		guildID:   cfg.GuildID,
-		channelID: cfg.ChannelID,
-		reporter:  reporter,
-		sync:      sync,
-		log:       log,
-		session:   session,
-		now:       time.Now,
+		guildID:      cfg.GuildID,
+		channelID:    cfg.ChannelID,
+		dashboardURL: cfg.DashboardURL,
+		reporter:     reporter,
+		sync:         sync,
+		log:          log,
+		session:      session,
+		now:          time.Now,
 	}
 	session.AddHandler(b.onInteraction)
 	session.AddHandler(b.onReady)

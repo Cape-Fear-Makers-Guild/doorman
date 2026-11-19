@@ -299,3 +299,19 @@ func TestEngine_ModesCompareAgainstTheirOwnMode(t *testing.T) {
 		t.Errorf("read-only pass: want only Gone Member no longer pending, got %+v", r)
 	}
 }
+
+// A guard's withheld counts ride along with the errors that explain them:
+// reported when the error list changes, not on every pass that repeats it.
+func TestBuildReport_WithheldCountsFollowErrors(t *testing.T) {
+	msg := []string{CreateGuardError + ": the members database is empty but 3 members would be created"}
+	run := domain.ReconcileRun{ErrorMessages: msg, WithheldCreations: 3, WithheldSuspensions: 2}
+
+	r := buildReport(run, nil, baseline{})
+	if r.WithheldCreations != 3 || r.WithheldSuspensions != 2 {
+		t.Errorf("first firing: withheld = %d/%d, want 3/2", r.WithheldCreations, r.WithheldSuspensions)
+	}
+	r = buildReport(run, nil, baseline{errors: msg})
+	if r.WithheldCreations != 0 || r.WithheldSuspensions != 0 || !r.Empty() {
+		t.Errorf("repeat firing: report = %+v, want empty", r)
+	}
+}

@@ -81,6 +81,12 @@ services:
       # Optional dead-man's-switch ping URL, e.g. https://hc-ping.com/<uuid>
       # (see README "Heartbeat"). Empty sends no pings.
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
+      # Optional: the dashboard's tailnet URL, https://doorman.<tailnet>.ts.net,
+      # so Discord messages can link to its Plan page.
+      DASHBOARD_URL: ${DASHBOARD_URL:-}
+      # Safety guard floors (see README "Safety guards"). Empty means 5 each.
+      MAX_PROVISION_PER_PASS: ${MAX_PROVISION_PER_PASS:-}
+      MAX_SUSPEND_PER_PASS: ${MAX_SUSPEND_PER_PASS:-}
     volumes:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro

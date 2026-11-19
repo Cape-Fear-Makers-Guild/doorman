@@ -228,8 +228,8 @@ func TestLinkExistingDependent_ConvertsManualMemberInPlace(t *testing.T) {
 	// The row must be updated in place, not duplicated.
 	if all, err := st.ListAll(ctx); err != nil {
 		t.Fatal(err)
-	} else if len(all) != 2 {
-		t.Errorf("got %d rows, want 2 (sponsor + linked dependent)", len(all))
+	} else if len(all) != 3 {
+		t.Errorf("got %d rows, want 3 (bystander + sponsor + linked dependent)", len(all))
 	}
 }
 

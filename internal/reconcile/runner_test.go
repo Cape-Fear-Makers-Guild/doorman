@@ -44,13 +44,13 @@ func TestRunner_TriggerNoOpWhenBusy(t *testing.T) {
 	r := NewRunner(newRunnerTestEngine(store.NewMemory()), discardLogger(), context.Background(), true, true)
 
 	r.mu.Lock() // stand in for a pass in progress
-	if r.Trigger(false) {
+	if r.Trigger(PassOptions{}) {
 		t.Error("Trigger while busy should return false (no stacking)")
 	}
 	r.mu.Unlock()
 
 	// Once free, Trigger starts a pass.
-	if !r.Trigger(true) {
+	if !r.Trigger(PassOptions{Apply: true}) {
 		t.Error("Trigger while idle should return true")
 	}
 	// Let the async pass finish so the store write completes before the test ends.
@@ -118,7 +118,7 @@ func TestRunner_TriggerUsesBaseContext(t *testing.T) {
 	cancel() // already cancelled: stands in for a shutdown in progress
 	r := NewRunner(eng, discardLogger(), baseCtx, true, true)
 
-	if !r.Trigger(false) {
+	if !r.Trigger(PassOptions{}) {
 		t.Fatal("Trigger while idle should return true")
 	}
 	waitIdle(t, r)

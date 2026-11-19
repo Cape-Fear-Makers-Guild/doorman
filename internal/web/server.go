@@ -62,7 +62,9 @@ type Config struct {
 // buttons — and, since that process doesn't own the state database, blocks
 // every write.
 type Reconciler interface {
-	Trigger(apply bool) bool
+	// Trigger starts a pass in the background; false if one is already
+	// running.
+	Trigger(po reconcile.PassOptions) bool
 	Status() reconcile.Status
 	// Do runs one engine mutation, serialized against reconcile passes and
 	// every other Do call. Returns a nil member for ops that produce no row.
@@ -135,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /plan/{runID}", s.handlePlanDetail)
 	mux.HandleFunc("POST /plan/check", s.handlePlanCheck)
 	mux.HandleFunc("POST /plan/reconcile", s.handlePlanReconcile)
+	mux.HandleFunc("POST /plan/override", s.handlePlanOverride)
 	mux.HandleFunc("GET /diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("POST /diagnostics/run", s.handleDiagnosticsRun)
 	mux.HandleFunc("GET /audit", s.handleAudit)

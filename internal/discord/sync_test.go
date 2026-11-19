@@ -185,6 +185,13 @@ func TestOutcomeEmbed(t *testing.T) {
 			want: []string{"2 errors"}, notWant: []string{"secret"},
 		},
 		{
+			name: "safety guard withheld creations", apply: true,
+			out: reconcile.Outcome{Summary: reconcile.Summary{Entitled: 90, Errors: 1, WithheldCreations: 84,
+				ErrorMessages: []string{"creations withheld by safety guard: ..."}}},
+			wantTitle: "Sync pass finished in 0s", wantColor: badColor,
+			want: []string{"**Safety guard:** withheld 84 creations", "the dashboard's Plan page"},
+		},
+		{
 			name: "pass failed", apply: true,
 			out:       reconcile.Outcome{Err: errors.New("wix read failed: token=abc")},
 			wantTitle: "Sync pass failed", wantColor: badColor,
@@ -193,7 +200,7 @@ func TestOutcomeEmbed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e := outcomeEmbed(c.apply, c.out)
+			e := outcomeEmbed(c.apply, c.out, "")
 			if e.Title != c.wantTitle {
 				t.Errorf("title = %q, want %q", e.Title, c.wantTitle)
 			}

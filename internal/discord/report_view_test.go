@@ -18,7 +18,7 @@ func TestReportEmbed_AppliedChangesLinkToWix(t *testing.T) {
 			Email: "zed@example.com", WixSubscriptionID: "sub-z"},
 		{Type: domain.ActionProvision, Label: "Amy Aye", Reason: "entitled Wix member with no account yet",
 			Email: "amy@example.com"},
-	}}, "site-1")
+	}}, "site-1", "")
 
 	if e.Title != "Sync pass (applied)" || e.Color != accentColor {
 		t.Errorf("title/color = %q/%x", e.Title, e.Color)
@@ -37,7 +37,7 @@ func TestReportEmbed_AppliedChangesLinkToWix(t *testing.T) {
 func TestReportEmbed_NoSiteIDMeansNoLinks(t *testing.T) {
 	e := reportEmbed(reconcile.PassReport{Apply: true, Changed: []domain.PlannedAction{
 		{Type: domain.ActionDeprovision, Label: "Zed", WixSubscriptionID: "sub-z"},
-	}}, "")
+	}}, "", "")
 	if strings.Contains(e.Description, "](") {
 		t.Errorf("linked without a site id: %s", e.Description)
 	}
@@ -48,7 +48,7 @@ func TestReportEmbed_ReadOnlySections(t *testing.T) {
 		NowPending:      []domain.PlannedAction{{Type: domain.ActionReactivate, Label: "Back Again"}},
 		NoLongerPending: []domain.PlannedAction{{Type: domain.ActionDeprovision, WixMemberID: "wix-9"}},
 		PlanEmpty:       true,
-	}, "")
+	}, "", "")
 	want := "**Now pending** (1)\n• Back Again — reactivate\n\n" +
 		"**No longer pending** (1)\n• Wix member wix-9 — suspend\n\n" +
 		"The plan is empty: nothing is pending."
@@ -58,7 +58,7 @@ func TestReportEmbed_ReadOnlySections(t *testing.T) {
 }
 
 func TestReportEmbed_ErrorsFailureAndRecovery(t *testing.T) {
-	e := reportEmbed(reconcile.PassReport{Apply: true, Failed: true, Errors: []string{"wix read failed: 401"}}, "")
+	e := reportEmbed(reconcile.PassReport{Apply: true, Failed: true, Errors: []string{"wix read failed: 401"}}, "", "")
 	if e.Title != "Sync pass failed (applied)" || e.Color != badColor {
 		t.Errorf("failed: title/color = %q/%x", e.Title, e.Color)
 	}
@@ -66,7 +66,7 @@ func TestReportEmbed_ErrorsFailureAndRecovery(t *testing.T) {
 		t.Errorf("failed: description = %q, want %q", e.Description, want)
 	}
 
-	e = reportEmbed(reconcile.PassReport{Recovered: true}, "")
+	e = reportEmbed(reconcile.PassReport{Recovered: true}, "", "")
 	if e.Color != goodColor || !strings.Contains(e.Description, "Recovered") {
 		t.Errorf("recovered: color=%x description=%q", e.Color, e.Description)
 	}
@@ -77,7 +77,7 @@ func TestReportEmbed_CapsListsAtFifteen(t *testing.T) {
 	for i := range 20 {
 		actions = append(actions, domain.PlannedAction{Type: domain.ActionDeprovision, Label: fmt.Sprintf("Member %02d", i)})
 	}
-	e := reportEmbed(reconcile.PassReport{NowPending: actions}, "")
+	e := reportEmbed(reconcile.PassReport{NowPending: actions}, "", "")
 	lines := strings.Split(e.Description, "\n")
 	if got := len(lines); got != 1+15+1 {
 		t.Errorf("lines = %d, want heading + 15 + overflow:\n%s", got, e.Description)
@@ -101,7 +101,7 @@ func TestReportEmbed_ShrinksListsToFitDiscordLimit(t *testing.T) {
 	for i := range errs {
 		errs[i] = fmt.Sprintf("error %02d: %s", i, long)
 	}
-	e := reportEmbed(reconcile.PassReport{NowPending: actions, NoLongerPending: actions, Errors: errs}, "site")
+	e := reportEmbed(reconcile.PassReport{NowPending: actions, NoLongerPending: actions, Errors: errs}, "site", "")
 	if len(e.Description) > maxDescription {
 		t.Fatalf("description is %d bytes, over Discord's %d", len(e.Description), maxDescription)
 	}
@@ -117,7 +117,7 @@ func TestReportEmbed_ShrinksListsToFitDiscordLimit(t *testing.T) {
 func TestReportEmbed_EscapesMarkdown(t *testing.T) {
 	e := reportEmbed(reconcile.PassReport{Apply: true, Changed: []domain.PlannedAction{
 		{Type: domain.ActionProvision, Label: "*Bob* [x](http://evil)", WixSubscriptionID: "s"},
-	}}, "site")
+	}}, "site", "")
 	want := `• [\*Bob\* \[x\]\(http://evil\)](https://manage.wix.com/dashboard/site/subscriptions/s) — provisioned`
 	if !strings.Contains(e.Description, want) {
 		t.Errorf("description = %q, want it to contain %q", e.Description, want)
@@ -131,5 +131,31 @@ func TestTruncate(t *testing.T) {
 	got := truncate("héllo wörld", 7)
 	if len(got) > 7 || !strings.HasSuffix(got, "…") || !strings.HasPrefix(got, "hé") {
 		t.Errorf("truncate = %q (%d bytes)", got, len(got))
+	}
+}
+
+// A safety guard that fired leads the report with what it withheld and a
+// link to the Plan page, where a person can override it (issue #114).
+func TestReportEmbed_SafetyGuardLinksPlanPage(t *testing.T) {
+	r := reconcile.PassReport{
+		Apply: true, WithheldCreations: 84,
+		Errors: []string{reconcile.CreateGuardError + ": the members database is empty but 84 members would be created"},
+	}
+	e := reportEmbed(r, "", "https://doorman.example.ts.net/")
+	want := "**Safety guard:** withheld 84 creations. If they're real, apply them anyway from the [Plan page](https://doorman.example.ts.net/plan)."
+	if !strings.HasPrefix(e.Description, want) {
+		t.Errorf("description =\n%s\nwant it to start with\n%s", e.Description, want)
+	}
+	if !strings.Contains(e.Description, "members database is empty") {
+		t.Error("the guard's reason should still be in the error list")
+	}
+	if e.Color != badColor {
+		t.Errorf("color = %#x, want bad", e.Color)
+	}
+
+	r.WithheldSuspensions = 1
+	if e := reportEmbed(r, "", ""); !strings.Contains(e.Description,
+		"withheld 84 creations and 1 suspension. If they're real, apply them anyway from the dashboard's Plan page.") {
+		t.Errorf("without DASHBOARD_URL: description = %q", e.Description)
 	}
 }

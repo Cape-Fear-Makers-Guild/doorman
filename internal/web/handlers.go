@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -346,27 +347,72 @@ func (s *Server) handlePlanDetail(w http.ResponseWriter, r *http.Request) {
 // and no-ops if one is already in flight) and return the refreshed panel, which
 // then polls itself until the pass completes.
 func (s *Server) handlePlanCheck(w http.ResponseWriter, r *http.Request) {
-	s.triggerAndRenderPanel(w, r, false)
+	s.triggerAndRenderPanel(w, r, reconcile.PassOptions{})
 }
 
 func (s *Server) handlePlanReconcile(w http.ResponseWriter, r *http.Request) {
-	s.triggerAndRenderPanel(w, r, true)
+	s.triggerAndRenderPanel(w, r, reconcile.PassOptions{Apply: true})
 }
 
-func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, apply bool) {
+// handlePlanOverride triggers a full pass that overrides the safety guards
+// (issue #114) for up to the given number of creations and suspensions: the
+// counts the last pass withheld, which the person just confirmed. If the pass
+// plans more than they approved, the guard withholds them again and the Plan
+// panel asks again with the new count.
+func (s *Server) handlePlanOverride(w http.ResponseWriter, r *http.Request) {
+	creations, errC := nonNegativeInt(r.FormValue("creations"))
+	suspensions, errS := nonNegativeInt(r.FormValue("suspensions"))
+	if errC != nil || errS != nil || creations+suspensions == 0 {
+		http.Error(w, "override needs a count of creations and/or suspensions to allow", http.StatusBadRequest)
+		return
+	}
+	s.triggerAndRenderPanel(w, r, reconcile.PassOptions{
+		Apply: true, AllowCreations: creations, AllowSuspensions: suspensions,
+	})
+}
+
+// nonNegativeInt parses an optional form count: "" is 0.
+func nonNegativeInt(v string) (int, error) {
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err == nil && n < 0 {
+		err = fmt.Errorf("negative count %d", n)
+	}
+	return n, err
+}
+
+func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, po reconcile.PassOptions) {
 	if s.reconciler == nil {
 		http.Error(w, "no sync credentials configured", http.StatusForbidden)
 		return
 	}
-	started := s.reconciler.Trigger(apply)
+	started := s.reconciler.Trigger(po)
 	// Only a full (apply) pass is a mutation worth auditing; a read-only check
 	// changes nothing, and a no-op trigger (one was already running) didn't
 	// start anything new to record. What the applied pass actually did is
 	// already captured separately in reconcile_runs/planned_actions.
-	if started && apply {
+	switch {
+	case !started || !po.Apply:
+	case po.AllowCreations > 0 || po.AllowSuspensions > 0:
+		s.recordAudit(r, "plan.override", "", overrideDetail(po))
+	default:
 		s.recordAudit(r, "plan.reconcile", "", "triggered a full sync pass")
 	}
 	s.handlePlanPanel(w, r)
+}
+
+// overrideDetail describes an override for the audit log.
+func overrideDetail(po reconcile.PassOptions) string {
+	var parts []string
+	if po.AllowCreations > 0 {
+		parts = append(parts, fmt.Sprintf("up to %d creations", po.AllowCreations))
+	}
+	if po.AllowSuspensions > 0 {
+		parts = append(parts, fmt.Sprintf("up to %d suspensions", po.AllowSuspensions))
+	}
+	return "triggered a full sync pass overriding the safety guards: " + strings.Join(parts, " and ")
 }
 
 // linkCandidates recomputes the current link proposals from the cached

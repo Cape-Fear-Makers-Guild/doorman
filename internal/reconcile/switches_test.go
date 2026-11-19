@@ -17,6 +17,7 @@ import (
 // Tests for the GOOGLE_PROVISIONING / WELCOME_EMAIL switches (issue #120).
 
 func newSwitchedEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store.Store, noGoogle, noWelcome bool) *Engine {
+	seedBystander(st)
 	return New(w, d, m, door, st, discardLogger(), Options{
 		WorkspaceDomain:      "cfmakers.com",
 		BaseAccessPolicyID:   "policy-base",

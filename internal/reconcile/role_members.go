@@ -27,31 +27,8 @@ import (
 // matches an existing row is left alone: that row's own adopt step links it
 // (completeUnifi / planAdopt), after which the role entitles that row instead.
 func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAction, all []*domain.Member,
-	roles Roles, apply bool, sum *Summary) []domain.PlannedAction {
-	if !roles.OK {
-		return plan
-	}
-	claimed := make(map[string]bool, len(all))
-	emails := make(map[string]bool, 2*len(all))
-	for _, m := range all {
-		if m.UnifiUserID != "" {
-			claimed[m.UnifiUserID] = true
-		}
-		for _, em := range []string{m.PersonalEmail, m.GoogleEmail} {
-			if em = strings.ToLower(strings.TrimSpace(em)); em != "" {
-				emails[em] = true
-			}
-		}
-	}
-	for _, u := range roles.Users {
-		if claimed[u.ID] {
-			continue
-		}
-		if em := strings.ToLower(strings.TrimSpace(u.Email)); em != "" && emails[em] {
-			e.log.Debug("role door user matches an existing member by email; left for that member's adopt step",
-				"unifi_user_id", u.ID)
-			continue
-		}
+	roles Roles, apply bool, withheld string, sum *Summary) []domain.PlannedAction {
+	for _, u := range unclaimedRoleUsers(all, roles) {
 		google := e.googleOn() && roles.WantsGoogle(u.ID)
 		reason := "in role " + strings.Join(roles.Names(u.ID), ", ") + " with no member yet; links the existing door user"
 		switch {
@@ -65,6 +42,9 @@ func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAc
 			}
 		default:
 			reason += "; door access only"
+		}
+		if withheld != "" {
+			reason += withheldNote(withheld)
 		}
 		plan = append(plan, domain.PlannedAction{
 			Type:   domain.ActionProvisionRole,
@@ -80,6 +60,40 @@ func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAc
 		}
 	}
 	return plan
+}
+
+// unclaimedRoleUsers are the door users in a role that no member row claims,
+// by UniFi id or by email: each is a role member planProvisionRoles creates.
+// A door user whose email matches an existing row is left for that row's own
+// adopt step (completeUnifi / planAdopt), after which the role entitles that
+// row instead. Empty when the roles couldn't be read.
+func unclaimedRoleUsers(all []*domain.Member, roles Roles) []unifi.User {
+	if !roles.OK {
+		return nil
+	}
+	claimed := make(map[string]bool, len(all))
+	emails := make(map[string]bool, 2*len(all))
+	for _, m := range all {
+		if m.UnifiUserID != "" {
+			claimed[m.UnifiUserID] = true
+		}
+		for _, em := range []string{m.PersonalEmail, m.GoogleEmail} {
+			if em = strings.ToLower(strings.TrimSpace(em)); em != "" {
+				emails[em] = true
+			}
+		}
+	}
+	var out []unifi.User
+	for _, u := range roles.Users {
+		if claimed[u.ID] {
+			continue
+		}
+		if em := strings.ToLower(strings.TrimSpace(u.Email)); em != "" && emails[em] {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
 }
 
 // provisionRoleMember stores a role member linked to door user u, then gives

@@ -154,6 +154,8 @@ func (a *app) serveCmd() *cobra.Command {
 						Token:     a.cfg.DiscordBotToken,
 						GuildID:   a.cfg.DiscordGuildID,
 						ChannelID: a.cfg.DiscordChannelID,
+						// Links the Plan page from guard notices (issue #114).
+						DashboardURL: a.cfg.DashboardURL,
 					},
 					reporter, sync, a.log)
 				if err != nil {
@@ -165,7 +167,9 @@ func (a *app) serveCmd() *cobra.Command {
 				// reconcile loop and the dashboard's trigger buttons both start
 				// below.
 				if d != nil {
-					notifier := bot.NewNotifier(discord.NotifierConfig{WixSiteID: a.cfg.WixSiteID})
+					notifier := bot.NewNotifier(discord.NotifierConfig{
+						WixSiteID: a.cfg.WixSiteID, DashboardURL: a.cfg.DashboardURL,
+					})
 					d.engine.SetNotifier(notifier)
 					go func() {
 						defer func() {

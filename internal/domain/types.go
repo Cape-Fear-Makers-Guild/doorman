@@ -244,6 +244,11 @@ type ReconcileRun struct {
 	// compared against the next pass (issue #118). Views that want "the latest
 	// plan" should skip failed runs; see LatestCompleted.
 	Failed bool
+	// WithheldCreations and WithheldSuspensions are how many creations and
+	// suspensions a safety guard withheld this pass (0 when it didn't fire).
+	// The dashboard offers to apply that many anyway.
+	WithheldCreations   int
+	WithheldSuspensions int
 }
 
 // LatestCompleted returns the first run in runs (newest first, as the store
