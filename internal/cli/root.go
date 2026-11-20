@@ -109,7 +109,18 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 	gsvc.Log = a.log
 	wc := wix.New(a.cfg.WixAPIKey, a.cfg.WixSiteID)
 	wc.Log = a.log
-	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, a.cfg.UnifiTLSInsecure)
+	tlsCfg, err := a.cfg.UnifiTLS.Config()
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case a.cfg.UnifiTLS.InsecureSkipVerify:
+		a.log.Warn("UNIFI_TLS_INSECURE_SKIP_VERIFY is on: the UniFi console's certificate is NOT checked, " +
+			"so anyone on the network path can capture the bearer token. Pin the certificate with UNIFI_TLS_PIN_CERT_PATH instead.")
+	case a.cfg.UnifiTLS.PinCertPath != "":
+		a.log.Info("unifi: console certificate pinned", "path", a.cfg.UnifiTLS.PinCertPath)
+	}
+	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, tlsCfg)
 	uc.Log = a.log
 
 	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{

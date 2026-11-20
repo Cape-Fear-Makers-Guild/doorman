@@ -44,7 +44,9 @@ services:
       GOOGLE_IMPERSONATE: ${GOOGLE_IMPERSONATE:?set GOOGLE_IMPERSONATE}
       GOOGLE_SA_JSON_PATH: /secrets/sa.json
       UNIFI_BASE_URL: ${UNIFI_BASE_URL:?set UNIFI_BASE_URL}
-      UNIFI_TLS_INSECURE: "true" # self-signed console cert; prefer pinning a CA later
+      # The console's certificate, pinned (README "Pinning the UniFi console
+      # certificate"); mounted below from secrets/unifi-console.pem.
+      UNIFI_TLS_PIN_CERT_PATH: /secrets/unifi-console.pem
       # Human-facing UniFi Access console (distinct from UNIFI_BASE_URL's API
       # endpoint above) — powers the member detail page's "open in UniFi
       # Access" link. Optional: omit to leave that link off. Set via .env,
@@ -90,6 +92,7 @@ services:
     volumes:
       - doorman-data:/data
       - ./secrets/sa.json:/secrets/sa.json:ro
+      - ./secrets/unifi-console.pem:/secrets/unifi-console.pem:ro
 
   # Rotating backups of doorman's database, taken live (see backup/backup.sh
   # and README "Backups"). Also provides sqlite3 for ./sqlite-shell.sh.

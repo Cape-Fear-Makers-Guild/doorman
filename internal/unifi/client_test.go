@@ -38,7 +38,7 @@ func TestListUsersPaginates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "tok", false)
+	c := New(srv.URL, "tok", nil)
 	users, err := c.ListUsers(context.Background())
 	if err != nil {
 		t.Fatalf("ListUsers: %v", err)
@@ -64,7 +64,7 @@ func TestGetUserDecodesPoliciesAndPIN(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "tok", false)
+	c := New(srv.URL, "tok", nil)
 	u, err := c.GetUser(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("GetUser: %v", err)
@@ -95,7 +95,7 @@ func TestErrorEnvelopeBecomesAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "tok", false)
+	c := New(srv.URL, "tok", nil)
 	_, err := c.ListUsers(context.Background())
 	if err == nil {
 		t.Fatal("ListUsers: want error, got nil")
@@ -115,7 +115,7 @@ func TestUpdateUserEmailSendsOnlyTheEmail(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "tok", false)
+	c := New(srv.URL, "tok", nil)
 	if err := c.UpdateUserEmail(context.Background(), "abc", "jane@example.com"); err != nil {
 		t.Fatalf("UpdateUserEmail: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestGetAccessPolicy(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	p, err := New(srv.URL, "tok", false).GetAccessPolicy(context.Background(), "p1")
+	p, err := New(srv.URL, "tok", nil).GetAccessPolicy(context.Background(), "p1")
 	if err != nil {
 		t.Fatalf("GetAccessPolicy: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestUserGroups(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := New(srv.URL, "tok", false)
+	c := New(srv.URL, "tok", nil)
 	policies, err := c.ListUserGroupPolicies(context.Background(), "g1")
 	if err != nil {
 		t.Fatalf("ListUserGroupPolicies: %v", err)

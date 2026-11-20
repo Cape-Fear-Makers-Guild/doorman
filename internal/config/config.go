@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cfmakers/doorman/internal/unifi"
 )
 
 // Config is the fully-resolved runtime configuration. Secret fields hold values,
@@ -31,7 +33,9 @@ type Config struct {
 	UnifiBaseURL            string
 	UnifiBearerToken        string
 	UnifiBaseAccessPolicyID string
-	UnifiTLSInsecure        bool
+	// UnifiTLS is how the console's certificate is checked: env
+	// UNIFI_TLS_PIN_CERT_PATH, or UNIFI_TLS_INSECURE_SKIP_VERIFY for a lab.
+	UnifiTLS unifi.TLSOptions
 	// UnifiGoogleRoles names the roles (UniFi user groups carrying the base
 	// access policy) whose members also get a Google Workspace account; members
 	// of any other role get door access only. Env UNIFI_GOOGLE_ROLES, a
@@ -347,9 +351,9 @@ func loadRaw() (*Config, []string) {
 	if c.LinksApply, err = parseBoolOr("LINKS_APPLY", false); err != nil {
 		problems = append(problems, err.Error())
 	}
-	if c.UnifiTLSInsecure, err = parseBoolOr("UNIFI_TLS_INSECURE", false); err != nil {
-		problems = append(problems, err.Error())
-	}
+	var tlsProblems []string
+	c.UnifiTLS, tlsProblems = unifi.TLSOptionsFromEnv()
+	problems = append(problems, tlsProblems...)
 	if c.GoogleProvisioning, err = parseSwitchOr("GOOGLE_PROVISIONING", true); err != nil {
 		problems = append(problems, err.Error())
 	}

@@ -662,7 +662,8 @@ All config comes from the environment; required values are validated at startup.
 | `UNIFI_BEARER_TOKEN` | ✅ | UniFi Access API token |
 | `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create. Validated against the controller at startup and every pass: sync mode refuses to start on an invalid id, and while it is invalid no door users are created or repaired |
 | `UNIFI_GOOGLE_ROLES` | – | comma-separated role names (UniFi user groups carrying the base policy) whose role members also get a Google account, e.g. `Intern`; case-insensitive. Default empty: every role is door-only. See [Roles](#how-it-works). |
-| `UNIFI_TLS_INSECURE` | – | `true` for self-signed console cert (default false) |
+| `UNIFI_TLS_PIN_CERT_PATH` | – | PEM file holding the console's own certificate; doorman connects only when the console presents exactly it. See [Pinning the UniFi console certificate](#pinning-the-unifi-console-certificate). |
+| `UNIFI_TLS_INSECURE_SKIP_VERIFY` | – | `true` turns certificate checking off entirely, for a lab console. Logs a warning on every start; can't be combined with `UNIFI_TLS_PIN_CERT_PATH`. The old `UNIFI_TLS_INSECURE` is refused at startup. |
 | `UNIFI_CONSOLE_URL` | – | the human-facing UniFi Access console, e.g. `https://unifi.ui.com/consoles/<console-id>` — distinct from `UNIFI_BASE_URL`'s API endpoint. Powers the member detail page's "open in UniFi Access" link; omitted entirely if unset. |
 | `STATE_DB_PATH` | – | default `/data/doorman.db` |
 | `POLL_INTERVAL` | – | default `10m` |
@@ -770,6 +771,41 @@ curl -sk -H "Authorization: Bearer $UNIFI_BEARER_TOKEN" \
   "$UNIFI_BASE_URL/api/v1/developer/access_policies"
 ```
 
+### Pinning the UniFi console certificate
+
+The bearer token opens doors, so doorman must not send it to anything that
+merely claims to be the console. Ordinary TLS verification can't work here: the
+console's certificate is signed by a private `UniFi-Access-CA` that it doesn't
+send, and it carries no subject alternative names, so Go has no hostname to
+match it against. Instead doorman **pins** the certificate: set
+`UNIFI_TLS_PIN_CERT_PATH` to a PEM copy of it, and doorman connects only when
+the console presents exactly that certificate. Anything else fails closed, with
+an error naming the presented certificate's SHA-256 fingerprint.
+
+Fetch it from a machine that reaches the console, **on a network you trust**
+(you are deciding, once, which certificate to believe):
+
+```sh
+cd deploy
+openssl s_client -connect <console-ip>:12445 </dev/null 2>/dev/null \
+  | openssl x509 -outform PEM > secrets/unifi-console.pem
+openssl x509 -in secrets/unifi-console.pem -noout -subject -enddate -fingerprint -sha256
+```
+
+Compare the fingerprint against the console's certificate as the UniFi UI or
+another trusted machine shows it. `deploy/secrets/` is gitignored, and the
+compose file mounts the file read-only at `/secrets/unifi-console.pem`.
+
+If the console's certificate changes (a factory reset, a reinstall, or a
+certificate you upload yourself), every UniFi call fails with "does not match the
+pinned certificate". Fetch the new one the same way. To roll over without an
+outage, put both certificates in the one file; doorman accepts any certificate
+the file holds.
+
+For a lab console where none of this matters,
+`UNIFI_TLS_INSECURE_SKIP_VERIFY=true` turns checking off entirely. Doorman logs a
+warning about it on every start.
+
 ## Google Workspace setup
 
 Doorman uses a **GCP service account with domain-wide delegation** (DWD) to manage
@@ -832,6 +868,9 @@ go vet ./...
 cd deploy
 cp ../.env.example .env        # fill in secrets
 mkdir -p secrets && cp /path/to/sa.json secrets/sa.json
+# the console's certificate (see "Pinning the UniFi console certificate")
+openssl s_client -connect <console-ip>:12445 </dev/null 2>/dev/null \
+  | openssl x509 -outform PEM > secrets/unifi-console.pem
 docker compose up -d --build
 ```
 
@@ -931,7 +970,8 @@ data volume.
 The database is the only state, so a move is a backup and a restore:
 
 1. On the new host, clone the repo and copy over `deploy/.env` and
-   `deploy/secrets/sa.json`. Make sure it can reach `UNIFI_BASE_URL`.
+   `deploy/secrets/` (`sa.json` and `unifi-console.pem`). Make sure it can reach
+   `UNIFI_BASE_URL`.
 2. On the old host, stop doorman **before** starting the new one. The database
    lock only works within one host, so two hosts in `sync` mode would both make
    changes, and a shared Discord bot token would answer twice. Then take a final

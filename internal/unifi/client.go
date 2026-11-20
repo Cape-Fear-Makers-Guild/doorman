@@ -44,16 +44,16 @@ type HTTPClient struct {
 	Log *slog.Logger
 }
 
-// New builds a UniFi client. If tlsInsecure is true, server-cert verification is
-// skipped (for self-signed console certs); prefer pinning a CA in production.
-func New(baseURL, token string, tlsInsecure bool) *HTTPClient {
+// New builds a UniFi client that dials with tlsCfg (from TLSOptions.Config);
+// nil means ordinary verification against the system roots.
+func New(baseURL, token string, tlsCfg *tls.Config) *HTTPClient {
 	return &HTTPClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   token,
 		http: &http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: tlsInsecure}, //nolint:gosec // opt-in for self-signed labs
+				TLSClientConfig: tlsCfg,
 			},
 		},
 	}
