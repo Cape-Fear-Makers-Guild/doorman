@@ -13,7 +13,10 @@ templ (s *Server) AuditPage(entries []auditView) {
 			Who changed what, and when. Changes made from the dashboard show the
 			shared dashboard login until per-user sign-in lands; Discord commands
 			show the Discord user; changes a sync pass applied on its own show
-			<code>reconcile</code>, with the reason the pass gave.
+			<code>reconcile</code>, with the reason the pass gave. A sync-pass
+			change that failed is marked <strong>failed</strong>, and a safety
+			guard holding changes back is marked <strong>withheld</strong>; a
+			failure that repeats on every pass is recorded once, when it starts.
 		</p>
 		<table class="sortable">
 			<thead>
@@ -21,10 +24,20 @@ templ (s *Server) AuditPage(entries []auditView) {
 			</thead>
 			<tbody>
 				for _, v := range entries {
-					<tr>
+					<tr class={ templ.KV("audit-failed", v.Outcome == "failed"), templ.KV("audit-withheld", v.Outcome == "withheld") }>
 						<td>{ v.Entry.At.Local().Format("2006-01-02 15:04:05") }</td>
 						<td>{ v.Entry.Actor }</td>
-						<td><code>{ v.Entry.Action }</code></td>
+						<td>
+							switch v.Outcome {
+								case "failed":
+									@badge("bad", "failed")
+									{ " " }
+								case "withheld":
+									@badge("warn", "withheld")
+									{ " " }
+							}
+							<code>{ v.Entry.Action }</code>
+						</td>
 						<td>
 							{ v.Entry.Detail }
 							if v.MemberID != "" {

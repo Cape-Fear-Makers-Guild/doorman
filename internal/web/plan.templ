@@ -73,6 +73,8 @@ templ PlanPanel(pv planView) {
 				From the pass { ago(ctx, pv.LatestRun.StartedAt) } ago.
 				if pv.LatestRun.DryRun {
 					{ " These are what a full sync would do." }
+				} else if sum := outcomeSummary(pv.Actions); sum != "" {
+					{ " " + sum }
 				} else {
 					{ " This pass applied them." }
 				}
@@ -170,6 +172,9 @@ templ (s *Server) PlanDetailPage(run domain.ReconcileRun, actions []domain.Plann
 		<p class="muted">
 			<a class="rowlink" href="/plan">← back to plan</a>
 			&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
+			if sum := outcomeSummary(actions); sum != "" {
+				&nbsp;·&nbsp; { sum }
+			}
 		</p>
 		@runErrors(run.ErrorMessages)
 		@planActionGroups(groupActions(actions), statuses)
@@ -190,6 +195,8 @@ templ runErrors(messages []string) {
 }
 
 // planActionGroups renders planned actions grouped by type, or an empty note.
+// For an applied pass, a Result column shows what the pass did with each
+// action, and the error when it failed.
 // The deprovision group additionally shows each member's current Google/UniFi
 // badges, so it's obvious at a glance whether "suspend" is a real external
 // change or just catching up doorman's own record on someone already
@@ -206,6 +213,9 @@ templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberSt
 						<th>Member</th><th>Email</th><th>Reason</th>
 						if g.Type == domain.ActionDeprovision {
 							<th>Google</th><th>UniFi</th>
+						}
+						if g.HasOutcome {
+							<th>Result</th>
 						}
 					</tr>
 				</thead>
@@ -224,6 +234,14 @@ templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberSt
 							if g.Type == domain.ActionDeprovision {
 								<td>@badge(googleBadge(statusView(statuses, a.MemberID)))</td>
 								<td>@badge(unifiBadge(statusView(statuses, a.MemberID)))</td>
+							}
+							if g.HasOutcome {
+								<td class="outcome">
+									@badge(outcomeBadge(a))
+									if a.Err != "" {
+										<div class="outcome-error">{ a.Err }</div>
+									}
+								</td>
 							}
 						</tr>
 					}

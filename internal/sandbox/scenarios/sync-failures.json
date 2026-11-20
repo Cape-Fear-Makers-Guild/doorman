@@ -1,0 +1,21 @@
+{
+  "description": "Six members have lapsed at once, which trips the mass-suspension guard, and you can make Google fail. Run a full sync: /audit shows one 'withheld' row for the guard trip, not six. On /sandbox set Google to '503 on every call', then override the guard from the Plan page: /audit gets the plan.override row and one 'failed' row per suspension, naming the error (each call is retried, so this pass takes about a minute). Override again: the same failures add no new rows. Set Google back to working and override once more: the suspensions go through, each with its own row.",
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Carol", "last": "Petrov", "email": "carol.petrov@gmail.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Dave", "last": "Santos", "email": "dave.santos@gmail.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Erin", "last": "Johanssen", "email": "erin.johanssen@gmail.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -3}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Frank", "last": "Mbeki", "email": "frank.mbeki@gmail.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -5}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Haruto", "last": "Kim", "email": "haruto.kim@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -8}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Iris", "last": "Yamamoto", "email": "iris.yamamoto@example.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -12}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Jae", "last": "Park", "email": "jae.park@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -20}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Keiko", "last": "Rossi", "email": "keiko.rossi@gmail.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -30}, "google": {}, "unifi": {}, "member": {}}
+  ]
+}

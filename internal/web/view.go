@@ -401,22 +401,79 @@ type actionGroup struct {
 	Type    string
 	Label   string
 	Actions []domain.PlannedAction
+	// HasOutcome is set when any action records what an applied pass did
+	// with it, so the group shows a Result column.
+	HasOutcome bool
 }
 
 // groupActions buckets planned actions by type into the fixed display order,
 // omitting empty groups.
 func groupActions(actions []domain.PlannedAction) []actionGroup {
 	byType := make(map[string][]domain.PlannedAction)
+	outcome := make(map[string]bool)
 	for _, a := range actions {
 		byType[a.Type] = append(byType[a.Type], a)
+		if a.Outcome != "" {
+			outcome[a.Type] = true
+		}
 	}
 	out := make([]actionGroup, 0, len(planActionOrder))
 	for _, g := range planActionOrder {
 		if len(byType[g.typ]) > 0 {
-			out = append(out, actionGroup{Type: g.typ, Label: g.label, Actions: byType[g.typ]})
+			out = append(out, actionGroup{Type: g.typ, Label: g.label, Actions: byType[g.typ], HasOutcome: outcome[g.typ]})
 		}
 	}
 	return out
+}
+
+// outcomeBadge returns the (class, text) pill for what an applied pass did
+// with an action. An action that went through with an error in a later step
+// is "applied, with errors".
+func outcomeBadge(a domain.PlannedAction) (class, text string) {
+	switch a.Outcome {
+	case domain.OutcomeApplied:
+		if a.Err != "" {
+			return "warn", "applied, with errors"
+		}
+		return "ok", "applied"
+	case domain.OutcomeFailed:
+		return "bad", "failed"
+	case domain.OutcomeNotAttempted:
+		return "muted", "not attempted"
+	}
+	return "muted", "unknown"
+}
+
+// outcomeSummary says what an applied pass did with its plan, e.g. "This
+// pass applied 2; 6 failed." It is "" when the actions record no outcome (a
+// read-only pass, or one saved before outcomes were recorded).
+func outcomeSummary(actions []domain.PlannedAction) string {
+	var applied, failed, skipped int
+	known := false
+	for _, a := range actions {
+		switch a.Outcome {
+		case domain.OutcomeApplied:
+			applied++
+		case domain.OutcomeFailed:
+			failed++
+		case domain.OutcomeNotAttempted:
+			skipped++
+		default:
+			continue
+		}
+		known = true
+	}
+	if !known {
+		return ""
+	}
+	out := fmt.Sprintf("This pass applied %d", applied)
+	if failed > 0 {
+		out += fmt.Sprintf("; %d failed", failed)
+	}
+	if skipped > 0 {
+		out += fmt.Sprintf("; %d not attempted", skipped)
+	}
+	return out + "."
 }
 
 // runModeBadge returns the (class, text) pill describing whether a pass mutated.
@@ -591,6 +648,21 @@ func dependentStatusBadge(status string) (class, text string) {
 type auditView struct {
 	Entry    domain.AuditEntry
 	MemberID string // "" when the row doesn't target a still-existing member
+	// Outcome marks a row that records something not done: "failed" for a
+	// sync-pass action that errored, "withheld" for a safety guard that held
+	// changes back, "" for everything else.
+	Outcome string
+}
+
+// auditOutcome classifies a row for auditView.Outcome.
+func auditOutcome(e domain.AuditEntry) string {
+	switch {
+	case e.Actor == reconcile.AuditActor && strings.HasSuffix(e.Action, reconcile.AuditFailedSuffix):
+		return "failed"
+	case e.Action == reconcile.AuditCreationsWithheld || e.Action == reconcile.AuditSuspensionsWithheld:
+		return "withheld"
+	}
+	return ""
 }
 
 // auditViews wraps entries for rendering, linking TargetID to /members/{id}
@@ -605,7 +677,7 @@ type auditView struct {
 func auditViews(entries []domain.AuditEntry, memberIDs map[string]bool) []auditView {
 	out := make([]auditView, len(entries))
 	for i, e := range entries {
-		v := auditView{Entry: e}
+		v := auditView{Entry: e, Outcome: auditOutcome(e)}
 		if strings.HasPrefix(e.Action, "member.") && memberIDs[e.TargetID] {
 			v.MemberID = e.TargetID
 		}

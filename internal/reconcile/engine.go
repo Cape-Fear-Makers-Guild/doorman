@@ -260,6 +260,12 @@ type Engine struct {
 	// notifier receives each pass's report (see notify.go). Nil means passes
 	// report nothing. Set by SetNotifier before the first pass.
 	notifier Notifier
+
+	// auditedLast holds the failures and guard trips the last applied pass
+	// recorded (or would have, had the one before not), so a stuck one gets
+	// one audit row, not one per pass. See auditApplied.
+	auditMu     sync.Mutex
+	auditedLast map[string]bool
 }
 
 // New builds an Engine. A nil logger defaults to slog.Default; a nil clock defaults
@@ -429,9 +435,12 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				Reason: reason, WixSubscriptionID: subscriptionFor(wixID, idx),
 			})
 			if applyCreate && policyErr == nil {
-				if id := e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum); id != "" {
+				var id string
+				if e.attempt(&plan[len(plan)-1], &sum, func() bool {
+					id = e.provisionNew(ctx, wixID, planByBuyer[wixID], &sum)
+					return id != ""
+				}) {
 					sum.Provisioned++
-					plan[len(plan)-1].Done = true
 					created[len(plan)-1] = id
 				}
 			}
@@ -520,11 +529,10 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				}
 			}
 			plan = append(plan, planAction(domain.ActionReactivate, row, reason))
-			if apply {
-				if e.reactivate(ctx, row, &sum, createDoor) {
-					sum.Reactivated++
-					plan[len(plan)-1].Done = true
-				}
+			if apply && e.attempt(&plan[len(plan)-1], &sum, func() bool {
+				return e.reactivate(ctx, row, &sum, createDoor)
+			}) {
+				sum.Reactivated++
 			}
 		case !ent.Entitled && row.Status == domain.StatusMemberActive:
 			reason := "no longer entitled; suspend"
@@ -547,11 +555,10 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			e.log.Debug("decision: suspend", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy,
 				"withheld", blockReason != ""}, entitlementAttrs(ent, now)...)...)
 			plan = append(plan, planAction(domain.ActionDeprovision, row, reason))
-			if applySuspend && !ent.RoleUnknown {
-				if e.deprovision(ctx, row, &sum) {
-					sum.Suspended++
-					plan[len(plan)-1].Done = true
-				}
+			if applySuspend && !ent.RoleUnknown && e.attempt(&plan[len(plan)-1], &sum, func() bool {
+				return e.deprovision(ctx, row, &sum)
+			}) {
+				sum.Suspended++
 			}
 		case ent.Entitled && ent.Source == SourceOwn && row.UnifiUserID == "":
 			// already active and complete except UniFi; ensure any partial
@@ -566,7 +573,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			}
 			plan = append(plan, planAction(domain.ActionCompleteUnifi, row, reason))
 			if apply && policyErr == nil {
-				plan[len(plan)-1].Done = e.completeUnifi(ctx, row, &sum)
+				e.attempt(&plan[len(plan)-1], &sum, func() bool { return e.completeUnifi(ctx, row, &sum) })
 			}
 		case ent.Entitled && row.Status == domain.StatusMemberActive && row.UnifiUserID == "":
 			// A dependent or sponsor-covered row: doorman doesn't create a door
@@ -595,11 +602,8 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	}
 	for _, row := range pending {
 		plan = append(plan, planAction(domain.ActionResendWelcome, row, "welcome email not yet delivered"))
-		if apply {
-			if e.resendWelcome(ctx, row, &sum) {
-				sum.WelcomeSent++
-				plan[len(plan)-1].Done = true
-			}
+		if apply && e.attempt(&plan[len(plan)-1], &sum, func() bool { return e.resendWelcome(ctx, row, &sum) }) {
+			sum.WelcomeSent++
 		}
 	}
 
@@ -629,15 +633,16 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	// already-linked UnifiUserID's live status.
 	for _, row := range driftFixes {
 		plan = append(plan, planAction(domain.ActionFixUnifiDrift, row, "entitled and active; UniFi door user deactivated"))
-		if apply {
+		if apply && e.attempt(&plan[len(plan)-1], &sum, func() bool {
 			if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 				return e.door.Reactivate(ctx, row.UnifiUserID)
 			}); err != nil {
 				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "email", row.GoogleEmail)
-			} else {
-				sum.Reactivated++
-				plan[len(plan)-1].Done = true
+				return false
 			}
+			return true
+		}) {
+			sum.Reactivated++
 		}
 	}
 
@@ -651,15 +656,17 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		}
 		plan = append(plan, planAction(domain.ActionFixUnifiPolicy, fix.row, reason))
 		if apply && policyErr == nil {
-			if err := retryErr(ctx, e.log, "unifi.EnsurePolicy", func() error {
-				return e.door.EnsurePolicy(ctx, fix.user, e.opt.BaseAccessPolicyID)
-			}); err != nil {
-				e.recordErr(&sum, "assign missing unifi policy failed", err, "email", fix.row.GoogleEmail,
-					"member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID, "policy_id", e.opt.BaseAccessPolicyID)
-			} else {
+			e.attempt(&plan[len(plan)-1], &sum, func() bool {
+				if err := retryErr(ctx, e.log, "unifi.EnsurePolicy", func() error {
+					return e.door.EnsurePolicy(ctx, fix.user, e.opt.BaseAccessPolicyID)
+				}); err != nil {
+					e.recordErr(&sum, "assign missing unifi policy failed", err, "email", fix.row.GoogleEmail,
+						"member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID, "policy_id", e.opt.BaseAccessPolicyID)
+					return false
+				}
 				e.log.Debug("member policy repaired", "member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID)
-				plan[len(plan)-1].Done = true
-			}
+				return true
+			})
 		}
 	}
 
@@ -678,11 +685,13 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		if apply {
 			fix.row.FirstName = fix.firstName
 			fix.row.LastName = fix.lastName
-			if err := e.store.Upsert(ctx, fix.row); err != nil {
-				e.recordErr(&sum, "update name from wix failed", err, "member_id", fix.row.ID)
-			} else {
-				plan[len(plan)-1].Done = true
-			}
+			e.attempt(&plan[len(plan)-1], &sum, func() bool {
+				if err := e.store.Upsert(ctx, fix.row); err != nil {
+					e.recordErr(&sum, "update name from wix failed", err, "member_id", fix.row.ID)
+					return false
+				}
+				return true
+			})
 		}
 	}
 
@@ -705,7 +714,10 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	setSubscriptionIDs(plan, byID, idx)
 	if apply {
-		e.auditApplied(ctx, plan, created)
+		for i := range plan {
+			plan[i].SetOutcome()
+		}
+		e.auditApplied(ctx, plan, created, guardTrips(createBlock, sum.WithheldCreations, blockReason, sum.WithheldSuspensions))
 	}
 	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
@@ -975,7 +987,7 @@ func (e *Engine) planAdopt(ctx context.Context, plan []domain.PlannedAction, row
 	e.log.Debug("decision: adopt unifi", "member_id", row.ID, "managed_by", row.ManagedBy, "unifi_user_id", m.User.ID)
 	plan = append(plan, planAction(domain.ActionAdoptUnifi, row, reason))
 	if apply && policyErr == nil {
-		plan[len(plan)-1].Done = e.adoptOnly(ctx, row, sum)
+		e.attempt(&plan[len(plan)-1], sum, func() bool { return e.adoptOnly(ctx, row, sum) })
 	}
 	return plan
 }
@@ -1193,6 +1205,7 @@ func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, usernam
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary, createDoor bool) bool {
 	// A role member's Google account comes back only if a Google role is
 	// what held it open (planRoleGoogle decides the rest).
+	var done []string // steps already carried out, for a later step's error
 	if row.GoogleEmail != "" && e.googleOn() && (row.ManagedBy != domain.ManagedByUnifi || row.GoogleFromRole) {
 		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
 			return e.dir.Reactivate(ctx, row.GoogleEmail)
@@ -1200,17 +1213,19 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 			e.recordErr(sum, "reactivate google failed", err, "email", row.GoogleEmail)
 			return false
 		}
+		done = append(done, "Google reactivated")
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 			return e.door.Reactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.recordErr(sum, "reactivate unifi failed", err, "email", row.GoogleEmail)
+			e.recordErr(sum, "reactivate unifi failed"+alreadyDone(done), err, "email", row.GoogleEmail)
 			return false
 		}
+		done = append(done, "UniFi reactivated")
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberActive); err != nil {
-		e.recordErr(sum, "set status active failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "set status active failed"+alreadyDone(done), err, "email", row.GoogleEmail)
 		return false
 	}
 	row.Status = domain.StatusMemberActive
@@ -1223,6 +1238,7 @@ func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summar
 
 // deprovision suspends (never deletes — PLAN §7) a member across both systems.
 func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summary) bool {
+	var done []string // steps already carried out, for a later step's error
 	if row.GoogleEmail != "" && e.googleOn() {
 		if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
 			return e.dir.SuspendUser(ctx, row.GoogleEmail)
@@ -1230,17 +1246,19 @@ func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summa
 			e.recordErr(sum, "suspend google failed", err, "email", row.GoogleEmail)
 			return false
 		}
+		done = append(done, "Google suspended")
 	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {
 			return e.door.Deactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.recordErr(sum, "deactivate unifi failed", err, "email", row.GoogleEmail)
+			e.recordErr(sum, "deactivate unifi failed"+alreadyDone(done), err, "email", row.GoogleEmail)
 			return false
 		}
+		done = append(done, "UniFi deactivated")
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberSuspended); err != nil {
-		e.recordErr(sum, "set status suspended failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "set status suspended failed"+alreadyDone(done), err, "email", row.GoogleEmail)
 		return false
 	}
 	e.log.Debug("member suspended", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")

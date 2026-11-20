@@ -5,9 +5,11 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/store"
@@ -139,9 +141,11 @@ func TestAudit_ReadOnlyPassWritesNothing(t *testing.T) {
 	}
 }
 
-// A withheld suspension and a failed provision are planned but not applied,
-// so neither gets a row.
-func TestAudit_WithheldAndFailedActionsWriteNothing(t *testing.T) {
+// A failed provision gets one member.provision_failed row naming the error,
+// and the tripped suspension guard one row for all it withheld, not one per
+// member. A read-only pass over the same world writes nothing, and a second
+// applied pass that fails the same way writes nothing new.
+func TestAudit_FailedActionAndGuardTrip(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	seedActiveWix(t, st, 40)
@@ -152,11 +156,26 @@ func TestAudit_WithheldAndFailedActionsWriteNothing(t *testing.T) {
 			{Status: domain.StatusActive, BuyerMemberID: "wix-0"},
 			{ID: "o-new", Status: domain.StatusActive, BuyerMemberID: "wix-new", PlanName: "Maker"},
 		},
-		Members: map[string]wix.Member{"wix-new": {ID: "wix-new", FirstName: "Jane", LastName: "Smith"}},
+		Members: map[string]wix.Member{"wix-new": {ID: "wix-new", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"}},
 	}
 	dir := newFakeDir()
 	dir.CreateErr = &googleapi.Error{Code: 400, Message: "Invalid Input"} // permanent: no retries
 	eng := newTestEngine(w, dir, &fakeMail{}, &fakeDoor{}, st)
+
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if rows := auditRows(t, st); len(rows) != 0 {
+		t.Fatalf("read-only pass wrote audit rows: %+v", rows)
+	}
+	if runs, _ := st.ListReconcileRuns(ctx, 1); len(runs) == 1 {
+		actions, _ := st.ListPlanActions(ctx, runs[0].ID)
+		for _, a := range actions {
+			if a.Outcome != "" {
+				t.Errorf("read-only pass saved an outcome: %+v", a)
+			}
+		}
+	}
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -165,8 +184,177 @@ func TestAudit_WithheldAndFailedActionsWriteNothing(t *testing.T) {
 	if sum.Suspended != 0 || sum.Provisioned != 0 {
 		t.Fatalf("fixture applied something: %+v", sum)
 	}
-	if rows := auditRows(t, st); len(rows) != 0 {
-		t.Errorf("withheld/failed actions wrote audit rows: %+v", rows)
+	rows := auditRows(t, st)
+	got := auditByAction(t, rows)
+	if len(rows) != 2 {
+		t.Errorf("got %d rows, want a failure and a guard trip: %+v", len(rows), rows)
+	}
+	runs, _ := st.ListReconcileRuns(ctx, 1)
+	saved, _ := st.ListPlanActions(ctx, runs[0].ID)
+	outcomes := map[string]int{}
+	for _, a := range saved {
+		outcomes[a.Type+" "+a.Outcome]++
+	}
+	if outcomes["provision failed"] != 1 || outcomes["deprovision not_attempted"] != 39 {
+		t.Errorf("saved outcomes = %v; want the provision failed and the 39 withheld suspensions not attempted", outcomes)
+	}
+	f := got["member.provision_failed"]
+	if f.Actor != AuditActor || f.TargetID != "jane@personal.com" {
+		t.Errorf("failure row = %+v, want actor %q and the new member's email as target", f, AuditActor)
+	}
+	if !strings.HasPrefix(f.Detail, "Jane Smith <jane@personal.com>: entitled Wix member") ||
+		!strings.Contains(f.Detail, "failed: create google user failed") || !strings.Contains(f.Detail, "Invalid Input") {
+		t.Errorf("failure detail = %q; want who, the plan's reason, the failed step, and the error", f.Detail)
+	}
+	g := got[AuditSuspensionsWithheld]
+	if g.Actor != AuditActor || g.TargetID != "" || !strings.HasPrefix(g.Detail, "withheld 39: 39 suspensions planned") {
+		t.Errorf("guard row = %+v", g)
+	}
+
+	// Still stuck: the next pass fails and trips the same way, quietly.
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(auditRows(t, st)); n != len(rows) {
+		t.Errorf("repeat pass wrote %d new rows; a stuck failure is recorded once", n-len(rows))
+	}
+}
+
+// A suspend that gets as far as Google and then fails at UniFi says so: the
+// member is half suspended. Fixing UniFi lets the next pass finish it, with a
+// row of its own.
+func TestAudit_HalfDoneSuspendNamesWhatHappened(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	seedActiveWix(t, st, 30)
+	gone := &domain.Member{WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true}
+	if err := st.Upsert(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	orders := make([]domain.Order, 30)
+	for i := range orders {
+		orders[i] = domain.Order{Status: domain.StatusActive, BuyerMemberID: fmt.Sprintf("wix-%d", i)}
+	}
+	door := &fakeDoor{}
+	door.Hook = func(op string) error {
+		if op == "unifi.Deactivate" {
+			return &unifi.APIError{Op: "Deactivate", Status: 400, Code: "CODE_PARAMS_INVALID", Body: "bad request"}
+		}
+		return nil
+	}
+	eng := newTestEngine(&fakeWix{Orders: orders}, newFakeDir(), &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	rows := auditRows(t, st)
+	if len(rows) != 1 || rows[0].Action != "member.deprovision_failed" || rows[0].TargetID != gone.ID {
+		t.Fatalf("rows = %+v, want one member.deprovision_failed for %s", rows, gone.ID)
+	}
+	if d := rows[0].Detail; !strings.Contains(d, "deactivate unifi failed (already done: Google suspended)") {
+		t.Errorf("detail = %q; want the failed step and that Google was already suspended", d)
+	}
+
+	// The saved plan says what happened to the suspend, for the Plan page.
+	runs, _ := st.ListReconcileRuns(ctx, 1)
+	actions, err := st.ListPlanActions(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(actions) != 1 || actions[0].Outcome != domain.OutcomeFailed ||
+		!strings.Contains(actions[0].Err, "deactivate unifi failed") {
+		t.Errorf("saved plan = %+v; want the suspend saved as failed, with its error", actions)
+	}
+
+	door.Hook = nil
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	rows = auditRows(t, st)
+	if len(rows) != 2 || rows[0].Action != "member.deprovision" {
+		t.Errorf("after the fix, rows = %+v; want a member.deprovision row added", rows)
+	}
+	runs, _ = st.ListReconcileRuns(ctx, 1)
+	actions, _ = st.ListPlanActions(ctx, runs[0].ID)
+	if len(actions) != 1 || actions[0].Outcome != domain.OutcomeApplied || !actions[0].Done {
+		t.Errorf("saved plan = %+v; want the suspend saved as applied", actions)
+	}
+}
+
+// An action that goes through while a later step of it fails gets its
+// ordinary row, which names the error.
+func TestAudit_DoneWithErrorsSaysSo(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	seedBystander(st)
+	back := &domain.Member{WixMemberID: "wix-back", GoogleEmail: "back@cfmakers.com", PersonalEmail: "back@personal.com",
+		FirstName: "Back", LastName: "Again", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended, WelcomeSent: true}
+	if err := st.Upsert(ctx, back); err != nil {
+		t.Fatal(err)
+	}
+	w := &fakeWix{Orders: []domain.Order{{ID: "o-back", Status: domain.StatusActive, BuyerMemberID: "wix-back"}}}
+	door := &fakeDoor{CreateErr: &unifi.APIError{Op: "CreateUser", Status: 400, Code: "CODE_PARAMS_INVALID", Body: "bad request"}}
+	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, door, st)
+
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	got := auditByAction(t, auditRows(t, st))
+	r, ok := got["member.reactivate"]
+	if !ok {
+		t.Fatalf("no member.reactivate row: %+v", got)
+	}
+	if !strings.Contains(r.Detail, "(with errors: create unifi user failed") {
+		t.Errorf("detail = %q; want the door-user failure noted", r.Detail)
+	}
+	if _, ok := got["member.reactivate_failed"]; ok {
+		t.Error("a reactivation that went through also got a failure row")
+	}
+}
+
+// A failure is recorded again only once it has cleared: a pass that planned
+// the action but didn't attempt it doesn't clear it.
+func TestAuditApplied_RecordsAFailureAgainAfterItClears(t *testing.T) {
+	st := store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	failed := []domain.PlannedAction{{Type: domain.ActionDeprovision, MemberID: "m1", Reason: "r", Err: "boom"}}
+	trip := guardTrips("", 0, "too many", 9)
+	ctx := context.Background()
+
+	withheld := []domain.PlannedAction{{Type: domain.ActionDeprovision, MemberID: "m1", Reason: "r"}}
+
+	eng.auditApplied(ctx, failed, nil, trip)   // recorded
+	eng.auditApplied(ctx, failed, nil, trip)   // same again: not recorded
+	eng.auditApplied(ctx, withheld, nil, trip) // not attempted: failure stands
+	eng.auditApplied(ctx, failed, nil, nil)    // still not recorded; guard cleared
+	eng.auditApplied(ctx, nil, nil, nil)       // no longer planned: cleared
+	eng.auditApplied(ctx, failed, nil, trip)   // back: both recorded
+
+	var fails, trips int
+	for _, r := range auditRows(t, st) {
+		switch r.Action {
+		case "member.deprovision_failed":
+			fails++
+		case AuditSuspensionsWithheld:
+			trips++
+		default:
+			t.Errorf("unexpected row %+v", r)
+		}
+	}
+	if fails != 2 || trips != 2 {
+		t.Errorf("got %d failure rows and %d guard rows, want 2 and 2", fails, trips)
+	}
+}
+
+func TestTrimDetail(t *testing.T) {
+	if got := trimDetail("short"); got != "short" {
+		t.Errorf("trimDetail(short) = %q", got)
+	}
+	long := strings.Repeat("é", auditDetailMax) // 2 bytes each
+	got := trimDetail(long)
+	if len(got) > auditDetailMax || !strings.HasSuffix(got, "…") || !utf8.ValidString(got) {
+		t.Errorf("trimDetail(long) = %d bytes, valid=%v; want at most %d, ending in …", len(got), utf8.ValidString(got), auditDetailMax)
 	}
 }
 

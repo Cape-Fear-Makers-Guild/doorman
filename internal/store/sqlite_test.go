@@ -328,6 +328,30 @@ func TestSQLite_ReconcileRunWithActionsRoundTrip(t *testing.T) {
 	}
 }
 
+// An applied pass's outcome and error per action round-trip, and Done is
+// derived from the outcome on load.
+func TestSQLite_PlanActionOutcome(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	in := []domain.PlannedAction{
+		{Type: domain.ActionDeprovision, MemberID: "m-1", Done: true, Outcome: domain.OutcomeApplied},
+		{Type: domain.ActionDeprovision, MemberID: "m-2", Err: "suspend google failed: 503", Outcome: domain.OutcomeFailed},
+		{Type: domain.ActionDeprovision, MemberID: "m-3", Outcome: domain.OutcomeNotAttempted},
+		{Type: domain.ActionDeprovision, MemberID: "m-4"}, // as saved before outcomes were recorded
+	}
+	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{StartedAt: time.Now()}, in); err != nil {
+		t.Fatal(err)
+	}
+	runs, _ := s.ListReconcileRuns(ctx, 1)
+	got, err := s.ListPlanActions(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, in) {
+		t.Errorf("actions = %+v\nwant %+v", got, in)
+	}
+}
+
 // Planned actions are pruned for runs older than the retention window, while the
 // run history rows themselves are retained.
 func TestSQLite_PlanActionRetention(t *testing.T) {

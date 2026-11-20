@@ -310,9 +310,40 @@ type PlannedAction struct {
 	// a manage.wix.com deep link is keyed on (see WixSubscriptionURL).
 	WixSubscriptionID string
 	// Done is set on an applied pass for an action that was carried out
-	// successfully. It is not persisted: it only lets the pass report what it
-	// changed, as distinct from what it attempted, withheld, or failed.
+	// successfully, as distinct from one it attempted and failed or never
+	// attempted. A loaded action has it when its Outcome is OutcomeApplied.
 	Done bool
+	// Err is set on an applied pass when carrying out the action recorded
+	// errors: the run's error lines for it, joined. With Done false the action
+	// was attempted and failed; with Done true it went through, but a later
+	// step didn't (e.g. a reactivation whose new door user couldn't be made).
+	Err string
+	// Outcome is what an applied pass did with the action (one of the
+	// Outcome* constants), set from Done and Err before the plan is saved.
+	// It is "" on a read-only pass, and on an applied pass saved before
+	// outcomes were recorded.
+	Outcome string
+}
+
+// Outcomes of a planned action on an applied pass.
+const (
+	OutcomeApplied = "applied" // carried out (perhaps with errors in a later step: see Err)
+	OutcomeFailed  = "failed"  // attempted and failed: see Err
+	// OutcomeNotAttempted: planned but not attempted, e.g. a safety guard
+	// withheld it or the UniFi base access policy was invalid.
+	OutcomeNotAttempted = "not_attempted"
+)
+
+// SetOutcome sets a's Outcome from Done and Err, for an applied pass.
+func (a *PlannedAction) SetOutcome() {
+	switch {
+	case a.Done:
+		a.Outcome = OutcomeApplied
+	case a.Err != "":
+		a.Outcome = OutcomeFailed
+	default:
+		a.Outcome = OutcomeNotAttempted
+	}
 }
 
 // WixSubscriptionURL is a subscription's page on manage.wix.com's dashboard,

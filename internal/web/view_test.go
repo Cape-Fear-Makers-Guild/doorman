@@ -12,6 +12,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
+	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/unifi"
 )
 
@@ -144,6 +145,67 @@ func TestAuditViews_LinksOnlyMemberActionsAgainstLiveMembers(t *testing.T) {
 	for i, v := range got {
 		if v.MemberID != want[i] {
 			t.Errorf("entry %d (%s, target %q): MemberID = %q, want %q", i, entries[i].Action, entries[i].TargetID, v.MemberID, want[i])
+		}
+	}
+}
+
+func TestAuditViews_MarksFailedAndWithheldRows(t *testing.T) {
+	entries := []domain.AuditEntry{
+		{Actor: reconcile.AuditActor, Action: "member.deprovision_failed", TargetID: "m1"},
+		{Actor: reconcile.AuditActor, Action: reconcile.AuditSuspensionsWithheld},
+		{Actor: reconcile.AuditActor, Action: reconcile.AuditCreationsWithheld},
+		{Actor: reconcile.AuditActor, Action: "member.deprovision", TargetID: "m1"},
+		{Actor: "admin", Action: "plan.override"},
+	}
+	got := auditViews(entries, map[string]bool{"m1": true})
+	want := []string{"failed", "withheld", "withheld", "", ""}
+	for i, v := range got {
+		if v.Outcome != want[i] {
+			t.Errorf("%s: Outcome = %q, want %q", entries[i].Action, v.Outcome, want[i])
+		}
+	}
+	if got[0].MemberID != "m1" {
+		t.Errorf("a failure on an existing member should still link to it, got %q", got[0].MemberID)
+	}
+}
+
+func TestOutcomeSummary(t *testing.T) {
+	a := func(outcome string) domain.PlannedAction { return domain.PlannedAction{Outcome: outcome} }
+	for _, tc := range []struct {
+		actions []domain.PlannedAction
+		want    string
+	}{
+		{nil, ""},
+		{[]domain.PlannedAction{a(""), a("")}, ""}, // read-only, or saved before outcomes
+		{[]domain.PlannedAction{a(domain.OutcomeApplied), a(domain.OutcomeApplied)}, "This pass applied 2."},
+		{[]domain.PlannedAction{a(domain.OutcomeFailed), a(domain.OutcomeFailed)}, "This pass applied 0; 2 failed."},
+		{[]domain.PlannedAction{a(domain.OutcomeApplied), a(domain.OutcomeFailed), a(domain.OutcomeNotAttempted)},
+			"This pass applied 1; 1 failed; 1 not attempted."},
+	} {
+		if got := outcomeSummary(tc.actions); got != tc.want {
+			t.Errorf("outcomeSummary(%v) = %q, want %q", tc.actions, got, tc.want)
+		}
+	}
+}
+
+func TestPlanActionGroups_ResultColumnOnlyWithOutcomes(t *testing.T) {
+	render := func(actions []domain.PlannedAction) string {
+		var buf bytes.Buffer
+		if err := planActionGroups(groupActions(actions), nil).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	readOnly := render([]domain.PlannedAction{{Type: domain.ActionResendWelcome, Label: "Jo"}})
+	if strings.Contains(readOnly, "<th>Result</th>") {
+		t.Error("read-only plan shows a Result column")
+	}
+	applied := render([]domain.PlannedAction{
+		{Type: domain.ActionResendWelcome, Label: "Jo", Outcome: domain.OutcomeFailed, Err: "send failed: 503"},
+	})
+	for _, want := range []string{"<th>Result</th>", "failed", "send failed: 503"} {
+		if !strings.Contains(applied, want) {
+			t.Errorf("applied plan missing %q", want)
 		}
 	}
 }

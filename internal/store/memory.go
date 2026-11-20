@@ -269,7 +269,7 @@ func (s *Memory) SaveReconcileRun(_ context.Context, run domain.ReconcileRun, ac
 	if len(actions) > 0 {
 		saved := append([]domain.PlannedAction(nil), actions...)
 		for i := range saved {
-			saved[i].Done = false // not persisted, matching SQLite
+			saved[i].Done = saved[i].Outcome == domain.OutcomeApplied // derived on load, matching SQLite
 		}
 		s.actions[run.ID] = saved
 	}

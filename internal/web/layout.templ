@@ -232,6 +232,12 @@ templ style() {
        letter-spacing: .04em; background: var(--surface-2); }
   tbody tr:last-child td, table > tr:last-child td, table > tr:last-child th { border-bottom: none; }
   tbody tr:hover td { background: var(--surface-2); }
+  td.outcome { min-width: 12rem; }
+  .outcome-error { margin-top: var(--sp-1); font-size: .85em; color: var(--bad); }
+  tr.audit-failed td   { background: var(--bad-subtle); }
+  tr.audit-failed td:first-child   { box-shadow: inset 3px 0 0 var(--bad); }
+  tr.audit-withheld td { background: var(--warn-subtle); }
+  tr.audit-withheld td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 
   /* Sortable tables: headers are click-to-sort (see static/tablesort.js). A
      ↕ marks a column as sortable; the active column shows its direction. */

@@ -54,9 +54,12 @@ func (e *Engine) planProvisionRoles(ctx context.Context, plan []domain.PlannedAc
 			Reason: reason,
 		})
 		if apply {
-			if id := e.provisionRoleMember(ctx, u, google, sum); id != "" {
+			var id string
+			if e.attempt(&plan[len(plan)-1], sum, func() bool {
+				id = e.provisionRoleMember(ctx, u, google, sum)
+				return id != ""
+			}) {
 				sum.Provisioned++
-				plan[len(plan)-1].Done = true
 				created[len(plan)-1] = id
 			}
 		}
@@ -139,14 +142,16 @@ func (e *Engine) planConvertToRole(ctx context.Context, plan []domain.PlannedAct
 	if !apply {
 		return plan
 	}
-	row.ManagedBy = domain.ManagedByUnifi
-	row.GoogleFromRole = row.GoogleEmail != "" && roles.WantsGoogle(row.UnifiUserID)
-	if err := e.store.Upsert(ctx, row); err != nil {
-		e.recordErr(sum, "convert manual member to role member failed", err, "member_id", row.ID)
-		row.ManagedBy = domain.ManagedByManual
-		return plan
-	}
-	plan[len(plan)-1].Done = true
+	e.attempt(&plan[len(plan)-1], sum, func() bool {
+		row.ManagedBy = domain.ManagedByUnifi
+		row.GoogleFromRole = row.GoogleEmail != "" && roles.WantsGoogle(row.UnifiUserID)
+		if err := e.store.Upsert(ctx, row); err != nil {
+			e.recordErr(sum, "convert manual member to role member failed", err, "member_id", row.ID)
+			row.ManagedBy = domain.ManagedByManual
+			return false
+		}
+		return true
+	})
 	return plan
 }
 
@@ -172,20 +177,20 @@ func (e *Engine) planRoleGoogle(ctx context.Context, plan []domain.PlannedAction
 			reason += "; sends the welcome email"
 		}
 		plan = append(plan, planAction(domain.ActionCreateGoogle, row, reason))
-		if apply && e.createRoleGoogle(ctx, row, sum) {
-			plan[len(plan)-1].Done = true
+		if apply {
+			e.attempt(&plan[len(plan)-1], sum, func() bool { return e.createRoleGoogle(ctx, row, sum) })
 		}
 	case want && !row.GoogleFromRole:
 		plan = append(plan, planAction(domain.ActionRestoreGoogle, row,
 			"role "+strings.Join(roles.Names(row.UnifiUserID), ", ")+" gets a Google account; reactivate it"))
-		if apply && e.setRoleGoogle(ctx, row, true, sum) {
-			plan[len(plan)-1].Done = true
+		if apply {
+			e.attempt(&plan[len(plan)-1], sum, func() bool { return e.setRoleGoogle(ctx, row, true, sum) })
 		}
 	case !want && row.GoogleFromRole:
 		plan = append(plan, planAction(domain.ActionSuspendGoogle, row,
 			"no longer in a role that gets a Google account; suspend Google, keep door access"))
-		if apply && e.setRoleGoogle(ctx, row, false, sum) {
-			plan[len(plan)-1].Done = true
+		if apply {
+			e.attempt(&plan[len(plan)-1], sum, func() bool { return e.setRoleGoogle(ctx, row, false, sum) })
 		}
 	}
 	return plan
