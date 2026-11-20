@@ -45,10 +45,6 @@ type Store interface {
 	ListByManagedBy(ctx context.Context, managedBy string) ([]*domain.Member, error)
 	// SetStatus updates only the status (and UpdatedAt) for a row.
 	SetStatus(ctx context.Context, id, status string) error
-	// SetUnifiUserID updates only the UniFi user id (and UpdatedAt) for a row,
-	// returning ErrNotFound if no row has that id. Used to remap ids after a
-	// move to a new UniFi controller (cmd/relink-unifi).
-	SetUnifiUserID(ctx context.Context, id, unifiUserID string) error
 	// ClearStaleUnifiID empties a row's UniFi user id and, in the same
 	// transaction, drops "stale_unifi_id" from its cached problems, so the
 	// dashboard stops listing it before the next pass refreshes the snapshot

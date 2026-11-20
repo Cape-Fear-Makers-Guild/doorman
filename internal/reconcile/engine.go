@@ -1037,7 +1037,7 @@ type adoptMatch struct {
 //   - A user another row points at is never adopted, so two members don't
 //     share one door user (Owner names that row).
 //   - Two or more unlinked users with the email are ambiguous: picking one
-//     would be a guess, so none is adopted (same rule as cmd/relink-unifi).
+//     would be a guess, so none is adopted (ambiguous matches are never guessed).
 //
 // It is the single rule behind the plan's wording (doorPlan), the check
 // before creating (completeUnifi), and the 409 fallback (adoptAfterConflict).

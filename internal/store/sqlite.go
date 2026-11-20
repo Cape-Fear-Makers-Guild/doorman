@@ -206,21 +206,6 @@ func (s *SQLite) SetStatus(ctx context.Context, id, status string) error {
 	return err
 }
 
-func (s *SQLite) SetUnifiUserID(ctx context.Context, id, unifiUserID string) error {
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE members SET unifi_user_id = ?, updated_at = ? WHERE id = ?`,
-		unifiUserID, time.Now().UTC().Format(time.RFC3339), id)
-	if err != nil {
-		return fmt.Errorf("set unifi_user_id for %s: %w", id, err)
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 func (s *SQLite) ClearStaleUnifiID(ctx context.Context, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

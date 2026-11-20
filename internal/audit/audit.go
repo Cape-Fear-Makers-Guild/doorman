@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package audit classifies UniFi Access door users into bad-state categories and
-// cross-references Wix membership against door access. It is imported both by the
-// cmd/unifi-audit CLI (ad hoc / CI health checks) and by the reconcile engine's
-// read-only snapshot step (internal/reconcile), which caches the same findings for
-// the web dashboard. Keeping the logic here means both call sites see identical
-// results.
+// resolves Wix members for matching. The reconcile engine's read-only snapshot
+// step (internal/reconcile) uses it to cache findings for the dashboard's
+// Problems page.
 package audit
 
 import (
@@ -111,13 +109,6 @@ func EmailHasDomain(email, domain string) bool {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(email[at+1:]), domain)
-}
-
-// UserLister is the read surface a UniFi user source needs to provide; satisfied by
-// *unifi.HTTPClient (live API) and by FileLister (a JSON fixture, used as a
-// built-in mock).
-type UserLister interface {
-	ListUsers(ctx context.Context) ([]unifi.User, error)
 }
 
 // FileLister loads door users from a JSON file containing a bare array of users

@@ -22,9 +22,6 @@ type User struct {
 	LastName        string          `json:"last_name"`
 	FullName        string          `json:"full_name"`
 	Email           string          `json:"user_email"`
-	Phone           string          `json:"phone"`
-	EmployeeNumber  string          `json:"employee_number"`
-	OnboardTime     int64           `json:"onboard_time"`
 	Status          string          `json:"status"`
 	AccessPolicyIDs []string        `json:"access_policy_ids"`
 	AccessPolicies  []AccessPolicy  `json:"access_policies"`
@@ -121,20 +118,6 @@ type createUserRequest struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Email     string `json:"user_email,omitempty"`
-}
-
-// NewUser is the full field set accepted by user registration. Zero values are
-// omitted so the controller applies its own defaults.
-type NewUser struct {
-	FirstName      string `json:"first_name"`
-	LastName       string `json:"last_name"`
-	Email          string `json:"user_email,omitempty"`
-	EmployeeNumber string `json:"employee_number,omitempty"`
-	OnboardTime    int64  `json:"onboard_time,omitempty"`
-}
-
-type pinRequest struct {
-	PINCode string `json:"pin_code"`
 }
 
 type statusRequest struct {

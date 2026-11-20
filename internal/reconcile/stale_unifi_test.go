@@ -236,7 +236,7 @@ func TestReactivateManual_CreatesMissingDoorUser(t *testing.T) {
 	if _, err := eng.DeprovisionManual(ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetUnifiUserID(ctx, m.ID, ""); err != nil {
+	if err := st.ClearStaleUnifiID(ctx, m.ID); err != nil {
 		t.Fatal(err)
 	}
 	door.Users = nil // the door user is gone from UniFi too, so there's nothing to adopt

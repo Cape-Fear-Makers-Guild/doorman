@@ -3,9 +3,7 @@
 
 // Package unifi is a REST client for the UniFi Access developer API. It creates
 // and deactivates door users and assigns the base access policy. PIN management is
-// intentionally left manual (PLAN §8): AssignPIN exists only for the one-off
-// controller migration in cmd/unifi-migrate, and the reconcile engine never
-// calls it.
+// intentionally left manual (PLAN §8): the client has no way to set a PIN.
 package unifi
 
 import (
@@ -131,26 +129,6 @@ func (c *HTTPClient) CreateUser(ctx context.Context, first, last, email string) 
 	return data.ID, nil
 }
 
-// RegisterUser creates a door user with the full registration field set
-// (employee number and onboarding date as well as name and email), returning
-// its id. CreateUser covers the engine's narrower needs.
-func (c *HTTPClient) RegisterUser(ctx context.Context, u NewUser) (string, error) {
-	var data User
-	if err := c.do(ctx, "RegisterUser", http.MethodPost, "/api/v1/developer/users", u, &data); err != nil {
-		return "", err
-	}
-	return data.ID, nil
-}
-
-// AssignPIN sets a door user's PIN. The API only ever returns a PIN's hash, so
-// the plaintext must come from the caller. Only cmd/unifi-migrate uses this;
-// doorman itself leaves PINs to manual enrollment.
-func (c *HTTPClient) AssignPIN(ctx context.Context, userID, pin string) error {
-	return c.do(ctx, "AssignPIN", http.MethodPut,
-		"/api/v1/developer/users/"+userID+"/pin_codes",
-		pinRequest{PINCode: pin}, nil)
-}
-
 func (c *HTTPClient) AssignPolicy(ctx context.Context, userID, policyID string) error {
 	return c.do(ctx, "AssignPolicy", http.MethodPut,
 		"/api/v1/developer/users/"+userID+"/access_policies",
@@ -213,8 +191,7 @@ func (c *HTTPClient) UpdateUserEmail(ctx context.Context, userID, email string) 
 
 // GetUser fetches a door user by id, with access policies expanded. Used by
 // Diagnose's UniFi probe as a read-only connectivity check (a not-found
-// APIError still proves the console is reachable and the token valid) and by
-// unifi-check to verify mutations round-trip.
+// APIError still proves the console is reachable and the token valid).
 func (c *HTTPClient) GetUser(ctx context.Context, userID string) (User, error) {
 	var data User
 	err := c.do(ctx, "GetUser", http.MethodGet,
@@ -225,8 +202,8 @@ func (c *HTTPClient) GetUser(ctx context.Context, userID string) (User, error) {
 	return data, nil
 }
 
-// GetAccessPolicy fetches one access policy by id. unifi-migrate uses it as a
-// preflight so a wrong policy id fails before any user is written.
+// GetAccessPolicy fetches one access policy by id. The engine uses it to
+// validate the configured base policy at startup and on every pass.
 func (c *HTTPClient) GetAccessPolicy(ctx context.Context, policyID string) (AccessPolicy, error) {
 	var data AccessPolicy
 	err := c.do(ctx, "GetAccessPolicy", http.MethodGet,

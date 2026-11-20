@@ -158,18 +158,6 @@ func (s *Memory) ClearStaleUnifiID(_ context.Context, id string) error {
 	return nil
 }
 
-func (s *Memory) SetUnifiUserID(_ context.Context, id, unifiUserID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	m, ok := s.rows[id]
-	if !ok {
-		return ErrNotFound
-	}
-	m.UnifiUserID = unifiUserID
-	m.UpdatedAt = time.Now().UTC()
-	return nil
-}
-
 func (s *Memory) MarkWelcomeSent(_ context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

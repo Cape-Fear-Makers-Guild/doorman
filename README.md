@@ -743,58 +743,6 @@ create-member and add-dependent forms still create a Google account when you
 tick "with Google". They do honor `WELCOME_EMAIL=off`: the account is created,
 no email is sent, and the member is marked welcomed.
 
-## Smoke-test binaries
-
-One-shot binaries for validating integrations against the real APIs — no mocks, no daemon required.
-
-```sh
-# Validate the Wix integration: lists all pricing-plan orders and resolves member names.
-WIX_API_KEY=... WIX_SITE_ID=... go run ./cmd/wix-check
-
-# Validate the Google Workspace integration: lists all domain users (active + suspended).
-GOOGLE_SA_JSON=/path/to/sa.json GOOGLE_ADMIN_EMAIL=admin@cfmakers.com go run ./cmd/gws-check
-
-# Validate the UniFi Access integration: lists all door users with PIN state and policies.
-UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... go run ./cmd/unifi-check
-
-# Audit UniFi Access door users for bad states: no access method (no PIN, Touch Pass,
-# or NFC card), missing the expected access policy, org-domain or missing email,
-# missing name. Read-only. With Wix credentials it also cross-references Wix
-# entitlement against door access.
-UNIFI_BASE_URL=https://<console-ip>:12445 UNIFI_BEARER_TOKEN=... \
-  [WIX_API_KEY=... WIX_SITE_ID=...] go run ./cmd/unifi-audit
-
-# Copy active door users from the old building's controller to the new one, via a
-# CSV (export on one network, import on the other). Dry run unless -apply.
-OLD_UNIFI_BASE_URL=... OLD_UNIFI_BEARER_TOKEN=... go run ./cmd/unifi-migrate export -out users.csv
-NEW_UNIFI_BASE_URL=... NEW_UNIFI_BEARER_TOKEN=... NEW_UNIFI_BASE_ACCESS_POLICY_ID=... \
-  go run ./cmd/unifi-migrate import -in users.csv [-apply]
-```
-
-All binaries exit non-zero on any API error.
-
-`unifi-check` is read-only by default. Pass `-roundtrip` (requires
-`UNIFI_BASE_ACCESS_POLICY_ID`) to also create a disposable test door user, assign the
-base access policy, deactivate, and reactivate it — verifying each step against the
-real controller. The developer API has no delete, so the test user is left
-deactivated; remove it in the UniFi console afterwards. See
-[cmd/unifi-check/README.md](cmd/unifi-check/README.md) for the token permissions each
-mode needs.
-
-`unifi-audit` is always read-only and groups flagged users by problem; pass
-`-fail-on-findings` to exit 2 when anything is flagged, so it can run in CI/cron as
-a health check. It can read live from the API or, with `-from-file`, from a saved
-JSON dump (handy for testing against the committed fixture). Set
-`WIX_API_KEY`/`WIX_SITE_ID` to also report mismatches between Wix entitlement and
-door access (entitled members with no door user, unentitled members who can still
-open doors, door users with no membership). See
-[cmd/unifi-audit/README.md](cmd/unifi-audit/README.md).
-
-`unifi-migrate` is a one-off for the building move. PINs, NFC cards, Touch Passes,
-and face/fingerprint enrollment can't be read back through the API. The exported
-CSV has a `pin` column for PINs you already know, and the tool writes an NFC re-tap
-worklist. See [cmd/unifi-migrate/README.md](cmd/unifi-migrate/README.md).
-
 ## UniFi Access setup
 
 Generate the API token in the UniFi Access settings UI at
@@ -812,9 +760,7 @@ deactivates/reactivates users as entitlement changes. Its token needs:
 
 Doorman never creates or modifies policies — Access Policy View is only needed to
 resolve policy names and reference the base policy by id. PIN management is
-intentionally manual: a sync pass never touches PINs. (The one-off
-[`unifi-migrate`](cmd/unifi-migrate/README.md) tool can set operator-supplied PINs
-when moving users to a new controller.)
+intentionally manual: a sync pass never touches PINs.
 
 `UNIFI_BASE_ACCESS_POLICY_ID` is the policy's opaque id, not its display name. List
 policies (id + name) with:
@@ -851,13 +797,9 @@ Workspace users without requiring interactive OAuth logins.
 2. Click **Add new** and enter the OAuth Client ID from step 1.
 3. Add the following scopes (comma-separated):
 
-| Binary / use case | Scope |
+| Use | Scope |
 |---|---|
-| `gws-check` (read-only smoke test) | `https://www.googleapis.com/auth/admin.directory.user.readonly` |
 | Full doorman sync | `https://www.googleapis.com/auth/admin.directory.user` and `https://www.googleapis.com/auth/gmail.send` |
-
-Start with the read-only scope to validate connectivity, then add the write scopes when
-you are ready to enable provisioning.
 
 ### 3. Set environment variables
 
@@ -872,11 +814,9 @@ show automated actions and the service doesn't break if a personal account chang
 
 ### 4. Verify
 
-```sh
-go run ./cmd/gws-check
-```
-
-A successful run prints a table of active and suspended Workspace users and exits 0.
+Start doorman in `check` mode and press **Run checks** on the
+[Diagnostics page](#diagnostics-page). It probes Wix, Google, and UniFi with the
+configured credentials and changes nothing.
 
 ## Develop
 
