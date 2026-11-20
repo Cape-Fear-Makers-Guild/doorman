@@ -1,0 +1,29 @@
+{
+  "description": "Doorman's first day: Wix, Google, and UniFi are full of existing members, and the members database is empty. The mass-creation guard withholds every creation; adopt the existing accounts from the Links page, or override the guard from the Plan page.",
+  "unifi": {
+    "groups": [
+      {"name": "Wired Wizards Mentor", "role": true}
+    ]
+  },
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com", "wix": {}, "google": {}, "unifi": {}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com", "wix": {}, "google": {}, "unifi": {}},
+    {"first": "Carol", "last": "Petrov", "email": "carol.petrov@gmail.com",
+     "wix": {"plan": "Annual Membership"}, "google": {}, "unifi": {}},
+    {"first": "Dave", "last": "Santos", "email": "dave.santos@gmail.com",
+     "wix": {}, "google": {}, "unifi": {"email": "dsantos@sandbox.example"}},
+    {"first": "Erin", "last": "Johanssen", "email": "erin.johanssen@gmail.com",
+     "wix": {}, "google": {}, "unifi": {"email": "-"}},
+    {"first": "Frank", "last": "Mbeki", "email": "frank.mbeki@gmail.com",
+     "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {}},
+    {"first": "Grace", "last": "Mbeki", "email": "grace.mbeki@gmail.com", "google": {}, "unifi": {}},
+    {"first": "Haruto", "last": "Kim", "email": "haruto.kim@example.com", "wix": {}, "unifi": {}},
+    {"first": "Iris", "last": "Yamamoto", "email": "iris.yamamoto@example.com", "wix": {}},
+    {"first": "Jae", "last": "Park", "email": "jae.park@example.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -40}, "google": {"suspended": true}, "unifi": {"status": "DEACTIVATED"}},
+    {"first": "Keiko", "last": "Rossi", "email": "keiko.rossi@gmail.com", "wix": {}, "google": {}, "unifi": {}},
+    {"first": "Lena", "last": "Kovac", "email": "lena.kovac@gmail.com", "wix": {}, "google": {}, "unifi": {}},
+    {"first": "Oscar", "last": "Reyes", "email": "oscar.reyes@example.com",
+     "unifi": {"groups": ["Wired Wizards Mentor"]}}
+  ]
+}

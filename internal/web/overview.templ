@@ -30,7 +30,7 @@ templ OverviewPanel(ov overviewView) {
 				<a class="tile tile-link" href="/families#orphans" title="Dependents whose sponsor no longer exists"><div class="n">{ strconv.Itoa(ov.OrphanCount) }</div><div class="l">orphaned dependents</div></a>
 				<div class="tile"><div class="n">{ strconv.Itoa(lastRun.Errors) }</div><div class="l">errors (last pass)</div></div>
 			</div>
-			<p class="muted">Last pass { ago(lastRun.StartedAt) } ago, took { lastRun.Duration.String() }{ dryRunSuffix(lastRun.DryRun) }.</p>
+			<p class="muted">Last pass { ago(ctx, lastRun.StartedAt) } ago, took { lastRun.Duration.String() }{ dryRunSuffix(lastRun.DryRun) }.</p>
 		} else {
 			<p class="muted">No sync pass has completed yet.</p>
 		}
@@ -80,7 +80,7 @@ templ OverviewPanel(ov overviewView) {
 templ failedPassNotice(runs []domain.ReconcileRun) {
 	if len(runs) > 0 && runs[0].Failed {
 		<p class="form-error">
-			The latest pass, { ago(runs[0].StartedAt) } ago, failed: { strings.Join(runs[0].ErrorMessages, "; ") }
+			The latest pass, { ago(ctx, runs[0].StartedAt) } ago, failed: { strings.Join(runs[0].ErrorMessages, "; ") }
 		</p>
 	}
 }

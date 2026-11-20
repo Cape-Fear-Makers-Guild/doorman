@@ -28,7 +28,7 @@ func staleRow(t *testing.T, st store.Store, unifiID, status string) *domain.Memb
 
 func TestClearStaleUnifi_ClearsIDMissingFromController(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "uid-someone-else"}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "uid-someone-else"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "uid-old", domain.StatusMemberSuspended)
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -47,14 +47,14 @@ func TestClearStaleUnifi_ClearsIDMissingFromController(t *testing.T) {
 	if row.Status != domain.StatusMemberSuspended {
 		t.Errorf("status = %q, want unchanged (suspended)", row.Status)
 	}
-	if len(door.reactivated)+len(door.deactivated)+len(door.created) != 0 {
+	if len(door.Reactivated)+len(door.Deactivated)+len(door.Created) != 0 {
 		t.Errorf("ClearStaleUnifi touched UniFi: %+v", door)
 	}
 }
 
 func TestClearStaleUnifi_RefusesIDOnController(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "uid-live"}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "uid-live"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "uid-live", domain.StatusMemberActive)
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -71,7 +71,7 @@ func TestClearStaleUnifi_RefusesIDOnController(t *testing.T) {
 // the snapshot's unifiOK gate — so nothing is cleared.
 func TestClearStaleUnifi_ListErrorLeavesRow(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{listErr: errors.New("controller down")}
+	door := &fakeDoor{ListErr: errors.New("controller down")}
 	st := store.NewMemory()
 	m := staleRow(t, st, "uid-old", domain.StatusMemberSuspended)
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -99,7 +99,7 @@ func TestReconcile_ReactivateWithoutUnifiCreatesDoorUser(t *testing.T) {
 	ctx := context.Background()
 	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberSuspended)
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -109,11 +109,11 @@ func TestReconcile_ReactivateWithoutUnifiCreatesDoorUser(t *testing.T) {
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
 	}
-	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
-		t.Errorf("door.created = %v, want [jane@personal.com]", door.created)
+	if len(door.Created) != 1 || door.Created[0] != "jane@personal.com" {
+		t.Errorf("door.Created = %v, want [jane@personal.com]", door.Created)
 	}
-	if len(door.policies) != 1 {
-		t.Errorf("door.policies = %v, want base policy assigned once", door.policies)
+	if len(door.Policies) != 1 {
+		t.Errorf("door.Policies = %v, want base policy assigned once", door.Policies)
 	}
 	row, _ := st.GetByID(ctx, m.ID)
 	if row.Status != domain.StatusMemberActive || row.UnifiUserID != "uid-jane@personal.com" {
@@ -126,32 +126,32 @@ func TestReconcile_ReactivateWithoutUnifiCreatesDoorUser(t *testing.T) {
 // existing user is reactivated and given the policy alongside its others.
 func TestReconcile_ReactivateAdoptsExistingDoorUserByEmail(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{
+	door := &fakeDoor{Users: []unifi.User{{
 		ID: "uid-existing", Email: "Jane@Personal.com", Status: unifi.StatusDeactivated,
 		AccessPolicyIDs: []string{"policy-shop"},
 	}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberSuspended)
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(door.created) != 0 {
-		t.Errorf("door.created = %v, want none (adopt instead)", door.created)
+	if len(door.Created) != 0 {
+		t.Errorf("door.Created = %v, want none (adopt instead)", door.Created)
 	}
 	// The fake's listing never changes, so the snapshot later in the pass can
 	// still see the user deactivated and repeat the reactivate as drift repair;
 	// only the first call is the adoption.
-	if len(door.reactivated) == 0 || door.reactivated[0] != "uid-existing" {
-		t.Errorf("door.reactivated = %v, want uid-existing first", door.reactivated)
+	if len(door.Reactivated) == 0 || door.Reactivated[0] != "uid-existing" {
+		t.Errorf("door.Reactivated = %v, want uid-existing first", door.Reactivated)
 	}
-	if len(door.ensured) == 0 || len(door.ensured[0]) != 2 {
-		t.Errorf("door.ensured = %v, want one union of policy-shop + policy-base", door.ensured)
+	if len(door.Ensured) == 0 || len(door.Ensured[0]) != 2 {
+		t.Errorf("door.Ensured = %v, want one union of policy-shop + policy-base", door.Ensured)
 	}
-	if len(door.policies) != 0 {
-		t.Errorf("door.policies = %v, want no replacing AssignPolicy on an adopted user", door.policies)
+	if len(door.Policies) != 0 {
+		t.Errorf("door.Policies = %v, want no replacing AssignPolicy on an adopted user", door.Policies)
 	}
 	if row, _ := st.GetByID(ctx, m.ID); row.UnifiUserID != "uid-existing" {
 		t.Errorf("stored unifi id = %q, want uid-existing", row.UnifiUserID)
@@ -161,7 +161,7 @@ func TestReconcile_ReactivateAdoptsExistingDoorUserByEmail(t *testing.T) {
 // A door user another member already points at is never shared.
 func TestCompleteUnifi_DoesNotAdoptUserClaimedByAnotherMember(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "uid-taken", Email: "jane@personal.com", Status: unifi.StatusActive}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "uid-taken", Email: "jane@personal.com", Status: unifi.StatusActive}}}
 	st := store.NewMemory()
 	other := &domain.Member{WixMemberID: "wix-other", UnifiUserID: "uid-taken", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(ctx, other); err != nil {
@@ -173,8 +173,8 @@ func TestCompleteUnifi_DoesNotAdoptUserClaimedByAnotherMember(t *testing.T) {
 	if !eng.completeUnifi(ctx, m, &Summary{}) {
 		t.Fatal("completeUnifi failed")
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door.created = %v, want a fresh user", door.created)
+	if len(door.Created) != 1 {
+		t.Errorf("door.Created = %v, want a fresh user", door.Created)
 	}
 	if m.UnifiUserID == "uid-taken" {
 		t.Error("adopted a door user another member already points at")
@@ -184,7 +184,7 @@ func TestCompleteUnifi_DoesNotAdoptUserClaimedByAnotherMember(t *testing.T) {
 // Without a reliable listing, completeUnifi doesn't create blind.
 func TestCompleteUnifi_ListErrorCreatesNothing(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{listErr: errors.New("controller down")}
+	door := &fakeDoor{ListErr: errors.New("controller down")}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -193,8 +193,8 @@ func TestCompleteUnifi_ListErrorCreatesNothing(t *testing.T) {
 	if eng.completeUnifi(ctx, m, sum) {
 		t.Fatal("completeUnifi succeeded despite a failed listing")
 	}
-	if len(door.created) != 0 || sum.Errors != 1 {
-		t.Errorf("created = %v, errors = %d; want nothing created and one error", door.created, sum.Errors)
+	if len(door.Created) != 0 || sum.Errors != 1 {
+		t.Errorf("created = %v, errors = %d; want nothing created and one error", door.Created, sum.Errors)
 	}
 }
 
@@ -212,15 +212,15 @@ func TestReconcile_DependentReactivateWithoutUnifiCreatesNothing(t *testing.T) {
 	if err := st.Upsert(ctx, dep); err != nil {
 		t.Fatal(err)
 	}
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range door.created {
+	for _, e := range door.Created {
 		if e == "dep@personal.com" {
-			t.Errorf("created a door user for a dependent: %v", door.created)
+			t.Errorf("created a door user for a dependent: %v", door.Created)
 		}
 	}
 	if row, _ := st.GetByID(ctx, dep.ID); row.Status != domain.StatusMemberActive {
@@ -239,13 +239,14 @@ func TestReactivateManual_CreatesMissingDoorUser(t *testing.T) {
 	if err := st.SetUnifiUserID(ctx, m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
-	created := len(door.created)
+	door.Users = nil // the door user is gone from UniFi too, so there's nothing to adopt
+	created := len(door.Created)
 
 	if _, err := eng.ReactivateManual(ctx, m.ID); err != nil {
 		t.Fatalf("ReactivateManual: %v", err)
 	}
-	if len(door.created) != created+1 {
-		t.Errorf("door.created = %v, want one new door user", door.created)
+	if len(door.Created) != created+1 {
+		t.Errorf("door.Created = %v, want one new door user", door.Created)
 	}
 	if row, _ := st.GetByID(ctx, m.ID); row.UnifiUserID == "" || row.Status != domain.StatusMemberActive {
 		t.Errorf("row = status %q unifi %q, want active with a door user", row.Status, row.UnifiUserID)
@@ -259,7 +260,7 @@ var conflict409 = &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USE
 func TestCompleteUnifi_ConflictWithClaimedUserLinksNothing(t *testing.T) {
 	ctx := context.Background()
 	taken := unifi.User{ID: "uid-taken", Email: "jane@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-shop"}}
-	door := &fakeDoor{unifiUsers: []unifi.User{taken}, createErr: conflict409}
+	door := &fakeDoor{Users: []unifi.User{taken}, CreateErr: conflict409}
 	st := store.NewMemory()
 	other := &domain.Member{WixMemberID: "wix-other", FirstName: "Janet", LastName: "Smith", UnifiUserID: "uid-taken",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
@@ -279,9 +280,9 @@ func TestCompleteUnifi_ConflictWithClaimedUserLinksNothing(t *testing.T) {
 	if row, _ := st.GetByID(ctx, m.ID); row.UnifiUserID != "" {
 		t.Errorf("stored unifi id = %q, want none", row.UnifiUserID)
 	}
-	if len(door.policies)+len(door.ensured)+len(door.reactivated) != 0 {
+	if len(door.Policies)+len(door.Ensured)+len(door.Reactivated) != 0 {
 		t.Errorf("touched the other member's door user: assign=%v ensure=%v reactivate=%v",
-			door.policies, door.ensured, door.reactivated)
+			door.Policies, door.Ensured, door.Reactivated)
 	}
 }
 
@@ -289,7 +290,7 @@ func TestCompleteUnifi_ConflictWithClaimedUserLinksNothing(t *testing.T) {
 // adopted like any other: reactivated, base policy added to its own.
 func TestCompleteUnifi_ConflictAdoptsUserCreatedMeanwhile(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{createErr: conflict409, usersAfterConflict: []unifi.User{{
+	door := &fakeDoor{CreateErr: conflict409, UsersAfterConflict: []unifi.User{{
 		ID: "uid-new", Email: "jane@personal.com", Status: unifi.StatusDeactivated, AccessPolicyIDs: []string{"policy-shop"},
 	}}}
 	st := store.NewMemory()
@@ -302,18 +303,18 @@ func TestCompleteUnifi_ConflictAdoptsUserCreatedMeanwhile(t *testing.T) {
 	if row, _ := st.GetByID(ctx, m.ID); row.UnifiUserID != "uid-new" {
 		t.Errorf("stored unifi id = %q, want uid-new", row.UnifiUserID)
 	}
-	if len(door.reactivated) != 1 || door.reactivated[0] != "uid-new" {
-		t.Errorf("reactivated = %v, want [uid-new]", door.reactivated)
+	if len(door.Reactivated) != 1 || door.Reactivated[0] != "uid-new" {
+		t.Errorf("reactivated = %v, want [uid-new]", door.Reactivated)
 	}
-	if len(door.policies) != 0 || len(door.ensured) != 1 || len(door.ensured[0]) != 2 {
-		t.Errorf("assign=%v ensure=%v, want only one EnsurePolicy keeping policy-shop", door.policies, door.ensured)
+	if len(door.Policies) != 0 || len(door.Ensured) != 1 || len(door.Ensured[0]) != 2 {
+		t.Errorf("assign=%v ensure=%v, want only one EnsurePolicy keeping policy-shop", door.Policies, door.Ensured)
 	}
 }
 
 // A 409 with no user matching the email is an error, not a guess.
 func TestCompleteUnifi_ConflictWithNoMatchIsError(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{createErr: conflict409}
+	door := &fakeDoor{CreateErr: conflict409}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -332,7 +333,7 @@ func TestCompleteUnifi_ConflictWithNoMatchIsError(t *testing.T) {
 // unknown id, and a repeat.
 func TestClearStaleUnifiMany(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "uid-live"}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "uid-live"}}}
 	st := store.NewMemory()
 	mk := func(wix, unifiID string) *domain.Member {
 		m := &domain.Member{WixMemberID: wix, UnifiUserID: unifiID, FirstName: wix, ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended}
@@ -369,7 +370,7 @@ func TestClearStaleUnifiMany_ListErrorClearsNothing(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	m := staleRow(t, st, "uid-old", domain.StatusMemberSuspended)
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{listErr: errors.New("down")}, st)
+	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{ListErr: errors.New("down")}, st)
 
 	if res, err := eng.ClearStaleUnifiMany(ctx, []string{m.ID}); err == nil || len(res.Cleared) != 0 {
 		t.Fatalf("res = %+v, err = %v; want an error and nothing cleared", res, err)

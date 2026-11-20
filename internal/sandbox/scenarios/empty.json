@@ -1,0 +1,10 @@
+{
+  "description": "Nothing anywhere: no Wix orders, no Google accounts, no door users. Add sign-ups and door users below and watch doorman provision them.",
+  "unifi": {
+    "groups": [
+      {"name": "Wired Wizards Mentor", "role": true},
+      {"name": "Intern", "role": true}
+    ]
+  },
+  "settings": {"google_roles": ["Intern"]}
+}

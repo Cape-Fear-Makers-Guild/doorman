@@ -22,7 +22,7 @@ func emailMatchRequest() domain.LinkRequest {
 }
 
 func entitledWix(wixMemberID string) *fakeWix {
-	return &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: wixMemberID}}}
+	return &fakeWix{Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: wixMemberID}}}
 }
 
 func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
@@ -59,8 +59,8 @@ func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
 	if len(pending) != 0 {
 		t.Errorf("adopted row is queued for a welcome email: %+v", pending)
 	}
-	if len(door.emailUpdates) != 0 {
-		t.Errorf("an email match should call nothing out to UniFi, got %v", door.emailUpdates)
+	if len(door.EmailUpdates) != 0 {
+		t.Errorf("an email match should call nothing out to UniFi, got %v", door.EmailUpdates)
 	}
 }
 
@@ -109,8 +109,8 @@ func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
 	if !errors.Is(err, ErrLinkNeedsApply) {
 		t.Fatalf("err = %v, want ErrLinkNeedsApply", err)
 	}
-	if len(door.emailUpdates) != 0 {
-		t.Errorf("read-only mode still called UniFi: %v", door.emailUpdates)
+	if len(door.EmailUpdates) != 0 {
+		t.Errorf("read-only mode still called UniFi: %v", door.EmailUpdates)
 	}
 	if _, err := st.GetByWixID(ctx, "wix-1"); !errors.Is(err, store.ErrNotFound) {
 		t.Error("a refused link must not write a member row")
@@ -128,8 +128,8 @@ func TestLinkAccounts_EmailFixAppliedThenLinked(t *testing.T) {
 		t.Fatalf("LinkAccounts: %v", err)
 	}
 
-	if len(door.emailUpdates) != 1 || door.emailUpdates[0] != "u-1=jane.doe@example.com" {
-		t.Errorf("unifi email updates = %v, want one u-1=jane.doe@example.com", door.emailUpdates)
+	if len(door.EmailUpdates) != 1 || door.EmailUpdates[0] != "u-1=jane.doe@example.com" {
+		t.Errorf("unifi email updates = %v, want one u-1=jane.doe@example.com", door.EmailUpdates)
 	}
 	if _, err := st.GetByWixID(ctx, "wix-1"); err != nil {
 		t.Fatalf("member row not written: %v", err)
@@ -141,7 +141,7 @@ func TestLinkAccounts_EmailFixAppliedThenLinked(t *testing.T) {
 func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 	ctx := context.Background()
 	// A definitive 4xx, so retry gives up immediately.
-	door, st := &fakeDoor{updateErr: &unifi.APIError{Op: "UpdateUserEmail", Status: 400}}, store.NewMemory()
+	door, st := &fakeDoor{UpdateErr: &unifi.APIError{Op: "UpdateUserEmail", Status: 400}}, store.NewMemory()
 	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
 
 	req := emailMatchRequest()
@@ -165,8 +165,8 @@ func TestLinkAccounts_NeverReactivatesUnifi(t *testing.T) {
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
 	}
-	if len(door.reactivated) != 0 {
-		t.Errorf("linking must never reactivate UniFi itself, got %v", door.reactivated)
+	if len(door.Reactivated) != 0 {
+		t.Errorf("linking must never reactivate UniFi itself, got %v", door.Reactivated)
 	}
 	row, err := st.GetByWixID(ctx, "wix-1")
 	if err != nil {
@@ -183,7 +183,7 @@ func TestLinkAccounts_NeverReactivatesUnifi(t *testing.T) {
 func TestLinkAccounts_DerivesStatusFromEntitlement(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
-	lapsed := &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
+	lapsed := &fakeWix{Orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(lapsed, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
@@ -209,7 +209,7 @@ func TestLinkExistingDependent_ConvertsManualMemberInPlace(t *testing.T) {
 	if err := st.Upsert(ctx, manual); err != nil {
 		t.Fatalf("upsert manual: %v", err)
 	}
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, manual.ID)
@@ -286,7 +286,7 @@ func TestLinkExistingDependent_LapsedWixMemberGetsSponsorFallback(t *testing.T) 
 	// so before linking they'd be suspended, and after linking they should ride
 	// on the sponsor instead of losing their Wix identity.
 	lapsed := sponsorRow(t, ctx, st, "wix-lapsed", domain.StatusMemberSuspended)
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, lapsed.ID)
@@ -312,7 +312,7 @@ func TestLinkExistingDependent_WixMemberOwnEntitlementTakesPrecedence(t *testing
 	// Both the sponsor and the linked member have their own active order —
 	// linking should still succeed (belt-and-suspenders), staying active on its
 	// own entitlement.
-	w := &fakeWix{orders: []domain.Order{
+	w := &fakeWix{Orders: []domain.Order{
 		{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"},
 		{Status: domain.StatusActive, BuyerMemberID: "wix-own"},
 	}}

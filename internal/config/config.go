@@ -116,6 +116,18 @@ type Config struct {
 	// interaction from outside it.
 	DiscordChannelID string
 
+	// Sandbox is set by `doorman serve --sandbox` (a binary built with -tags
+	// sandbox): Wix, Google, UniFi, and Discord are fakes (internal/sandbox),
+	// so the integration vars aren't required — and real credentials are
+	// refused, so a run can never be half real. Only set by LoadForServe.
+	Sandbox bool
+
+	// fromEnv records which env vars were set, so Describe can say where
+	// each value came from. sources overrides that for values set some other
+	// way (a flag, a sandbox scenario); see SetSource.
+	fromEnv map[string]bool
+	sources map[string]string
+
 	// HeartbeatURL is an optional dead-man's-switch URL (e.g. a healthchecks.io
 	// check's ping URL). After each scheduled pass in check/sync mode, serve
 	// GETs it on a clean pass and <url>/fail on a pass with errors. Empty
@@ -177,6 +189,16 @@ const (
 type ServeFlags struct {
 	// Mode is the --mode flag's value, or "" if not passed.
 	Mode string
+	// Sandbox is the --sandbox flag (only registered in a -tags sandbox
+	// build): run against fake Wix/Google/UniFi/Discord.
+	Sandbox bool
+}
+
+// sandboxRefusedVars are the settings that point at a real system or carry a
+// real credential. Sandbox mode refuses to start with any of them set, so a
+// sandbox run can never be half real, half fake.
+var sandboxRefusedVars = []string{
+	"WIX_API_KEY", "GOOGLE_SA_JSON_PATH", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "DISCORD_BOT_TOKEN",
 }
 
 // LoadForServe reads configuration for `doorman serve`. Unlike Load, the
@@ -193,9 +215,25 @@ func LoadForServe(flags ServeFlags) (*Config, error) {
 		problems = append(problems, "missing required env WEB_PASSWORD")
 	}
 
+	c.Sandbox = flags.Sandbox
+	if c.Sandbox {
+		for _, name := range sandboxRefusedVars {
+			if strings.TrimSpace(os.Getenv(name)) != "" {
+				problems = append(problems, fmt.Sprintf(
+					"sandbox mode refuses to start with %s set: it talks only to fakes, so unset every real credential", name))
+			}
+		}
+	}
+
 	mode, modeProblems := resolveMode(c, flags)
 	problems = append(problems, modeProblems...)
 	c.Mode = mode
+	switch {
+	case flags.Mode != "":
+		c.SetSource("RECONCILE_MODE", "--mode flag")
+	case flags.Sandbox && !c.FromEnv("RECONCILE_MODE"):
+		c.SetSource("RECONCILE_MODE", "sandbox default")
+	}
 	c.Apply = mode == ModeSync
 	c.LinksApply = c.LinksApply || c.Apply
 
@@ -218,6 +256,12 @@ func resolveMode(c *Config, flags ServeFlags) (Mode, []string) {
 	}
 
 	mode := ModeViewer
+	if flags.Sandbox {
+		// The sandbox exists to run passes against its fakes, so it defaults
+		// to check rather than viewer, and viewer (no passes at all) makes no
+		// sense there.
+		mode = ModeCheck
+	}
 	if requested != "" {
 		switch Mode(requested) {
 		case ModeViewer, ModeCheck, ModeSync:
@@ -227,7 +271,10 @@ func resolveMode(c *Config, flags ServeFlags) (Mode, []string) {
 		}
 	}
 
-	if mode != ModeViewer {
+	if flags.Sandbox && mode == ModeViewer {
+		return mode, []string{"sandbox mode needs --mode check or sync: viewer runs no passes against the fakes"}
+	}
+	if mode != ModeViewer && !flags.Sandbox {
 		if iv := integrationVars(c); len(iv.unset) > 0 {
 			return mode, []string{fmt.Sprintf(
 				"mode=%s requires Wix/Google/UniFi credentials (missing %s)",
@@ -268,6 +315,13 @@ func loadRaw() (*Config, []string) {
 		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
 		HeartbeatURL:            strings.TrimSpace(os.Getenv("HEARTBEAT_URL")),
 		DashboardURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("DASHBOARD_URL")), "/"),
+	}
+
+	c.fromEnv = map[string]bool{}
+	for _, st := range describeOrder {
+		if strings.TrimSpace(os.Getenv(st.name)) != "" {
+			c.fromEnv[st.name] = true
+		}
 	}
 
 	for _, r := range strings.Split(os.Getenv("UNIFI_GOOGLE_ROLES"), ",") {

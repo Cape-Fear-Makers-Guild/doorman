@@ -25,9 +25,9 @@ const (
 
 func roleGroups(mentors, interns, club []string) []fakeGroup {
 	return []fakeGroup{
-		{unifi.UserGroup{ID: gMentor, Name: "Wired Wizards Mentor"}, mentors, []string{"policy-base"}},
-		{unifi.UserGroup{ID: gIntern, Name: "Intern"}, interns, []string{"other-policy", "policy-base"}},
-		{unifi.UserGroup{ID: gClub, Name: "Book club"}, club, []string{"other-policy"}},
+		{UserGroup: unifi.UserGroup{ID: gMentor, Name: "Wired Wizards Mentor"}, UserIDs: mentors, PolicyIDs: []string{"policy-base"}},
+		{UserGroup: unifi.UserGroup{ID: gIntern, Name: "Intern"}, UserIDs: interns, PolicyIDs: []string{"other-policy", "policy-base"}},
+		{UserGroup: unifi.UserGroup{ID: gClub, Name: "Book club"}, UserIDs: club, PolicyIDs: []string{"other-policy"}},
 	}
 }
 
@@ -45,7 +45,7 @@ func newRoleEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store
 // withholding every suspension in tests that aren't about Wix at all. The
 // order has ended, so it provisions no one.
 func someOrders() *fakeWix {
-	return &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-other", PlanName: "Maker"}}}
+	return &fakeWix{Orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-other", PlanName: "Maker"}}}
 }
 
 func memberByUnifi(t *testing.T, st store.Store, uid string) *domain.Member {
@@ -88,12 +88,12 @@ func TestRoles_ProvisionsRoleMembers(t *testing.T) {
 	st := store.NewMemory()
 	dir, mail := newFakeDir(), &fakeMail{}
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{
+		Users: []unifi.User{
 			{ID: "u-mason", FirstName: "Mason", LastName: "Wahlers", Email: "mason@gmail.com", Status: unifi.StatusActive, PINCode: []byte(`{"token":"x"}`)},
 			{ID: "u-ivy", FirstName: "Ivy", LastName: "Intern", Email: "ivy@gmail.com", Status: unifi.StatusActive},
 			{ID: "u-reader", FirstName: "Rea", LastName: "Der", Email: "rea@gmail.com", Status: unifi.StatusActive},
 		},
-		groups: roleGroups([]string{"u-mason"}, []string{"u-ivy"}, []string{"u-reader"}),
+		Groups: roleGroups([]string{"u-mason"}, []string{"u-ivy"}, []string{"u-reader"}),
 	}
 	eng := newRoleEngine(someOrders(), dir, mail, door, st)
 
@@ -113,14 +113,14 @@ func TestRoles_ProvisionsRoleMembers(t *testing.T) {
 	if ivy == nil || ivy.GoogleEmail != "iintern@cfmakers.com" || !ivy.GoogleFromRole || !ivy.WelcomeSent {
 		t.Fatalf("ivy = %+v, want a Google account held by the Intern role, welcomed", ivy)
 	}
-	if !slices.Equal(mail.sent, []string{"ivy@gmail.com"}) {
-		t.Errorf("welcome emails = %v, want only ivy's", mail.sent)
+	if !slices.Equal(mail.Sent, []string{"ivy@gmail.com"}) {
+		t.Errorf("welcome emails = %v, want only ivy's", mail.Sent)
 	}
 	if memberByUnifi(t, st, "u-reader") != nil {
 		t.Error("a group without the base policy isn't a role, but its member got a row")
 	}
-	if len(door.created) != 0 {
-		t.Errorf("created door users %v; role members always link the existing one", door.created)
+	if len(door.Created) != 0 {
+		t.Errorf("created door users %v; role members always link the existing one", door.Created)
 	}
 
 	// Second pass: nothing new to do.
@@ -148,8 +148,8 @@ func TestRoles_LeavingRoleSuspends(t *testing.T) {
 	}
 	dir := newFakeDir()
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}},
-		groups:     roleGroups(nil, nil, []string{"u-mason"}), // only in the non-role group
+		Users:  []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}},
+		Groups: roleGroups(nil, nil, []string{"u-mason"}), // only in the non-role group
 	}
 	eng := newRoleEngine(someOrders(), dir, &fakeMail{}, door, st)
 
@@ -159,19 +159,19 @@ func TestRoles_LeavingRoleSuspends(t *testing.T) {
 	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberSuspended {
 		t.Fatalf("status = %q, want suspended after leaving every role", got.Status)
 	}
-	if !slices.Equal(door.deactivated, []string{"u-mason"}) || !slices.Equal(dir.suspended, []string{"mwahlers@cfmakers.com"}) {
-		t.Errorf("deactivated %v, suspended %v; want door user and Google account", door.deactivated, dir.suspended)
+	if !slices.Equal(door.Deactivated, []string{"u-mason"}) || !slices.Equal(dir.Suspended, []string{"mwahlers@cfmakers.com"}) {
+		t.Errorf("deactivated %v, suspended %v; want door user and Google account", door.Deactivated, dir.Suspended)
 	}
 
-	door.groups = roleGroups([]string{"u-mason"}, nil, nil)
+	door.Groups = roleGroups([]string{"u-mason"}, nil, nil)
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive {
 		t.Fatalf("status = %q, want active again after rejoining a role", got.Status)
 	}
-	if !slices.Equal(door.reactivated, []string{"u-mason"}) || !slices.Equal(dir.reactivd, []string{"mwahlers@cfmakers.com"}) {
-		t.Errorf("reactivated door %v, google %v", door.reactivated, dir.reactivd)
+	if !slices.Equal(door.Reactivated, []string{"u-mason"}) || !slices.Equal(dir.Reactivated, []string{"mwahlers@cfmakers.com"}) {
+		t.Errorf("reactivated door %v, google %v", door.Reactivated, dir.Reactivated)
 	}
 }
 
@@ -187,9 +187,9 @@ func TestRoles_UnreadableGroupsWithholdSuspension(t *testing.T) {
 		t.Fatal(err)
 	}
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}, {ID: "u-new", Status: unifi.StatusActive}},
-		groups:     roleGroups([]string{"u-mason", "u-new"}, nil, nil),
-		groupsErr:  &unifi.APIError{Op: "ListUserGroups", Status: 403},
+		Users:     []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}, {ID: "u-new", Status: unifi.StatusActive}},
+		Groups:    roleGroups([]string{"u-mason", "u-new"}, nil, nil),
+		GroupsErr: &unifi.APIError{Op: "ListUserGroups", Status: 403},
 	}
 	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
 
@@ -200,8 +200,8 @@ func TestRoles_UnreadableGroupsWithholdSuspension(t *testing.T) {
 	if sum.Errors == 0 {
 		t.Error("an unreadable group listing should be counted as an error")
 	}
-	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.deactivated) != 0 {
-		t.Errorf("status = %q, deactivated %v; want no suspension while roles are unknown", got.Status, door.deactivated)
+	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.Deactivated) != 0 {
+		t.Errorf("status = %q, deactivated %v; want no suspension while roles are unknown", got.Status, door.Deactivated)
 	}
 	if memberByUnifi(t, st, "u-new") != nil {
 		t.Error("created a role member while the groups were unreadable")
@@ -231,10 +231,10 @@ func TestRoles_ConvertsManualMembers(t *testing.T) {
 	}
 	dir := newFakeDir()
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{
+		Users: []unifi.User{
 			{ID: "u-sam", Status: unifi.StatusActive}, {ID: "u-theo", Status: unifi.StatusActive}, {ID: "u-pat", Status: unifi.StatusActive},
 		},
-		groups: roleGroups([]string{"u-sam"}, []string{"u-theo"}, nil),
+		Groups: roleGroups([]string{"u-sam"}, []string{"u-theo"}, nil),
 	}
 	eng := newRoleEngine(someOrders(), dir, &fakeMail{}, door, st)
 
@@ -259,8 +259,8 @@ func TestRoles_ConvertsManualMembers(t *testing.T) {
 				c.descriptor, got.ManagedBy, got.GoogleFromRole, got.Status, c.managedBy, c.fromRole)
 		}
 	}
-	if len(dir.suspended) != 0 || len(dir.created) != 0 {
-		t.Errorf("google suspended %v, created %v; conversion leaves accounts as they are", dir.suspended, dir.created)
+	if len(dir.Suspended) != 0 || len(dir.Created) != 0 {
+		t.Errorf("google suspended %v, created %v; conversion leaves accounts as they are", dir.Suspended, dir.Created)
 	}
 }
 
@@ -282,8 +282,8 @@ func TestRoles_GoogleFollowsGoogleRoles(t *testing.T) {
 	}
 	dir, mail := newFakeDir(), &fakeMail{}
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{{ID: "u-ivy", Status: unifi.StatusActive}, {ID: "u-mo", Status: unifi.StatusActive}},
-		groups:     roleGroups([]string{"u-ivy"}, []string{"u-mo"}, nil), // Ivy → mentor; Mo → intern
+		Users:  []unifi.User{{ID: "u-ivy", Status: unifi.StatusActive}, {ID: "u-mo", Status: unifi.StatusActive}},
+		Groups: roleGroups([]string{"u-ivy"}, []string{"u-mo"}, nil), // Ivy → mentor; Mo → intern
 	}
 	eng := newRoleEngine(someOrders(), dir, mail, door, st)
 
@@ -291,25 +291,25 @@ func TestRoles_GoogleFollowsGoogleRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotIvy, _ := st.GetByID(ctx, ivy.ID)
-	if gotIvy.Status != domain.StatusMemberActive || gotIvy.GoogleFromRole || !slices.Equal(dir.suspended, []string{"iintern@cfmakers.com"}) {
+	if gotIvy.Status != domain.StatusMemberActive || gotIvy.GoogleFromRole || !slices.Equal(dir.Suspended, []string{"iintern@cfmakers.com"}) {
 		t.Errorf("ivy = status %q google_from_role %v, google suspended %v; want active, false, her account",
-			gotIvy.Status, gotIvy.GoogleFromRole, dir.suspended)
+			gotIvy.Status, gotIvy.GoogleFromRole, dir.Suspended)
 	}
-	if len(door.deactivated) != 0 {
-		t.Errorf("deactivated door users %v; a Google-only change keeps door access", door.deactivated)
+	if len(door.Deactivated) != 0 {
+		t.Errorf("deactivated door users %v; a Google-only change keeps door access", door.Deactivated)
 	}
 	gotMo, _ := st.GetByID(ctx, mo.ID)
-	if gotMo.GoogleEmail != "mmentor@cfmakers.com" || !gotMo.GoogleFromRole || !slices.Equal(mail.sent, []string{"mo@gmail.com"}) {
-		t.Errorf("mo = google %q from_role %v, welcomes %v; want a new account and welcome", gotMo.GoogleEmail, gotMo.GoogleFromRole, mail.sent)
+	if gotMo.GoogleEmail != "mmentor@cfmakers.com" || !gotMo.GoogleFromRole || !slices.Equal(mail.Sent, []string{"mo@gmail.com"}) {
+		t.Errorf("mo = google %q from_role %v, welcomes %v; want a new account and welcome", gotMo.GoogleEmail, gotMo.GoogleFromRole, mail.Sent)
 	}
 
-	door.groups = roleGroups(nil, []string{"u-ivy", "u-mo"}, nil) // Ivy back to intern
+	door.Groups = roleGroups(nil, []string{"u-ivy", "u-mo"}, nil) // Ivy back to intern
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	gotIvy, _ = st.GetByID(ctx, ivy.ID)
-	if !gotIvy.GoogleFromRole || !slices.Equal(dir.reactivd, []string{"iintern@cfmakers.com"}) {
-		t.Errorf("ivy google_from_role %v, google reactivated %v; want her account back", gotIvy.GoogleFromRole, dir.reactivd)
+	if !gotIvy.GoogleFromRole || !slices.Equal(dir.Reactivated, []string{"iintern@cfmakers.com"}) {
+		t.Errorf("ivy google_from_role %v, google reactivated %v; want her account back", gotIvy.GoogleFromRole, dir.Reactivated)
 	}
 }
 
@@ -324,10 +324,10 @@ func TestRoles_LapsedWixMemberInRoleStaysEntitled(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := someOrders()
-	w.orders = append(w.orders, domain.Order{ID: "o2", Status: domain.StatusEnded, BuyerMemberID: "wix-1", PlanName: "Maker"})
+	w.Orders = append(w.Orders, domain.Order{ID: "o2", Status: domain.StatusEnded, BuyerMemberID: "wix-1", PlanName: "Maker"})
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{{ID: "u-jane", Status: unifi.StatusActive}},
-		groups:     roleGroups([]string{"u-jane"}, nil, nil),
+		Users:  []unifi.User{{ID: "u-jane", Status: unifi.StatusActive}},
+		Groups: roleGroups([]string{"u-jane"}, nil, nil),
 	}
 	eng := newRoleEngine(w, newFakeDir(), &fakeMail{}, door, st)
 
@@ -337,8 +337,8 @@ func TestRoles_LapsedWixMemberInRoleStaysEntitled(t *testing.T) {
 	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || got.ManagedBy != domain.ManagedByWix {
 		t.Errorf("jane = %q/%q; want still active and Wix-managed", got.Status, got.ManagedBy)
 	}
-	if len(door.deactivated) != 0 {
-		t.Errorf("deactivated %v; the role entitles her", door.deactivated)
+	if len(door.Deactivated) != 0 {
+		t.Errorf("deactivated %v; the role entitles her", door.Deactivated)
 	}
 }
 
@@ -353,8 +353,8 @@ func TestRoles_MatchingEmailIsNotDuplicated(t *testing.T) {
 		t.Fatal(err)
 	}
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{{ID: "u-mare", FirstName: "Mare", Email: "mare@example.com", Status: unifi.StatusActive}},
-		groups:     roleGroups([]string{"u-mare"}, nil, nil),
+		Users:  []unifi.User{{ID: "u-mare", FirstName: "Mare", Email: "mare@example.com", Status: unifi.StatusActive}},
+		Groups: roleGroups([]string{"u-mare"}, nil, nil),
 	}
 	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
 

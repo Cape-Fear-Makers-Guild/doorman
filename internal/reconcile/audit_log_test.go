@@ -62,12 +62,12 @@ func auditFixture(t *testing.T) (*fakeWix, store.Store, map[string]string) {
 		ids[m.WixMemberID] = m.ID
 	}
 	w := &fakeWix{
-		orders: []domain.Order{
+		Orders: []domain.Order{
 			{ID: "o-new", Status: domain.StatusActive, BuyerMemberID: "wix-new", PlanName: "Maker"},
 			{ID: "o-back", Status: domain.StatusActive, BuyerMemberID: "wix-back", PlanName: "Maker"},
 			{ID: "o-pending", Status: domain.StatusActive, BuyerMemberID: "wix-pending", PlanName: "Maker"},
 		},
-		members: map[string]wix.Member{
+		Members: map[string]wix.Member{
 			"wix-new": {ID: "wix-new", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -148,14 +148,14 @@ func TestAudit_WithheldAndFailedActionsWriteNothing(t *testing.T) {
 	// 40 active, 1 entitled: 39 planned suspensions trip the guard. A new
 	// member's Google create fails.
 	w := &fakeWix{
-		orders: []domain.Order{
+		Orders: []domain.Order{
 			{Status: domain.StatusActive, BuyerMemberID: "wix-0"},
 			{ID: "o-new", Status: domain.StatusActive, BuyerMemberID: "wix-new", PlanName: "Maker"},
 		},
-		members: map[string]wix.Member{"wix-new": {ID: "wix-new", FirstName: "Jane", LastName: "Smith"}},
+		Members: map[string]wix.Member{"wix-new": {ID: "wix-new", FirstName: "Jane", LastName: "Smith"}},
 	}
 	dir := newFakeDir()
-	dir.createErr = &googleapi.Error{Code: 400, Message: "Invalid Input"} // permanent: no retries
+	dir.CreateErr = &googleapi.Error{Code: 400, Message: "Invalid Input"} // permanent: no retries
 	eng := newTestEngine(w, dir, &fakeMail{}, &fakeDoor{}, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -175,11 +175,11 @@ func TestAudit_RoleProvisionTargetsNewMember(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{
+		Users: []unifi.User{
 			{ID: "u-mason", FirstName: "Mason", LastName: "Wahlers", Email: "mason@gmail.com", Status: unifi.StatusActive},
 			{ID: "u-ivy", FirstName: "Ivy", LastName: "Intern", Email: "ivy@gmail.com", Status: unifi.StatusActive},
 		},
-		groups: roleGroups([]string{"u-mason"}, []string{"u-ivy"}, nil),
+		Groups: roleGroups([]string{"u-mason"}, []string{"u-ivy"}, nil),
 	}
 	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
 

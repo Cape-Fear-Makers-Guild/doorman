@@ -12,6 +12,7 @@ on:
       - "internal/web/**"
       - "cmd/screenshot/**"
       - "cmd/seed-testdb/**"
+      - "internal/sandbox/**"
       - "internal/unifi/testdata/users.json"
       - ".github/workflows/screenshots.yml"
 
@@ -61,6 +62,33 @@ jobs:
       - name: Stop dashboard
         if: always()
         run: kill "$(cat /tmp/doorman.pid)" 2>/dev/null || true
+
+      # A second dashboard in sandbox mode (issue #145), against fakes, shows
+      # what viewer mode hides: the trigger buttons, the write actions, and
+      # the /sandbox page itself.
+      - name: Start sandbox dashboard
+        env:
+          WEB_ADDR: ":8081"
+          WEB_USERNAME: admin
+          WEB_PASSWORD: devpass
+        run: |
+          go build -tags sandbox -o /tmp/doorman-sandbox ./cmd/doorman
+          /tmp/doorman-sandbox serve --sandbox --scenario default &
+          echo $! > /tmp/doorman-sandbox.pid
+          for i in $(seq 1 30); do
+            curl -sf -u admin:devpass http://localhost:8081/ >/dev/null && break
+            sleep 1
+          done
+          # Apply one full sync, so the outboxes and plan history have content.
+          curl -sf -u admin:devpass -X POST http://localhost:8081/plan/reconcile >/dev/null
+          sleep 2
+
+      - name: Capture sandbox screenshots
+        run: go run ./cmd/screenshot -addr http://localhost:8081 -user admin -pass devpass -out /tmp/screenshots -prefix sandbox-
+
+      - name: Stop sandbox dashboard
+        if: always()
+        run: kill "$(cat /tmp/doorman-sandbox.pid)" 2>/dev/null || true
 
       - name: Publish to screenshots branch
         id: publish

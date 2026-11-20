@@ -6,7 +6,8 @@
 // like" to a pull request without a reviewer needing to run the server
 // themselves.
 //
-// It hits the fixed routes (/, /members, /families, /problems, /plan) plus detail pages
+// It hits the fixed routes (/, /members, /families, /problems, /plan, …, and
+// /sandbox on a sandbox-mode dashboard) plus detail pages
 // discovered from those lists — one /members/{id}, one /plan/{runID} for a clean
 // pass, and (if one exists) another /plan/{runID} for a pass that recorded
 // errors — against an already-running doorman instance; see
@@ -56,6 +57,7 @@ func run() error {
 	pass := flag.String("pass", "", "HTTP Basic Auth password")
 	out := flag.String("out", "./screenshots", "directory to write PNGs into")
 	timeout := flag.Duration("timeout", 180*time.Second, "overall timeout, covering all retry attempts")
+	prefix := flag.String("prefix", "", "prefix for every PNG's name, e.g. \"sandbox-\" for a second dashboard's shots")
 	flag.Parse()
 
 	if *pass == "" {
@@ -85,7 +87,12 @@ func run() error {
 		{"plan", "/plan"},
 		{"diagnostics", "/diagnostics"},
 		{"audit", "/audit"},
+		{"config", "/config"},
 		{"styleguide", "/styleguide"},
+	}
+	// Sandbox mode (issue #145) adds a page; a real dashboard 404s it.
+	if reachable(*addr, authHeader, "/sandbox") {
+		pages = append(pages, page{"sandbox", "/sandbox"})
 	}
 	if memberID != "" {
 		pages = append(pages, page{"member-detail", "/members/" + memberID})
@@ -95,6 +102,10 @@ func run() error {
 	}
 	if erroredRunID != "" {
 		pages = append(pages, page{"plan-detail-errored", "/plan/" + erroredRunID})
+	}
+
+	for i := range pages {
+		pages[i].name = *prefix + pages[i].name
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
@@ -300,4 +311,19 @@ func firstLinkMatch(addr, authHeader, listPath string, re *regexp.Regexp) (strin
 		return "", nil // nothing to link to: skip the detail-page screenshot
 	}
 	return string(m[1]), nil
+}
+
+// reachable reports whether GET path answers 200.
+func reachable(addr, authHeader, p string) bool {
+	req, err := http.NewRequest(http.MethodGet, addr+p, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", authHeader)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }

@@ -13,12 +13,22 @@ templ (s *Server) layout(title, active string) {
 	<html>
 		<head>
 			<meta charset="utf-8"/>
-			<title>{ title }</title>
+			if s.cfg.Sandbox != nil {
+				<title>{ "[SANDBOX] " + title }</title>
+			} else {
+				<title>{ title }</title>
+			}
 			@style()
 			<script src="/static/htmx.min.js"></script>
 			<script src="/static/tablesort.js"></script>
 		</head>
 		<body>
+			if s.cfg.Sandbox != nil {
+				<div class="sandbox-banner" role="note">
+					{ sandboxBannerText }
+					<a href="/sandbox">Change the fake world →</a>
+				</div>
+			}
 			@s.nav(active)
 			<main>
 				{ children... }
@@ -43,6 +53,10 @@ templ (s *Server) nav(active string) {
 			@navLink("/plan", "Plan", active == "plan")
 			@navLink("/diagnostics", "Diagnostics", active == "diagnostics")
 			@navLink("/audit", "Audit", active == "audit")
+			@navLink("/config", "Config", active == "config")
+			if s.cfg.Sandbox != nil {
+				@navLink("/sandbox", "Sandbox", active == "sandbox")
+			}
 		</nav>
 		<a class="nav-styleguide" href="/styleguide" title="Style guide">Style guide</a>
 	</header>
@@ -154,6 +168,40 @@ templ style() {
   .nav-links a.active { color: var(--accent); background: var(--accent-subtle); }
   .nav-styleguide { margin-left: auto; color: var(--text-muted); text-decoration: none; font-size: .82rem; font-weight: 500; }
   .nav-styleguide:hover { color: var(--accent); }
+
+  /* ---- Sandbox mode ---------------------------------------------------- */
+  .sandbox-banner { position: sticky; top: 0; z-index: 10; display: flex; gap: var(--sp-4); justify-content: center;
+    flex-wrap: wrap; padding: var(--sp-2) var(--sp-5); font-weight: 700; font-size: .85rem; letter-spacing: .02em;
+    color: #3d2a00; background: repeating-linear-gradient(-45deg, #f6c343 0 18px, #f2b51d 18px 36px);
+    border-bottom: 2px solid #9a6700; }
+  .sandbox-banner a { color: #3d2a00; }
+  .sandbox-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: var(--sp-4); margin-top: var(--sp-4); }
+  .sandbox-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+    padding: var(--sp-4) var(--sp-5); box-shadow: var(--shadow-sm); }
+  .sandbox-card h3 { margin-top: 0; }
+  .sandbox-form { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: flex-end; margin-top: var(--sp-2); }
+  .sandbox-form input, .sandbox-form select { padding: .4rem .55rem; border-radius: var(--r-md); border: 1px solid var(--border-strong);
+    background: var(--surface); color: inherit; font-size: .85rem; min-width: 0; }
+  .sandbox-form input[type=text], .sandbox-form input[type=email] { width: 9.5rem; }
+  .sandbox-form input[type=number] { width: 5rem; }
+  .sandbox-form label { display: flex; flex-direction: column; gap: 2px; font-size: .72rem; font-weight: 600; color: var(--text-muted); }
+  .sandbox-table td form.inline { display: flex; gap: var(--sp-1); align-items: center; flex-wrap: wrap; }
+  .sandbox-table td form.inline + form.inline { margin-top: var(--sp-1); }
+  .sandbox-table select { max-width: 11rem; }
+  .sandbox-id { display: block; font-size: .72rem; color: var(--text-muted); font-family: var(--font-mono); }
+  details > summary { cursor: pointer; margin-top: var(--sp-2); }
+  .sandbox-table select { font-size: .78rem; padding: .2rem .3rem; border-radius: var(--r-sm); border: 1px solid var(--border-strong);
+    background: var(--surface); color: inherit; }
+  .discord-embed { border-left: 4px solid var(--border-strong); background: var(--surface-2); border-radius: var(--r-sm);
+    padding: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); font-size: .85rem; }
+  .discord-embed .t { font-weight: 700; }
+  .discord-embed .d { white-space: pre-wrap; margin-top: var(--sp-1); }
+  .discord-embed .f { margin-top: var(--sp-1); }
+  .discord-embed .f b { display: block; font-size: .78rem; }
+  .discord-embed .foot { margin-top: var(--sp-1); font-size: .75rem; color: var(--text-muted); }
+  .sandbox-decide { margin-top: var(--sp-4); }
+  .sandbox-decide table { margin-top: var(--sp-3); }
+  .secret-pw { font-family: var(--font-mono); font-size: .85rem; }
 
   /* ---- Layout ---------------------------------------------------------- */
   main { padding: var(--sp-6) var(--sp-5); max-width: 1200px; margin: 0 auto; }

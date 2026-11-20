@@ -72,7 +72,7 @@ templ (s *Server) MemberPage(v memberView) {
 				<th>Last snapshot</th>
 				<td>
 					if v.HasStatus {
-						{ ago(v.Status.SnapshotAt) } ago
+						{ ago(ctx, v.Status.SnapshotAt) } ago
 					} else {
 						<span class="muted">none yet</span>
 					}

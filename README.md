@@ -187,6 +187,14 @@ engine's snapshot step, refreshed every pass. Two consequences:
   database at a time. A second one fails fast at startup rather than racing
   the first; a `viewer`-mode `serve` takes no lock and isn't affected.
 
+### Config page
+
+The **Config** page lists the configuration the running process resolved at
+startup: every setting's value and where it came from (an env var, the
+default, a `--mode` flag, or a sandbox scenario). Secrets (`WIX_API_KEY`,
+`UNIFI_BEARER_TOKEN`, `WEB_PASSWORD`, `DISCORD_BOT_TOKEN`, `HEARTBEAT_URL`)
+only say whether they are set, never their value.
+
 ### Plan page
 
 In `check`/`sync` mode, the **Plan** page lets you drive sync passes from the
@@ -403,6 +411,80 @@ go run ./cmd/seed-testdb                        # writes ./doorman.db (refuses t
                                                  # overwrite an existing file; add -force)
 WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
 ```
+
+### Sandbox mode
+
+Sandbox mode runs the whole of `doorman serve` (sync passes, every dashboard
+write action, guard overrides, the Links page, the Discord bot) against
+**fake** Wix, Google Workspace, UniFi Access, and Discord, with no credentials
+and nothing that can reach production. It exists only in a binary built with
+`-tags sandbox`; the shipped binary has no `--sandbox` flag and contains none
+of the sandbox code (CI checks this).
+
+```sh
+deploy/run-sandbox.sh                        # default scenario, http://localhost:8090 (admin / devpass)
+deploy/run-sandbox.sh first-deploy           # another built-in scenario
+deploy/run-sandbox.sh my-world.json --mode sync   # a scenario file; extra args go to serve
+```
+
+That's shorthand for `WEB_ADDR=:8090 WEB_PASSWORD=devpass go run -tags sandbox
+./cmd/doorman serve --sandbox --scenario <name>`; set `SANDBOX_PORT` to change
+the port.
+
+- A persistent **SANDBOX** banner tops every page, and the startup logs say so.
+- It refuses to start if any real credential or endpoint is set
+  (`WIX_API_KEY`, `GOOGLE_SA_JSON_PATH`, `UNIFI_BASE_URL`,
+  `UNIFI_BEARER_TOKEN`, `DISCORD_BOT_TOKEN`), so a run is never half real.
+  `HEARTBEAT_URL` is ignored.
+- It defaults to `check` mode (`viewer` is refused: it would run no passes).
+- Without `STATE_DB_PATH` it uses a fresh, empty database in a temp
+  directory. The fake world is rebuilt from the scenario on every start.
+
+**Scenarios** describe the starting world (`--scenario`, or
+`SANDBOX_SCENARIO`): a built-in name, a path to a JSON file, or `mirror`.
+
+| Scenario | Starts with |
+|---|---|
+| `default` | A small makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active (and their family dependent), role members, a new sign-up, orphan accounts, and a Links candidate. |
+| `first-deploy` | Wix, Google, and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
+| `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
+| `mirror` | The fake world built from the database itself: point `STATE_DB_PATH` at a **copy** of a real or seeded database, and the first pass plans (roughly) nothing. |
+
+The built-in scenarios live in
+[`internal/sandbox/scenarios/`](internal/sandbox/scenarios); a scenario file
+mostly lists `people`, each with optional `wix`, `google`, `unifi`, and
+`member` blocks (see `internal/sandbox/scenario.go` for every field). Dates
+are relative (`"ends_in_days": 5`), so a scenario means the same thing
+whenever it's loaded. Scenario settings (`workspace_domain`,
+`google_roles`, `max_provision_per_pass`, …) fill in whatever env leaves
+unset; a set env var wins.
+
+To try a change against a copy of the latest production backup (on the host
+that has `deploy/backups/`), run `deploy/sandbox-from-backup.sh`. It unpacks
+the newest backup into a temp directory and serves it with `--scenario
+mirror`; the copy is deleted when the script exits. Give it production's
+switches (e.g. `WELCOME_EMAIL=off ./sandbox-from-backup.sh`) so the first
+pass matches what production would plan.
+
+The dashboard's **Sandbox** page changes the fake world between passes:
+
+- **Clock**: move the fake clock forward or reset it. A CANCELED order lapses
+  once its paid-through date passes, and plans enter the ending-soon window.
+  When the clock carries an ACTIVE order past its end date, the page asks
+  whether the member renewed (+1 month or +1 year) or didn't (the order
+  becomes CANCELED and lapses on the next pass). Until you answer, Wix still
+  says ACTIVE, so doorman keeps them entitled.
+- **Wix**: add a sign-up; change an order's status or end date.
+- **Google** / **UniFi**: add accounts doorman didn't create, suspend or
+  deactivate them, move door users in and out of user groups (roles).
+- **Failures**: Wix returns zero orders (trips the mass-suspension guard),
+  Wix/Google/UniFi return errors or are unreachable, Google answers 409 to
+  every create, welcome emails fail.
+- **Discord**: run `/doorman status`, `check`, and `sync` as the bot; replies
+  and pass reports show up in the Discord outbox.
+- **Outboxes**: the welcome emails the fake mailer captured (with the
+  temporary password, which exists only in memory) and the call log of
+  everything the fakes were asked to do.
 
 ## Discord bot
 

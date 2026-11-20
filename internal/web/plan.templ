@@ -70,7 +70,7 @@ templ PlanPanel(pv planView) {
 				@badge(runModeBadge(*pv.LatestRun))
 			</h2>
 			<p class="muted">
-				From the pass { ago(pv.LatestRun.StartedAt) } ago.
+				From the pass { ago(ctx, pv.LatestRun.StartedAt) } ago.
 				if pv.LatestRun.DryRun {
 					{ " These are what a full sync would do." }
 				} else {

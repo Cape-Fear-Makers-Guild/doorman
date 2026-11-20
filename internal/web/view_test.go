@@ -30,10 +30,20 @@ func TestAgo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ago(tt.t); got != tt.want {
+			if got := ago(context.Background(), tt.t); got != tt.want {
 				t.Errorf("ago(%v) = %q, want %q", tt.t, got, tt.want)
 			}
 		})
+	}
+}
+
+// ago reads the clock from the request context, so a fake clock (sandbox
+// mode) moves "x ago" with it.
+func TestAgo_UsesContextClock(t *testing.T) {
+	fake := time.Date(2030, 1, 10, 0, 0, 0, 0, time.UTC)
+	ctx := context.WithValue(context.Background(), clockKey{}, func() time.Time { return fake })
+	if got := ago(ctx, fake.Add(-72*time.Hour)); got != "3d" {
+		t.Errorf("ago = %q, want 3d", got)
 	}
 }
 

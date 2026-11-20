@@ -112,11 +112,11 @@ func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
 	if _, err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("DeprovisionManual: %v", err)
 	}
-	if len(dir.suspended) != 1 || dir.suspended[0] != m.GoogleEmail {
-		t.Errorf("dir.suspended = %v, want [%s]", dir.suspended, m.GoogleEmail)
+	if len(dir.Suspended) != 1 || dir.Suspended[0] != m.GoogleEmail {
+		t.Errorf("dir.Suspended = %v, want [%s]", dir.Suspended, m.GoogleEmail)
 	}
-	if len(door.deactivated) != 1 {
-		t.Errorf("door.deactivated = %v, want 1 entry", door.deactivated)
+	if len(door.Deactivated) != 1 {
+		t.Errorf("door.Deactivated = %v, want 1 entry", door.Deactivated)
 	}
 	row, err := st.GetByID(context.Background(), m.ID)
 	if err != nil {
@@ -137,11 +137,11 @@ func TestReactivateManual_RestoresAccess(t *testing.T) {
 	if _, err := eng.ReactivateManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("ReactivateManual: %v", err)
 	}
-	if len(dir.reactivd) != 1 || dir.reactivd[0] != m.GoogleEmail {
-		t.Errorf("dir.reactivd = %v, want [%s]", dir.reactivd, m.GoogleEmail)
+	if len(dir.Reactivated) != 1 || dir.Reactivated[0] != m.GoogleEmail {
+		t.Errorf("dir.Reactivated = %v, want [%s]", dir.Reactivated, m.GoogleEmail)
 	}
-	if len(door.reactivated) != 1 {
-		t.Errorf("door.reactivated = %v, want 1 entry", door.reactivated)
+	if len(door.Reactivated) != 1 {
+		t.Errorf("door.Reactivated = %v, want 1 entry", door.Reactivated)
 	}
 	row, err := st.GetByID(context.Background(), m.ID)
 	if err != nil {
@@ -163,11 +163,11 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 	if deleted == nil || deleted.ID != m.ID {
 		t.Errorf("DeleteManual returned %+v, want the row it removed (id %s)", deleted, m.ID)
 	}
-	if len(dir.suspended) != 0 {
-		t.Errorf("dir.suspended = %v, want none — delete must not touch Google", dir.suspended)
+	if len(dir.Suspended) != 0 {
+		t.Errorf("dir.Suspended = %v, want none — delete must not touch Google", dir.Suspended)
 	}
-	if len(door.deactivated) != 0 {
-		t.Errorf("door.deactivated = %v, want none — delete must not touch UniFi", door.deactivated)
+	if len(door.Deactivated) != 0 {
+		t.Errorf("door.Deactivated = %v, want none — delete must not touch UniFi", door.Deactivated)
 	}
 	if _, err := st.GetByID(context.Background(), m.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("GetByID after delete = %v, want ErrNotFound", err)
@@ -188,8 +188,8 @@ func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
 	if _, err := eng.DeleteManual(context.Background(), dep.ID); err != nil {
 		t.Fatalf("DeleteManual on family row: %v", err)
 	}
-	if len(dir.suspended) != 0 || len(door.deactivated) != 0 {
-		t.Errorf("delete must not touch Google/UniFi: dir.suspended=%v door.deactivated=%v", dir.suspended, door.deactivated)
+	if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
+		t.Errorf("delete must not touch Google/UniFi: dir.Suspended=%v door.Deactivated=%v", dir.Suspended, door.Deactivated)
 	}
 	if _, err := st.GetByID(context.Background(), dep.ID); err == nil {
 		t.Error("expected family row to be gone after delete")
@@ -239,12 +239,12 @@ func TestResendWelcome_ResetsPasswordAndSendsEmail(t *testing.T) {
 	if err := eng.ResendWelcome(context.Background(), m.ID); err != nil {
 		t.Fatalf("ResendWelcome: %v", err)
 	}
-	if len(dir.pwReset) != 1 || dir.pwReset[0] != m.GoogleEmail {
-		t.Errorf("dir.pwReset = %v, want [%s]", dir.pwReset, m.GoogleEmail)
+	if len(dir.PwReset) != 1 || dir.PwReset[0] != m.GoogleEmail {
+		t.Errorf("dir.PwReset = %v, want [%s]", dir.PwReset, m.GoogleEmail)
 	}
 	// mustProvisionManual already sends the initial welcome email; resend adds a second.
-	if len(mail.sent) != 2 || mail.sent[1] != m.PersonalEmail {
-		t.Errorf("mail.sent = %v, want a second send to [%s]", mail.sent, m.PersonalEmail)
+	if len(mail.Sent) != 2 || mail.Sent[1] != m.PersonalEmail {
+		t.Errorf("mail.Sent = %v, want a second send to [%s]", mail.Sent, m.PersonalEmail)
 	}
 }
 
@@ -262,11 +262,11 @@ func TestResendWelcome_WorksForNonManual(t *testing.T) {
 	if err := eng.ResendWelcome(context.Background(), row.ID); err != nil {
 		t.Fatalf("ResendWelcome on a Wix-managed row: %v", err)
 	}
-	if len(dir.pwReset) != 1 || dir.pwReset[0] != row.GoogleEmail {
-		t.Errorf("dir.pwReset = %v, want [%s]", dir.pwReset, row.GoogleEmail)
+	if len(dir.PwReset) != 1 || dir.PwReset[0] != row.GoogleEmail {
+		t.Errorf("dir.PwReset = %v, want [%s]", dir.PwReset, row.GoogleEmail)
 	}
-	if len(mail.sent) != 1 || mail.sent[0] != row.PersonalEmail {
-		t.Errorf("mail.sent = %v, want [%s]", mail.sent, row.PersonalEmail)
+	if len(mail.Sent) != 1 || mail.Sent[0] != row.PersonalEmail {
+		t.Errorf("mail.Sent = %v, want [%s]", mail.Sent, row.PersonalEmail)
 	}
 }
 

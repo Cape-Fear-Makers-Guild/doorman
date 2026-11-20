@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/cfmakers/doorman/internal/config"
 	"github.com/cfmakers/doorman/internal/discord"
 	"github.com/cfmakers/doorman/internal/heartbeat"
@@ -45,6 +46,12 @@ func (a *app) serveCmd() *cobra.Command {
 			// flag isn't read again here — it only needs to exist so cobra can
 			// parse it and root.go's PersistentPreRunE can pull its value.
 
+			if a.cfg.Sandbox {
+				if err := sandboxImpl.Prepare(a); err != nil {
+					return err
+				}
+			}
+
 			st, err := store.OpenSQLite(a.cfg.StateDBPath)
 			if err != nil {
 				return err
@@ -58,7 +65,10 @@ func (a *app) serveCmd() *cobra.Command {
 			// Mode, not HasIntegrationConfig, decides. Only this branch mutates the
 			// store, so only it needs the exclusive lock — a viewer-mode serve is
 			// meant to read a database another process is writing.
-			var d *deps
+			var (
+				d  *deps
+				sb *sandboxEnv
+			)
 			if a.cfg.Mode != config.ModeViewer {
 				release, lockErr := store.LockExclusive(a.cfg.StateDBPath)
 				if lockErr != nil {
@@ -66,7 +76,15 @@ func (a *app) serveCmd() *cobra.Command {
 				}
 				defer release()
 
-				d, err = a.buildWithStore(ctx, st)
+				if a.cfg.Sandbox {
+					// Fakes instead of clients (issue #145); see sandbox_on.go.
+					sb, err = sandboxImpl.Build(ctx, a, st)
+					if err == nil {
+						d = sb.deps
+					}
+				} else {
+					d, err = a.buildWithStore(ctx, st)
+				}
 				if err != nil {
 					return err
 				}
@@ -98,13 +116,19 @@ func (a *app) serveCmd() *cobra.Command {
 			if d != nil {
 				reconciler = d.runner
 			}
-			webSrv, err := web.New(st, web.Config{
+			webCfg := web.Config{
 				Username:        a.cfg.WebUsername,
 				Password:        a.cfg.WebPassword,
 				Mode:            string(a.cfg.Mode),
 				UnifiConsoleURL: a.cfg.UnifiConsoleURL,
 				WixSiteID:       a.cfg.WixSiteID,
-			}, reconciler, a.log)
+				Settings:        webSettings(a.cfg),
+			}
+			if sb != nil {
+				webCfg.Now = sb.now
+				webCfg.Sandbox = sb.web
+			}
+			webSrv, err := web.New(st, webCfg, reconciler, a.log)
 			if err != nil {
 				return err
 			}
@@ -125,7 +149,11 @@ func (a *app) serveCmd() *cobra.Command {
 			// the same behind the shop's NAT as it does from a laptop. It gets a
 			// read-only view of the store (discord.Store), so it can report on
 			// member state but never change it.
-			if missing := missingDiscordConfig(a.cfg); len(missing) == 0 {
+			if sb != nil {
+				if err := a.startOfflineBot(ctx, st, d, sb, startedAt); err != nil {
+					return err
+				}
+			} else if missing := missingDiscordConfig(a.cfg); len(missing) == 0 {
 				// In viewer mode there's no runner to ask, so leave Running nil and
 				// let the bot report "not reconciling" rather than claim a pass this
 				// process would never run.
@@ -241,7 +269,44 @@ func (a *app) serveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&mode, "mode", "", "run mode: viewer, check, or sync (default: viewer)")
+	if sandboxImpl != nil {
+		sandboxImpl.Flags(cmd)
+	}
 	return cmd
+}
+
+// webSettings converts the resolved configuration for the dashboard's Config
+// page. Describe has already redacted the secrets.
+func webSettings(cfg *config.Config) []web.Setting {
+	var out []web.Setting
+	for _, st := range cfg.Describe() {
+		out = append(out, web.Setting{Name: st.Name, Value: st.Value, Source: st.Source, Secret: st.Secret})
+	}
+	return out
+}
+
+// startOfflineBot is sandbox mode's Discord: a bot that never connects, whose
+// commands the /sandbox page runs and whose posts (replies, pass reports)
+// land in the page's Discord outbox. It exercises the same Reporter, Sync,
+// Notifier, and views a real bot does.
+func (a *app) startOfflineBot(ctx context.Context, st store.Store, d *deps, sb *sandboxEnv, startedAt time.Time) error {
+	reporter := discord.NewReporter(st, discord.ReporterConfig{
+		Mode:      string(a.cfg.Mode),
+		StartedAt: startedAt,
+		Running:   func() bool { return d.runner.Status().Running },
+	})
+	bot, err := discord.NewOffline(ctx, discord.Config{DashboardURL: a.cfg.DashboardURL}, reporter,
+		&discord.Sync{Runner: d.runner, Audit: st}, sb.post, a.log)
+	if err != nil {
+		return err
+	}
+	notifier := bot.NewNotifier(discord.NotifierConfig{WixSiteID: a.cfg.WixSiteID, DashboardURL: a.cfg.DashboardURL})
+	d.engine.SetNotifier(notifier)
+	go notifier.Run(ctx)
+	sb.attachBot(func(command string) (*discordgo.MessageEmbed, error) {
+		return bot.Simulate(command, "sandbox")
+	})
+	return nil
 }
 
 // discordVars are the env vars the Discord bot needs, in the order they're

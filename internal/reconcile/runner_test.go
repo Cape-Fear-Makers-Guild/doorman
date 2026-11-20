@@ -17,8 +17,8 @@ import (
 
 func newRunnerTestEngine(st store.Store) *Engine {
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -107,8 +107,8 @@ func (w *ctxRecordingWix) ListEntitlementOrders(ctx context.Context) ([]domain.O
 // cancelling the base context (as shutdown does) reaches the in-flight pass.
 func TestRunner_TriggerUsesBaseContext(t *testing.T) {
 	w := &ctxRecordingWix{fakeWix: fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}}

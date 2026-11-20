@@ -9,11 +9,11 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/fakes"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
@@ -22,236 +22,19 @@ import (
 )
 
 // --- fakes ---
+//
+// The fakes are shared with sandbox mode (internal/fakes); these aliases keep
+// the tests' historical names.
 
-type fakeWix struct {
-	orders  []domain.Order
-	members map[string]wix.Member
-}
+type (
+	fakeWix   = fakes.Wix
+	fakeDir   = fakes.Directory
+	fakeMail  = fakes.Mailer
+	fakeDoor  = fakes.Door
+	fakeGroup = fakes.Group
+)
 
-func (f *fakeWix) ListEntitlementOrders(context.Context) ([]domain.Order, error) {
-	return f.orders, nil
-}
-func (f *fakeWix) GetMember(_ context.Context, id string) (wix.Member, error) {
-	return f.members[id], nil
-}
-
-type fakeDir struct {
-	mu          sync.Mutex
-	exists      map[string]bool
-	created     []string
-	suspended   []string
-	reactivd    []string
-	pwReset     []string
-	googleUsers []*admin.User     // seeded return value for ListUsers, snapshot tests only
-	createErr   error             // if set, CreateUser returns it without recording a create
-	lookupID    map[string]string // email -> id returned by LookupUserID (adoption path)
-}
-
-func newFakeDir() *fakeDir { return &fakeDir{exists: map[string]bool{}} }
-
-func (f *fakeDir) CreateUser(_ context.Context, _, _, email, _, _ string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.createErr != nil {
-		return "", f.createErr
-	}
-	f.exists[email] = true
-	f.created = append(f.created, email)
-	return "gid-" + email, nil
-}
-func (f *fakeDir) LookupUserID(_ context.Context, email string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if id, ok := f.lookupID[email]; ok {
-		return id, nil
-	}
-	return "", fmt.Errorf("no such user %s", email)
-}
-func (f *fakeDir) SetPassword(_ context.Context, email, _ string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.pwReset = append(f.pwReset, email)
-	return nil
-}
-func (f *fakeDir) SuspendUser(_ context.Context, email string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.suspended = append(f.suspended, email)
-	return nil
-}
-func (f *fakeDir) Reactivate(_ context.Context, email string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.reactivd = append(f.reactivd, email)
-	return nil
-}
-func (f *fakeDir) UserExists(_ context.Context, email string) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.exists[email], nil
-}
-func (f *fakeDir) ListUsers(context.Context) ([]*admin.User, error) {
-	return f.googleUsers, nil
-}
-
-type fakeMail struct {
-	mu   sync.Mutex
-	sent []string
-}
-
-func (f *fakeMail) SendWelcome(_ context.Context, to, _, _ string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.sent = append(f.sent, to)
-	return nil
-}
-
-type fakeDoor struct {
-	mu           sync.Mutex
-	created      []string
-	policies     []string
-	deactivated  []string
-	reactivated  []string
-	emailUpdates []string     // "id=email" per UpdateUserEmail call (link path)
-	unifiUsers   []unifi.User // seeded return value for ListUsers, snapshot tests only
-	createErr    error        // if set, CreateUser returns it without recording a create
-	updateErr    error        // if set, UpdateUserEmail returns it without recording
-	// usersAfterConflict, if set, replaces unifiUsers when CreateUser fails with
-	// createErr: the user UniFi's 409 is about, which the pre-create listing
-	// didn't have (a lost-response create, or one made in the console).
-	usersAfterConflict []unifi.User
-	getUserErr         error       // if set, GetUser returns it (Diagnose tests)
-	listErr            error       // if set, ListUsers returns it (snapshot tests)
-	policyErr          error       // if set, GetAccessPolicy returns it
-	policyName         string      // name returned by GetAccessPolicy
-	policyChecks       int         // number of GetAccessPolicy calls
-	assignErr          error       // if set, AssignPolicy returns it without recording
-	ensured            [][]string  // policy ids sent by each EnsurePolicy call (the union)
-	ensureErr          error       // if set, EnsurePolicy returns it
-	groups             []fakeGroup // user groups, for roles
-	groupsErr          error       // if set, ListUserGroups returns it
-}
-
-// fakeGroup is a UniFi user group, the ids of the door users in it, and the
-// access policies assigned to the group itself (a role carries the base one).
-type fakeGroup struct {
-	unifi.UserGroup
-	userIDs   []string
-	policyIDs []string
-}
-
-func (f *fakeDoor) GetAccessPolicy(_ context.Context, id string) (unifi.AccessPolicy, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.policyChecks++
-	if f.policyErr != nil {
-		return unifi.AccessPolicy{}, f.policyErr
-	}
-	return unifi.AccessPolicy{ID: id, Name: f.policyName}, nil
-}
-
-func (f *fakeDoor) EnsurePolicy(_ context.Context, u unifi.User, policyID string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.ensureErr != nil {
-		return f.ensureErr
-	}
-	f.ensured = append(f.ensured, unifi.UnionPolicyIDs(u, policyID))
-	return nil
-}
-
-func (f *fakeDoor) UpdateUserEmail(_ context.Context, id, email string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.updateErr != nil {
-		return f.updateErr
-	}
-	f.emailUpdates = append(f.emailUpdates, id+"="+email)
-	return nil
-}
-
-func (f *fakeDoor) CreateUser(_ context.Context, _, _, email string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.createErr != nil {
-		if f.usersAfterConflict != nil {
-			f.unifiUsers = f.usersAfterConflict
-		}
-		return "", f.createErr
-	}
-	f.created = append(f.created, email)
-	return "uid-" + email, nil
-}
-func (f *fakeDoor) AssignPolicy(_ context.Context, _, policyID string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.assignErr != nil {
-		return f.assignErr
-	}
-	f.policies = append(f.policies, policyID)
-	return nil
-}
-func (f *fakeDoor) Deactivate(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deactivated = append(f.deactivated, id)
-	return nil
-}
-func (f *fakeDoor) Reactivate(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.reactivated = append(f.reactivated, id)
-	return nil
-}
-func (f *fakeDoor) ListUsers(context.Context) ([]unifi.User, error) {
-	if f.listErr != nil {
-		return nil, f.listErr
-	}
-	return f.unifiUsers, nil
-}
-func (f *fakeDoor) ListUserGroups(context.Context) ([]unifi.UserGroup, error) {
-	if f.groupsErr != nil {
-		return nil, f.groupsErr
-	}
-	var out []unifi.UserGroup
-	for _, g := range f.groups {
-		out = append(out, g.UserGroup)
-	}
-	return out, nil
-}
-func (f *fakeDoor) ListUserGroupPolicies(_ context.Context, id string) ([]unifi.AccessPolicy, error) {
-	for _, g := range f.groups {
-		if g.ID == id {
-			var out []unifi.AccessPolicy
-			for _, p := range g.policyIDs {
-				out = append(out, unifi.AccessPolicy{ID: p})
-			}
-			return out, nil
-		}
-	}
-	return nil, nil
-}
-func (f *fakeDoor) ListUserGroupUsers(_ context.Context, id string) ([]unifi.User, error) {
-	for _, g := range f.groups {
-		if g.ID == id {
-			var out []unifi.User
-			for _, uid := range g.userIDs {
-				u := unifi.User{ID: uid, Status: unifi.StatusActive}
-				for _, known := range f.unifiUsers {
-					if known.ID == uid {
-						u = known
-					}
-				}
-				out = append(out, u)
-			}
-			return out, nil
-		}
-	}
-	return nil, nil
-}
-func (f *fakeDoor) GetUser(_ context.Context, _ string) (unifi.User, error) {
-	return unifi.User{}, f.getUserErr
-}
+func newFakeDir() *fakeDir { return fakes.NewDirectory() }
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -281,8 +64,8 @@ func newTestEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store
 func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -310,12 +93,12 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	if !row.WelcomeSent {
 		t.Errorf("welcome should be marked sent")
 	}
-	if len(dir.created) != 1 || len(door.created) != 1 || len(mail.sent) != 1 {
+	if len(dir.Created) != 1 || len(door.Created) != 1 || len(mail.Sent) != 1 {
 		t.Errorf("expected 1 of each side effect: dir=%d door=%d mail=%d",
-			len(dir.created), len(door.created), len(mail.sent))
+			len(dir.Created), len(door.Created), len(mail.Sent))
 	}
-	if len(door.policies) != 1 || door.policies[0] != "policy-base" {
-		t.Errorf("base policy not assigned: %v", door.policies)
+	if len(door.Policies) != 1 || door.Policies[0] != "policy-base" {
+		t.Errorf("base policy not assigned: %v", door.Policies)
 	}
 }
 
@@ -325,8 +108,8 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -336,16 +119,16 @@ func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
-		t.Errorf("unifi CreateUser email = %v, want [jane@personal.com]", door.created)
+	if len(door.Created) != 1 || door.Created[0] != "jane@personal.com" {
+		t.Errorf("unifi CreateUser email = %v, want [jane@personal.com]", door.Created)
 	}
 }
 
 func TestReconcile_Idempotent(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -359,14 +142,14 @@ func TestReconcile_Idempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Second pass must not create anything new.
-	if len(dir.created) != 1 {
-		t.Errorf("directory creates = %d, want 1 (idempotent)", len(dir.created))
+	if len(dir.Created) != 1 {
+		t.Errorf("directory creates = %d, want 1 (idempotent)", len(dir.Created))
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door creates = %d, want 1 (idempotent)", len(door.created))
+	if len(door.Created) != 1 {
+		t.Errorf("door creates = %d, want 1 (idempotent)", len(door.Created))
 	}
-	if len(mail.sent) != 1 {
-		t.Errorf("welcome emails = %d, want 1 (idempotent)", len(mail.sent))
+	if len(mail.Sent) != 1 {
+		t.Errorf("welcome emails = %d, want 1 (idempotent)", len(mail.Sent))
 	}
 }
 
@@ -380,7 +163,7 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -390,7 +173,7 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 	if sum.Suspended != 1 {
 		t.Errorf("suspended = %d, want 1", sum.Suspended)
 	}
-	if len(dir.suspended) != 1 || len(door.deactivated) != 1 {
+	if len(dir.Suspended) != 1 || len(door.Deactivated) != 1 {
 		t.Errorf("expected google suspend + unifi deactivate")
 	}
 	row, _ := st.GetByEmail(ctx, "gone@cfmakers.com")
@@ -411,7 +194,7 @@ func TestReconcile_DeprovisionSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -421,10 +204,10 @@ func TestReconcile_DeprovisionSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 	if sum.Suspended != 1 {
 		t.Errorf("suspended = %d, want 1", sum.Suspended)
 	}
-	if len(dir.suspended) != 0 {
-		t.Errorf("google suspend calls = %v, want none for a Google-less member", dir.suspended)
+	if len(dir.Suspended) != 0 {
+		t.Errorf("google suspend calls = %v, want none for a Google-less member", dir.Suspended)
 	}
-	if len(door.deactivated) != 1 {
+	if len(door.Deactivated) != 1 {
 		t.Errorf("expected unifi deactivate")
 	}
 }
@@ -438,7 +221,7 @@ func TestReconcile_ReactivateSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberSuspended, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -448,10 +231,10 @@ func TestReconcile_ReactivateSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
 	}
-	if len(dir.reactivd) != 0 {
-		t.Errorf("google reactivate calls = %v, want none for a Google-less member", dir.reactivd)
+	if len(dir.Reactivated) != 0 {
+		t.Errorf("google reactivate calls = %v, want none for a Google-less member", dir.Reactivated)
 	}
-	if len(door.reactivated) != 1 {
+	if len(door.Reactivated) != 1 {
 		t.Errorf("expected unifi reactivation")
 	}
 }
@@ -464,7 +247,7 @@ func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberSuspended, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -474,7 +257,7 @@ func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
 	}
-	if len(dir.reactivd) != 1 || len(door.reactivated) != 1 {
+	if len(dir.Reactivated) != 1 || len(door.Reactivated) != 1 {
 		t.Errorf("expected google + unifi reactivation")
 	}
 }
@@ -491,21 +274,21 @@ func TestReconcile_FixesUnifiDriftForEntitledActiveMember(t *testing.T) {
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
 	}}
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(door.reactivated) != 1 || door.reactivated[0] != "uid-1" {
-		t.Errorf("unifi reactivations = %v, want one uid-1", door.reactivated)
+	if len(door.Reactivated) != 1 || door.Reactivated[0] != "uid-1" {
+		t.Errorf("unifi reactivations = %v, want one uid-1", door.Reactivated)
 	}
-	if len(dir.reactivd) != 0 {
-		t.Errorf("drift correction must not touch Google, got %v", dir.reactivd)
+	if len(dir.Reactivated) != 0 {
+		t.Errorf("drift correction must not touch Google, got %v", dir.Reactivated)
 	}
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
@@ -527,17 +310,17 @@ func TestReconcile_DoesNotReactivateUnentitledActiveMember(t *testing.T) {
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
 	}}
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(door.reactivated) != 0 {
-		t.Errorf("must not reactivate an unentitled member's door user, got %v", door.reactivated)
+	if len(door.Reactivated) != 0 {
+		t.Errorf("must not reactivate an unentitled member's door user, got %v", door.Reactivated)
 	}
 }
 
@@ -551,7 +334,7 @@ func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {
 		FirstName: "Doug", LastName: "Maker", ManagedBy: domain.ManagedByManual,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: nil} // empty entitled set
+	w := &fakeWix{Orders: nil} // empty entitled set
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -561,9 +344,9 @@ func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {
 	if sum.Suspended != 0 {
 		t.Errorf("suspended = %d, want 0 (manual member must survive)", sum.Suspended)
 	}
-	if len(dir.suspended) != 0 || len(door.deactivated) != 0 {
+	if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
 		t.Errorf("manual member must not be touched: suspended=%v deactivated=%v",
-			dir.suspended, door.deactivated)
+			dir.Suspended, door.Deactivated)
 	}
 	row, _ := st.GetByEmail(ctx, "dana@cfmakers.com")
 	if row.Status != domain.StatusMemberActive {
@@ -579,18 +362,18 @@ func TestReconcile_RetriesPendingWelcome(t *testing.T) {
 		FirstName: "Jane", LastName: "Smith", PersonalEmail: "jane@personal.com",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: false,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	// pending welcome should be reset + re-sent
-	if len(dir.pwReset) != 1 {
-		t.Errorf("password resets = %d, want 1", len(dir.pwReset))
+	if len(dir.PwReset) != 1 {
+		t.Errorf("password resets = %d, want 1", len(dir.PwReset))
 	}
-	if len(mail.sent) != 1 {
-		t.Errorf("welcome emails = %d, want 1", len(mail.sent))
+	if len(mail.Sent) != 1 {
+		t.Errorf("welcome emails = %d, want 1", len(mail.Sent))
 	}
 	row, _ := st.GetByEmail(ctx, "jsmith@cfmakers.com")
 	if !row.WelcomeSent {
@@ -604,14 +387,14 @@ func TestReconcile_RetriesPendingWelcome(t *testing.T) {
 func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
 	dir := newFakeDir()
-	dir.createErr = &googleapi.Error{Code: 409, Message: "Entity already exists."}
-	dir.lookupID = map[string]string{"jsmith@cfmakers.com": "gid-existing"}
+	dir.CreateErr = &googleapi.Error{Code: 409, Message: "Entity already exists."}
+	dir.UsersAfterConflict = []*admin.User{{Id: "gid-existing", PrimaryEmail: "jsmith@cfmakers.com"}}
 	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
@@ -637,15 +420,15 @@ func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
 func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
 	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
 	door := &fakeDoor{
-		createErr: &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
-		usersAfterConflict: []unifi.User{{ID: "uid-existing", Email: "jane@personal.com", Status: unifi.StatusActive,
+		CreateErr: &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
+		UsersAfterConflict: []unifi.User{{ID: "uid-existing", Email: "jane@personal.com", Status: unifi.StatusActive,
 			AccessPolicyIDs: []string{"policy-shop"}}},
 	}
 	eng := newTestEngine(w, dir, mail, door, st)
@@ -660,11 +443,11 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	if row.UnifiUserID != "uid-existing" {
 		t.Errorf("unifi user id = %q, want adopted uid-existing", row.UnifiUserID)
 	}
-	if len(door.policies) != 0 {
-		t.Errorf("AssignPolicy calls = %v, want none (it would replace the user's policies)", door.policies)
+	if len(door.Policies) != 0 {
+		t.Errorf("AssignPolicy calls = %v, want none (it would replace the user's policies)", door.Policies)
 	}
-	if len(door.ensured) == 0 || len(door.ensured[0]) != 2 {
-		t.Errorf("EnsurePolicy calls = %v, want policy-shop + policy-base", door.ensured)
+	if len(door.Ensured) == 0 || len(door.Ensured[0]) != 2 {
+		t.Errorf("EnsurePolicy calls = %v, want policy-shop + policy-base", door.Ensured)
 	}
 }
 
@@ -674,8 +457,8 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -694,10 +477,10 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	}
 
 	// Zero mutations on any downstream system.
-	if len(dir.created) != 0 || len(door.created) != 0 || len(mail.sent) != 0 ||
-		len(dir.suspended) != 0 || len(door.deactivated) != 0 || len(dir.reactivd) != 0 {
+	if len(dir.Created) != 0 || len(door.Created) != 0 || len(mail.Sent) != 0 ||
+		len(dir.Suspended) != 0 || len(door.Deactivated) != 0 || len(dir.Reactivated) != 0 {
 		t.Errorf("read-only pass mutated something: created=%v doorCreated=%v mail=%v suspended=%v deactivated=%v",
-			dir.created, door.created, mail.sent, dir.suspended, door.deactivated)
+			dir.Created, door.Created, mail.Sent, dir.Suspended, door.Deactivated)
 	}
 	// The unentitled member must still be active (not suspended in the store).
 	if row, _ := st.GetByEmail(ctx, "gone@cfmakers.com"); row.Status != domain.StatusMemberActive {
@@ -738,8 +521,8 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(dir.created) != 1 || len(door.created) != 1 || len(dir.suspended) != 1 {
-		t.Errorf("apply pass did not perform the plan: created=%v suspended=%v", dir.created, dir.suspended)
+	if len(dir.Created) != 1 || len(door.Created) != 1 || len(dir.Suspended) != 1 {
+		t.Errorf("apply pass did not perform the plan: created=%v suspended=%v", dir.Created, dir.Suspended)
 	}
 }
 
@@ -748,13 +531,13 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
 	dir := newFakeDir()
-	dir.createErr = &googleapi.Error{Code: 400, Message: "Invalid Input"}
+	dir.CreateErr = &googleapi.Error{Code: 400, Message: "Invalid Input"}
 	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	eng := newTestEngine(w, dir, mail, door, st)
 
@@ -811,8 +594,8 @@ func TestReconcile_EmptyWixListWithholdsSuspensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 0 || len(dir.suspended) != 0 || len(door.deactivated) != 0 {
-		t.Errorf("suspended despite empty Wix list: sum=%d google=%v unifi=%v", sum.Suspended, dir.suspended, door.deactivated)
+	if sum.Suspended != 0 || len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
+		t.Errorf("suspended despite empty Wix list: sum=%d google=%v unifi=%v", sum.Suspended, dir.Suspended, door.Deactivated)
 	}
 	if sum.Errors == 0 || !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "withheld") {
 		t.Errorf("expected a recorded 'withheld' error, got %v", sum.ErrorMessages)
@@ -827,12 +610,12 @@ func TestReconcile_SuspendCap(t *testing.T) {
 	// 40 active, 1 entitled -> 39 planned, well over max(5, 10%) = 5.
 	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
 	seedActiveWix(t, st, 40)
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-0"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-0"}}}
 	sum, err := newTestEngine(w, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 0 || len(dir.suspended) != 0 {
+	if sum.Suspended != 0 || len(dir.Suspended) != 0 {
 		t.Errorf("over-cap pass suspended %d", sum.Suspended)
 	}
 
@@ -843,7 +626,7 @@ func TestReconcile_SuspendCap(t *testing.T) {
 	for i := 0; i < 36; i++ {
 		orders = append(orders, domain.Order{Status: domain.StatusActive, BuyerMemberID: fmt.Sprintf("wix-%d", i)})
 	}
-	sum, err = newTestEngine(&fakeWix{orders: orders}, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
+	sum, err = newTestEngine(&fakeWix{Orders: orders}, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}

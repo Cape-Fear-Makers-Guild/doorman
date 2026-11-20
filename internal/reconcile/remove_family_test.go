@@ -53,8 +53,8 @@ func TestRemoveFromFamily(t *testing.T) {
 						r.SponsorID, r.ManagedBy, r.Status, tc.wantManagedBy, tc.status)
 				}
 			}
-			if len(dir.suspended) != 0 || len(door.deactivated) != 0 {
-				t.Errorf("touched external accounts: suspended=%v deactivated=%v", dir.suspended, door.deactivated)
+			if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
+				t.Errorf("touched external accounts: suspended=%v deactivated=%v", dir.Suspended, door.Deactivated)
 			}
 		})
 	}

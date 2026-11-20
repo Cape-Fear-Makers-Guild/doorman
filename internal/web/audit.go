@@ -47,7 +47,7 @@ func familyCandidateDetail(c *link.FamilyCandidate) string {
 func (s *Server) recordAudit(r *http.Request, action, targetID, detail string) {
 	actor, _, _ := r.BasicAuth()
 	err := s.store.RecordAuditEntry(r.Context(), domain.AuditEntry{
-		Actor: actor, Action: action, TargetID: targetID, Detail: detail,
+		At: s.now(), Actor: actor, Action: action, TargetID: targetID, Detail: detail,
 	})
 	if err != nil {
 		s.log.Error("record audit entry failed", "action", action, "target_id", targetID, "err", err)

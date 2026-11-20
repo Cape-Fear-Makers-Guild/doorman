@@ -1,0 +1,54 @@
+{
+  "description": "A small, realistic makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active, a family plan, role members, a new sign-up, orphan accounts, and a Links candidate. A first check pass plans a handful of changes. Sam Lee already has Google and UniFi accounts: link him from the Links page before a full sync, or watch the sync create the duplicate slee2 that linking prevents.",
+  "settings": {"google_roles": ["Intern"]},
+  "unifi": {
+    "groups": [
+      {"name": "Wired Wizards Mentor", "role": true},
+      {"name": "Intern", "role": true},
+      {"name": "Book club"}
+    ]
+  },
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com",
+     "wix": {"status": "CANCELED", "ends_in_days": 5}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com",
+     "wix": {}, "google": {}, "unifi": {"groups": ["Book club"]}, "member": {}},
+    {"first": "Carol", "last": "Petrov", "email": "carol.petrov@gmail.com",
+     "wix": {"plan": "Annual Membership"}, "google": {}, "unifi": {"access": "nfc"}, "member": {}},
+    {"first": "Dave", "last": "Santos", "email": "dave.santos@gmail.com",
+     "wix": {"plan": "Student Membership"}, "google": {}, "unifi": {"access": "none"}, "member": {}},
+    {"first": "Erin", "last": "Johanssen", "email": "erin.johanssen@gmail.com",
+     "wix": {}, "google": {}, "unifi": {"email": "ejohanssen@sandbox.example"}, "member": {}},
+    {"first": "Frank", "last": "Mbeki", "email": "frank.mbeki@gmail.com",
+     "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Grace", "last": "Mbeki", "email": "grace.mbeki@gmail.com",
+     "google": {}, "unifi": {}, "member": {"managed_by": "family", "sponsor": "frank-mbeki"}},
+    {"first": "Haruto", "last": "Kim", "email": "haruto.kim@example.com",
+     "wix": {}, "google": {"suspended": true}, "unifi": {}, "member": {}},
+    {"first": "Iris", "last": "Yamamoto", "email": "iris.yamamoto@example.com",
+     "wix": {"plan": "Family Membership", "status": "ENDED", "ends_in_days": -3}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Tess", "last": "Yamamoto", "email": "tess.yamamoto@example.com",
+     "google": {}, "unifi": {}, "member": {"managed_by": "family", "sponsor": "iris-yamamoto"}},
+    {"first": "Jae", "last": "Park", "email": "jae.park@example.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -40}, "google": {"suspended": true},
+     "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
+    {"first": "Keiko", "last": "Rossi", "email": "keiko.rossi@gmail.com",
+     "wix": {"status": "PAUSED"}, "google": {"suspended": true},
+     "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
+    {"first": "Lena", "last": "Kovac", "email": "lena.kovac@gmail.com",
+     "wix": {}, "google": {}, "unifi": {"no_policy": true}, "member": {}},
+    {"first": "Nina", "last": "Alvarez", "email": "nina.alvarez@example.com",
+     "google": {}, "unifi": {}, "member": {"managed_by": "manual"}},
+    {"first": "Oscar", "last": "Reyes", "email": "oscar.reyes@example.com",
+     "unifi": {"groups": ["Wired Wizards Mentor"], "no_policy": true}, "member": {"managed_by": "unifi"}},
+
+    {"first": "Mateo", "last": "Alvarez", "email": "mateo.alvarez@example.com", "wix": {}},
+    {"first": "Priya", "last": "Shah", "email": "priya.shah@example.com",
+     "unifi": {"groups": ["Intern"], "no_policy": true}},
+    {"first": "Sam", "last": "Lee", "email": "sam.lee@example.com", "wix": {}, "google": {}, "unifi": {}},
+    {"first": "Uma", "last": "Patel", "email": "uma.patel@example.com",
+     "wix": {"status": "CANCELED", "ends_in_days": -60}},
+    {"first": "Quinn", "last": "Doyle", "email": "quinn.doyle@example.com", "unifi": {}},
+    {"first": "Ruth", "last": "Byrne", "google": {"email": "rbyrne@sandbox.example"}}
+  ]
+}

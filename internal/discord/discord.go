@@ -76,6 +76,9 @@ type Bot struct {
 	startedAt time.Time
 	// now is time.Now, swapped out in tests.
 	now func() time.Time
+	// offline is set on a bot built by NewOffline (sandbox mode): there is no
+	// session, and channel posts go here instead.
+	offline OfflinePost
 }
 
 // rootCommandName is the single top-level slash command everything hangs off:
@@ -496,6 +499,8 @@ func (b *Bot) statusEmbed(ctx context.Context) *discordgo.MessageEmbed {
 		return errorEmbed()
 	}
 	snap.Uptime = b.now().Sub(b.startedAt)
-	snap.GatewayLatency = b.session.HeartbeatLatency()
+	if b.session != nil {
+		snap.GatewayLatency = b.session.HeartbeatLatency()
+	}
 	return statusEmbed(snap)
 }

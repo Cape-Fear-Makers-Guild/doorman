@@ -4,6 +4,7 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -464,9 +465,10 @@ func problemLabels(codes []string) []string {
 	return out
 }
 
-// ago renders a coarse, human-scale duration ("5m", "3h", "2d") since t.
-func ago(t time.Time) string {
-	d := time.Since(t)
+// ago renders a coarse, human-scale duration ("5m", "3h", "2d") since t, by
+// the dashboard's clock (see withClock).
+func ago(ctx context.Context, t time.Time) string {
+	d := nowFrom(ctx).Sub(t)
 	switch {
 	case d < time.Minute:
 		return "just now"

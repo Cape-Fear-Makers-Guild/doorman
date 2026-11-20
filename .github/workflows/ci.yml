@@ -25,6 +25,8 @@ jobs:
           go-version-file: go.mod
       - name: Run go vet
         run: go vet ./...
+      - name: Run go vet (sandbox build)
+        run: go vet -tags sandbox ./...
 
   templ-drift:
     name: templ generate drift check
@@ -64,6 +66,8 @@ jobs:
             go-race-${{ runner.os }}-
       - name: Run tests
         run: go test -race ./...
+      - name: Run tests (sandbox build)
+        run: go test -race -tags sandbox ./internal/cli/ ./internal/sandbox/
 
   build:
     name: Build
@@ -75,6 +79,16 @@ jobs:
           go-version-file: go.mod
       - name: Build
         run: go build ./...
+      - name: Build (sandbox)
+        run: go build -tags sandbox ./...
+      - name: Production binary links no sandbox code
+        # Sandbox mode (issue #145) is only for -tags sandbox builds; the
+        # binary that ships must not contain the fakes at all.
+        run: |
+          if go list -deps ./cmd/doorman | grep -E 'internal/(sandbox|fakes)$'; then
+            echo "the production doorman binary links sandbox code" >&2
+            exit 1
+          fi
 
   docker:
     name: Docker build

@@ -29,8 +29,8 @@ func newSwitchedEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st s
 
 func newEntitledWix() *fakeWix {
 	return &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -84,11 +84,11 @@ func TestSwitches_GoogleOffProvisionsUnifiOnly(t *testing.T) {
 	if sum.Provisioned != 1 || sum.WelcomeSent != 0 {
 		t.Errorf("provisioned=%d welcome=%d, want 1/0", sum.Provisioned, sum.WelcomeSent)
 	}
-	if len(dir.calls) != 0 || len(mail.sent) != 0 {
-		t.Errorf("directory calls %v, mails %v; want none", dir.calls, mail.sent)
+	if len(dir.calls) != 0 || len(mail.Sent) != 0 {
+		t.Errorf("directory calls %v, mails %v; want none", dir.calls, mail.Sent)
 	}
-	if len(door.created) != 1 || door.created[0] != "jane@personal.com" {
-		t.Errorf("unifi creates = %v, want [jane@personal.com]", door.created)
+	if len(door.Created) != 1 || door.Created[0] != "jane@personal.com" {
+		t.Errorf("unifi creates = %v, want [jane@personal.com]", door.Created)
 	}
 
 	row, err := st.GetByWixID(ctx, "wix-1")
@@ -152,7 +152,7 @@ func TestSwitches_GoogleOffLeavesExistingGoogleAccountAlone(t *testing.T) {
 		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1", UnifiUserID: "uid-1",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
+	w := &fakeWix{Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
 	eng := newSwitchedEngine(w, dir, &fakeMail{}, door, st, true, true)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
@@ -165,8 +165,8 @@ func TestSwitches_GoogleOffLeavesExistingGoogleAccountAlone(t *testing.T) {
 	if len(dir.calls) != 0 {
 		t.Errorf("directory calls %v, want none", dir.calls)
 	}
-	if len(door.deactivated) != 1 || len(door.reactivated) != 1 {
-		t.Errorf("unifi deactivated=%v reactivated=%v, want one each", door.deactivated, door.reactivated)
+	if len(door.Deactivated) != 1 || len(door.Reactivated) != 1 {
+		t.Errorf("unifi deactivated=%v reactivated=%v, want one each", door.Deactivated, door.Reactivated)
 	}
 	for _, a := range latestPlan(t, st) {
 		if !strings.Contains(a.Reason, "Google account left as is") {
@@ -189,7 +189,7 @@ func TestSwitches_WelcomeOff(t *testing.T) {
 		Status: domain.StatusMemberActive, WelcomeSent: false,
 	})
 	w := newEntitledWix()
-	w.orders = append(w.orders, domain.Order{ID: "o2", Status: domain.StatusActive, BuyerMemberID: "wix-2"})
+	w.Orders = append(w.Orders, domain.Order{ID: "o2", Status: domain.StatusActive, BuyerMemberID: "wix-2"})
 	eng := newSwitchedEngine(w, dir, mail, door, st, false, true)
 
 	for i := 0; i < 2; i++ {
@@ -197,11 +197,11 @@ func TestSwitches_WelcomeOff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(dir.pwReset) != 0 || len(mail.sent) != 0 {
-		t.Errorf("password resets %v, mails %v; want none", dir.pwReset, mail.sent)
+	if len(dir.PwReset) != 0 || len(mail.Sent) != 0 {
+		t.Errorf("password resets %v, mails %v; want none", dir.PwReset, mail.Sent)
 	}
-	if len(dir.created) != 1 {
-		t.Errorf("google creates = %v, want the new member's account", dir.created)
+	if len(dir.Created) != 1 {
+		t.Errorf("google creates = %v, want the new member's account", dir.Created)
 	}
 	row, _ := st.GetByWixID(ctx, "wix-1")
 	if !row.WelcomeSent {
@@ -230,8 +230,8 @@ func TestSwitches_WelcomeOnGoogleOffSendsNothing(t *testing.T) {
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(dir.calls) != 0 || len(mail.sent) != 0 {
-		t.Errorf("directory calls %v, mails %v; want none", dir.calls, mail.sent)
+	if len(dir.calls) != 0 || len(mail.Sent) != 0 {
+		t.Errorf("directory calls %v, mails %v; want none", dir.calls, mail.Sent)
 	}
 }
 
@@ -249,8 +249,8 @@ func TestSwitches_WelcomeOffManualMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dir.created) != 1 || len(mail.sent) != 0 {
-		t.Errorf("google creates %v, mails %v; want one create and no mail", dir.created, mail.sent)
+	if len(dir.Created) != 1 || len(mail.Sent) != 0 {
+		t.Errorf("google creates %v, mails %v; want one create and no mail", dir.Created, mail.Sent)
 	}
 	got, _ := st.GetByEmail(ctx, row.GoogleEmail)
 	if !got.WelcomeSent {

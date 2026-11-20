@@ -61,6 +61,10 @@ func (b *Bot) NewNotifier(cfg NotifierConfig) *Notifier {
 }
 
 func (b *Bot) postEmbed(ctx context.Context, embed *discordgo.MessageEmbed) error {
+	if b.offline != nil {
+		b.offline("report", embed)
+		return nil
+	}
 	_, err := b.session.ChannelMessageSendEmbed(b.channelID, embed, discordgo.WithContext(ctx))
 	return err
 }

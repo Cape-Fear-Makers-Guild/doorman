@@ -33,11 +33,11 @@ func newGuardEngine(w WixClient, dir Directory, door DoorAccess, st store.Store)
 func guardFixture(t *testing.T, existing, fresh int) (*fakeWix, store.Store) {
 	t.Helper()
 	ctx := context.Background()
-	w := &fakeWix{members: map[string]wix.Member{}}
+	w := &fakeWix{Members: map[string]wix.Member{}}
 	st := store.NewMemory()
 	add := func(id string) {
-		w.orders = append(w.orders, domain.Order{ID: "o-" + id, Status: domain.StatusActive, BuyerMemberID: id, PlanName: "Maker"})
-		w.members[id] = wix.Member{ID: id, FirstName: "First" + id, LastName: "Last", LoginEmail: id + "@personal.com"}
+		w.Orders = append(w.Orders, domain.Order{ID: "o-" + id, Status: domain.StatusActive, BuyerMemberID: id, PlanName: "Maker"})
+		w.Members[id] = wix.Member{ID: id, FirstName: "First" + id, LastName: "Last", LoginEmail: id + "@personal.com"}
 	}
 	for i := range existing {
 		id := fmt.Sprintf("old%d", i)
@@ -161,8 +161,8 @@ func TestCreateGuard_AtLimitApplies(t *testing.T) {
 	if sum.Provisioned != 5 || sum.WithheldCreations != 0 {
 		t.Errorf("provisioned=%d withheld=%d, want 5/0", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.created) != 5 {
-		t.Errorf("google creates = %d, want 5", len(dir.created))
+	if len(dir.Created) != 5 {
+		t.Errorf("google creates = %d, want 5", len(dir.Created))
 	}
 	run, _ := latestRun(t, st)
 	if hasError(run.ErrorMessages, CreateGuardError) {
@@ -184,8 +184,8 @@ func TestCreateGuard_OverLimitWithholdsAll(t *testing.T) {
 	if sum.Provisioned != 0 || sum.WithheldCreations != 6 {
 		t.Errorf("provisioned=%d withheld=%d, want 0/6", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.created) != 0 || len(door.created) != 0 {
-		t.Errorf("creates google=%v unifi=%v, want none", dir.created, door.created)
+	if len(dir.Created) != 0 || len(door.Created) != 0 {
+		t.Errorf("creates google=%v unifi=%v, want none", dir.Created, door.Created)
 	}
 	run, actions := latestRun(t, st)
 	if planned, withheld := countWithheld(actions, domain.ActionProvision); planned != 6 || withheld != 6 {
@@ -225,8 +225,8 @@ func TestCreateGuard_OverrideApplies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sum.Provisioned != 6 || sum.WithheldCreations != 0 || len(dir.created) != 6 {
-			t.Errorf("provisioned=%d withheld=%d creates=%d, want 6/0/6", sum.Provisioned, sum.WithheldCreations, len(dir.created))
+		if sum.Provisioned != 6 || sum.WithheldCreations != 0 || len(dir.Created) != 6 {
+			t.Errorf("provisioned=%d withheld=%d creates=%d, want 6/0/6", sum.Provisioned, sum.WithheldCreations, len(dir.Created))
 		}
 	})
 	t.Run("too small", func(t *testing.T) {
@@ -237,8 +237,8 @@ func TestCreateGuard_OverrideApplies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sum.Provisioned != 0 || sum.WithheldCreations != 7 || len(dir.created) != 0 {
-			t.Errorf("provisioned=%d withheld=%d creates=%d, want 0/7/0", sum.Provisioned, sum.WithheldCreations, len(dir.created))
+		if sum.Provisioned != 0 || sum.WithheldCreations != 7 || len(dir.Created) != 0 {
+			t.Errorf("provisioned=%d withheld=%d creates=%d, want 0/7/0", sum.Provisioned, sum.WithheldCreations, len(dir.Created))
 		}
 	})
 }
@@ -247,9 +247,9 @@ func TestCreateGuard_OverrideApplies(t *testing.T) {
 // the cap alongside new Wix members, and are withheld with them.
 func TestCreateGuard_CountsRoleMembers(t *testing.T) {
 	w, st := guardFixture(t, 10, 3)
-	door := &fakeDoor{groups: roleGroups([]string{"u-r1", "u-r2", "u-r3"}, nil, nil)}
+	door := &fakeDoor{Groups: roleGroups([]string{"u-r1", "u-r2", "u-r3"}, nil, nil)}
 	for i := 1; i <= 3; i++ {
-		door.unifiUsers = append(door.unifiUsers, unifi.User{
+		door.Users = append(door.Users, unifi.User{
 			ID: fmt.Sprintf("u-r%d", i), FirstName: "Role", LastName: fmt.Sprint(i),
 			Email: fmt.Sprintf("role%d@gmail.com", i), Status: unifi.StatusActive,
 		})
@@ -286,9 +286,9 @@ func TestCreateGuard_EmptyDatabaseTripwire(t *testing.T) {
 	if sum.Provisioned != 0 || sum.WithheldCreations != 1 {
 		t.Errorf("provisioned=%d withheld=%d, want 0/1", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.created)+len(dir.suspended)+len(door.created)+len(door.deactivated) != 0 {
+	if len(dir.Created)+len(dir.Suspended)+len(door.Created)+len(door.Deactivated) != 0 {
 		t.Errorf("mutations: google created=%v suspended=%v, unifi created=%v deactivated=%v; want none",
-			dir.created, dir.suspended, door.created, door.deactivated)
+			dir.Created, dir.Suspended, door.Created, door.Deactivated)
 	}
 	if all, _ := st.ListAll(context.Background()); len(all) != 0 {
 		t.Errorf("rows = %d, want 0", len(all))
@@ -306,8 +306,8 @@ func TestCreateGuard_EmptyDatabaseTripwire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Provisioned != 1 || len(dir.created) != 1 {
-		t.Errorf("after override: provisioned=%d creates=%d, want 1/1", sum.Provisioned, len(dir.created))
+	if sum.Provisioned != 1 || len(dir.Created) != 1 {
+		t.Errorf("after override: provisioned=%d creates=%d, want 1/1", sum.Provisioned, len(dir.Created))
 	}
 }
 
@@ -317,12 +317,12 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 	// 10 members, 6 of whom lapse: over the floor of 5.
 	w, st := guardFixture(t, 10, 0)
 	var keep []domain.Order
-	for _, o := range w.orders {
+	for _, o := range w.Orders {
 		if o.BuyerMemberID >= "old6" {
 			keep = append(keep, o)
 		}
 	}
-	w.orders = keep
+	w.Orders = keep
 	dir := newFakeDir()
 	eng := newGuardEngine(w, dir, &fakeDoor{}, st)
 
@@ -342,8 +342,8 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 6 || sum.WithheldSuspensions != 0 || len(dir.suspended) != 6 {
+	if sum.Suspended != 6 || sum.WithheldSuspensions != 0 || len(dir.Suspended) != 6 {
 		t.Errorf("after override: suspended=%d withheld=%d google suspends=%d, want 6/0/6",
-			sum.Suspended, sum.WithheldSuspensions, len(dir.suspended))
+			sum.Suspended, sum.WithheldSuspensions, len(dir.Suspended))
 	}
 }

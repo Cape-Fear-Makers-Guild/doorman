@@ -18,6 +18,7 @@ import (
 	"embed"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -51,6 +52,23 @@ type Config struct {
 	// WixSiteID is config.Config.WixSiteID, threaded through so the member
 	// detail page can deep-link a member's Wix subscription (see deeplink.go).
 	WixSiteID string
+	// Settings is the resolved configuration the /config page lists, secrets
+	// already redacted by the caller (see config.Config.Describe).
+	Settings []Setting
+	// Now is the dashboard's clock, for "x ago" and audit timestamps. Nil
+	// means time.Now; sandbox mode passes its fake clock.
+	Now func() time.Time
+	// Sandbox is sandbox mode's control surface (see Sandbox). Nil outside
+	// sandbox mode, which is every real deployment.
+	Sandbox Sandbox
+}
+
+// Setting is one configuration value as the /config page shows it.
+type Setting struct {
+	Name   string // env var, e.g. "POLL_INTERVAL"
+	Value  string // "set"/"not set" for a secret, never the secret itself
+	Source string // "env", "default", "flag", "sandbox scenario", …
+	Secret bool
 }
 
 // Reconciler is the reconcile surface the dashboard drives: kick off a pass
@@ -92,7 +110,31 @@ func New(st store.Store, cfg Config, reconciler Reconciler, log *slog.Logger) (*
 	if log == nil {
 		log = slog.Default()
 	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	return &Server{store: st, cfg: cfg, reconciler: reconciler, log: log}, nil
+}
+
+// now is the dashboard's clock (Config.Now).
+func (s *Server) now() time.Time { return s.cfg.Now() }
+
+type clockKey struct{}
+
+// withClock puts the dashboard's clock in the request context, so templates
+// can format "x ago" against it (see ago) without every page threading it.
+func (s *Server) withClock(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clockKey{}, s.cfg.Now)))
+	})
+}
+
+// nowFrom is the clock withClock stored, or time.Now outside a request.
+func nowFrom(ctx context.Context) time.Time {
+	if f, ok := ctx.Value(clockKey{}).(func() time.Time); ok {
+		return f()
+	}
+	return time.Now()
 }
 
 // links returns the operator-console deep-link config for the member detail
@@ -141,12 +183,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /diagnostics", s.handleDiagnostics)
 	mux.HandleFunc("POST /diagnostics/run", s.handleDiagnosticsRun)
 	mux.HandleFunc("GET /audit", s.handleAudit)
+	mux.HandleFunc("GET /config", s.handleConfig)
 	mux.HandleFunc("GET /styleguide", s.handleStyleGuide)
+	if s.cfg.Sandbox != nil {
+		mux.HandleFunc("GET /sandbox", s.handleSandbox)
+		mux.HandleFunc("POST /sandbox/{action}", s.handleSandboxAction)
+	}
 	mux.Handle("GET /static/", staticHandler())
 
 	csrf := http.NewCrossOriginProtection()
 	csrf.SetDenyHandler(http.HandlerFunc(s.handleCSRFRejected))
-	return s.basicAuth(csrf.Handler(mux))
+	return s.basicAuth(csrf.Handler(s.withClock(mux)))
 }
 
 // staticHandler serves the embedded static assets (currently just vendored

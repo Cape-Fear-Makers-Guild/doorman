@@ -23,6 +23,8 @@ import (
 type app struct {
 	cfg *config.Config
 	log *slog.Logger
+	// sandboxScenario is serve's --scenario flag (sandbox builds only).
+	sandboxScenario string
 }
 
 // NewRootCmd builds the `doorman` root command and its subcommands.
@@ -48,7 +50,11 @@ func newRootCmd() (*cobra.Command, *app) {
 				return nil
 			}
 			modeFlag, _ := cmd.Flags().GetString("mode")
-			cfg, err := config.LoadForServe(config.ServeFlags{Mode: modeFlag})
+			// --sandbox and --scenario exist only in a -tags sandbox build;
+			// elsewhere these lookups fail and leave the zero values.
+			sandboxFlag, _ := cmd.Flags().GetBool("sandbox")
+			a.sandboxScenario, _ = cmd.Flags().GetString("scenario")
+			cfg, err := config.LoadForServe(config.ServeFlags{Mode: modeFlag, Sandbox: sandboxFlag})
 			if err != nil {
 				return err
 			}

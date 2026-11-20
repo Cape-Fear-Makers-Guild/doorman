@@ -15,7 +15,7 @@ func TestProvisionDependent_CreatesGoogleAndUnifi_WhenSponsorEntitled(t *testing
 	ctx := context.Background()
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	row, err := eng.ProvisionDependent(ctx, DependentOptions{
@@ -31,17 +31,17 @@ func TestProvisionDependent_CreatesGoogleAndUnifi_WhenSponsorEntitled(t *testing
 	if row.Status != domain.StatusMemberActive {
 		t.Errorf("status = %q, want active (sponsor is entitled)", row.Status)
 	}
-	if len(dir.created) != 1 {
-		t.Errorf("dir.created = %v, want 1 entry", dir.created)
+	if len(dir.Created) != 1 {
+		t.Errorf("dir.Created = %v, want 1 entry", dir.Created)
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door.created = %v, want 1 entry", door.created)
+	if len(door.Created) != 1 {
+		t.Errorf("door.Created = %v, want 1 entry", door.Created)
 	}
 	if row.UnifiUserID == "" {
 		t.Error("expected a UnifiUserID to be recorded")
 	}
-	if len(mail.sent) != 1 || mail.sent[0] != "kid@personal.com" {
-		t.Errorf("mail.sent = %v, want [kid@personal.com]", mail.sent)
+	if len(mail.Sent) != 1 || mail.Sent[0] != "kid@personal.com" {
+		t.Errorf("mail.Sent = %v, want [kid@personal.com]", mail.Sent)
 	}
 }
 
@@ -49,7 +49,7 @@ func TestProvisionDependent_LeavesRowSuspended_WhenSponsorNotEntitled(t *testing
 	ctx := context.Background()
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	w := &fakeWix{orders: nil} // sponsor no longer entitled
+	w := &fakeWix{Orders: nil} // sponsor no longer entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	row, err := eng.ProvisionDependent(ctx, DependentOptions{
@@ -62,20 +62,20 @@ func TestProvisionDependent_LeavesRowSuspended_WhenSponsorNotEntitled(t *testing
 	if row.Status != domain.StatusMemberSuspended {
 		t.Errorf("status = %q, want suspended", row.Status)
 	}
-	if len(dir.created) != 1 {
-		t.Errorf("dir.created = %v, want 1 entry (account still gets created)", dir.created)
+	if len(dir.Created) != 1 {
+		t.Errorf("dir.Created = %v, want 1 entry (account still gets created)", dir.Created)
 	}
-	if len(dir.suspended) != 1 || dir.suspended[0] != row.GoogleEmail {
-		t.Errorf("dir.suspended = %v, want [%s] (created then immediately suspended)", dir.suspended, row.GoogleEmail)
+	if len(dir.Suspended) != 1 || dir.Suspended[0] != row.GoogleEmail {
+		t.Errorf("dir.Suspended = %v, want [%s] (created then immediately suspended)", dir.Suspended, row.GoogleEmail)
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door.created = %v, want 1 entry", door.created)
+	if len(door.Created) != 1 {
+		t.Errorf("door.Created = %v, want 1 entry", door.Created)
 	}
-	if len(door.deactivated) != 1 {
-		t.Errorf("door.deactivated = %v, want 1 entry", door.deactivated)
+	if len(door.Deactivated) != 1 {
+		t.Errorf("door.Deactivated = %v, want 1 entry", door.Deactivated)
 	}
-	if len(mail.sent) != 0 {
-		t.Errorf("mail.sent = %v, want none — no welcome for a dependent that starts suspended", mail.sent)
+	if len(mail.Sent) != 0 {
+		t.Errorf("mail.Sent = %v, want none — no welcome for a dependent that starts suspended", mail.Sent)
 	}
 
 	stored, err := st.GetByID(ctx, row.ID)
@@ -95,7 +95,7 @@ func TestProvisionDependent_WithGoogleFalse_DoesNotCallSuspendUser(t *testing.T)
 	ctx := context.Background()
 	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	w := &fakeWix{orders: nil} // sponsor not entitled
+	w := &fakeWix{Orders: nil} // sponsor not entitled
 	eng := newTestEngine(w, dir, mail, door, st)
 
 	row, err := eng.ProvisionDependent(ctx, DependentOptions{
@@ -105,17 +105,17 @@ func TestProvisionDependent_WithGoogleFalse_DoesNotCallSuspendUser(t *testing.T)
 	if err != nil {
 		t.Fatalf("ProvisionDependent: %v", err)
 	}
-	if len(dir.created) != 0 {
-		t.Errorf("dir.created = %v, want none (WithGoogle=false)", dir.created)
+	if len(dir.Created) != 0 {
+		t.Errorf("dir.Created = %v, want none (WithGoogle=false)", dir.Created)
 	}
-	if len(dir.suspended) != 0 {
-		t.Errorf("dir.suspended = %v, want none — must not suspend a Google account that was never created", dir.suspended)
+	if len(dir.Suspended) != 0 {
+		t.Errorf("dir.Suspended = %v, want none — must not suspend a Google account that was never created", dir.Suspended)
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door.created = %v, want 1 entry", door.created)
+	if len(door.Created) != 1 {
+		t.Errorf("door.Created = %v, want 1 entry", door.Created)
 	}
-	if len(door.deactivated) != 1 {
-		t.Errorf("door.deactivated = %v, want 1 entry", door.deactivated)
+	if len(door.Deactivated) != 1 {
+		t.Errorf("door.Deactivated = %v, want 1 entry", door.Deactivated)
 	}
 	if row.Status != domain.StatusMemberSuspended {
 		t.Errorf("status = %q, want suspended", row.Status)

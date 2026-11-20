@@ -66,7 +66,7 @@ func TestValidateBasePolicy(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			door := &fakeDoor{policyErr: tc.err, policyName: "Members"}
+			door := &fakeDoor{PolicyErr: tc.err, PolicyName: "Members"}
 			eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory())
 			eng.opt.BaseAccessPolicyID = tc.policyID
 			ctx, cancel := short()
@@ -88,7 +88,7 @@ func TestValidateBasePolicy(t *testing.T) {
 func TestRequirePolicy_Caches(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC)
-	door := &fakeDoor{policyErr: errNoPolicy}
+	door := &fakeDoor{PolicyErr: errNoPolicy}
 	eng := New(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory(), discardLogger(), Options{
 		WorkspaceDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
 		Now: func() time.Time { return now },
@@ -98,29 +98,29 @@ func TestRequirePolicy_Caches(t *testing.T) {
 			t.Fatalf("call %d: err = %v, want ErrPolicyInvalid", i, err)
 		}
 	}
-	if door.policyChecks != 1 {
-		t.Errorf("checks within a minute = %d, want 1", door.policyChecks)
+	if door.PolicyChecks != 1 {
+		t.Errorf("checks within a minute = %d, want 1", door.PolicyChecks)
 	}
 	now = now.Add(policyRecheck + time.Second)
-	door.policyErr = nil // the operator fixed it on the controller
+	door.PolicyErr = nil // the operator fixed it on the controller
 	if err := eng.requirePolicy(ctx); err != nil {
 		t.Fatalf("after recheck window: %v", err)
 	}
-	if door.policyChecks != 2 {
-		t.Errorf("checks after window = %d, want 2", door.policyChecks)
+	if door.PolicyChecks != 2 {
+		t.Errorf("checks after window = %d, want 2", door.PolicyChecks)
 	}
 }
 
 func TestRequirePolicy_TransientNotCached(t *testing.T) {
-	door := &fakeDoor{policyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
+	door := &fakeDoor{PolicyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory())
 	for i := 0; i < 2; i++ {
 		if err := eng.requirePolicy(context.Background()); err != nil {
 			t.Fatalf("transient probe error must not block work, got %v", err)
 		}
 	}
-	if door.policyChecks != 2 {
-		t.Errorf("checks = %d, want 2 (a transient result is not cached)", door.policyChecks)
+	if door.PolicyChecks != 2 {
+		t.Errorf("checks = %d, want 2 (a transient result is not cached)", door.PolicyChecks)
 	}
 }
 
@@ -138,11 +138,11 @@ func invalidPolicyFixture(t *testing.T, door *fakeDoor) (*Engine, *fakeDir, stor
 		t.Fatal(err)
 	}
 	w := &fakeWix{
-		orders: []domain.Order{
+		Orders: []domain.Order{
 			{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"},
 			{ID: "o2", Status: domain.StatusEnded, BuyerMemberID: "wix-old"},
 		},
-		members: map[string]wix.Member{
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -151,15 +151,15 @@ func invalidPolicyFixture(t *testing.T, door *fakeDoor) (*Engine, *fakeDir, stor
 
 func TestReconcile_InvalidPolicyWithholdsProvisioning(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{policyErr: errNoPolicy}
+	door := &fakeDoor{PolicyErr: errNoPolicy}
 	eng, dir, st := invalidPolicyFixture(t, door)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(door.created) != 0 || len(dir.created) != 0 {
-		t.Errorf("nothing may be created: door=%v google=%v", door.created, dir.created)
+	if len(door.Created) != 0 || len(dir.Created) != 0 {
+		t.Errorf("nothing may be created: door=%v google=%v", door.Created, dir.Created)
 	}
 	if sum.Errors < 1 {
 		t.Errorf("errors = %d, want >= 1", sum.Errors)
@@ -170,8 +170,8 @@ func TestReconcile_InvalidPolicyWithholdsProvisioning(t *testing.T) {
 		t.Errorf("provision action = %+v, want WITHHELD reason", prov)
 	}
 	// Suspension doesn't depend on the policy and must still happen.
-	if len(door.deactivated) != 1 || door.deactivated[0] != "uid-old" {
-		t.Errorf("deactivated = %v, want [uid-old]", door.deactivated)
+	if len(door.Deactivated) != 1 || door.Deactivated[0] != "uid-old" {
+		t.Errorf("deactivated = %v, want [uid-old]", door.Deactivated)
 	}
 	if sum.Suspended != 1 {
 		t.Errorf("suspended = %d, want 1", sum.Suspended)
@@ -180,23 +180,23 @@ func TestReconcile_InvalidPolicyWithholdsProvisioning(t *testing.T) {
 
 func TestReconcile_TransientPolicyProbeStillProvisions(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{policyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
+	door := &fakeDoor{PolicyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
 	eng, _, _ := invalidPolicyFixture(t, door)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Provisioned != 1 || len(door.created) != 1 {
-		t.Errorf("provisioned = %d, door created = %v; want provisioning to proceed", sum.Provisioned, door.created)
+	if sum.Provisioned != 1 || len(door.Created) != 1 {
+		t.Errorf("provisioned = %d, door created = %v; want provisioning to proceed", sum.Provisioned, door.Created)
 	}
 }
 
 func TestProvisionManualAndDependent_InvalidPolicyCreatesNothing(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{policyErr: errNoPolicy}
+	door := &fakeDoor{PolicyErr: errNoPolicy}
 	dir, st := newFakeDir(), store.NewMemory()
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
 	_, err := eng.ProvisionManual(ctx, ManualOptions{First: "Jane", Last: "Doe", WithGoogle: true, WithUnifi: true})
@@ -208,19 +208,21 @@ func TestProvisionManualAndDependent_InvalidPolicyCreatesNothing(t *testing.T) {
 	if !errors.Is(err, ErrPolicyInvalid) {
 		t.Errorf("ProvisionDependent err = %v, want ErrPolicyInvalid", err)
 	}
-	if len(dir.created) != 0 || len(door.created) != 0 {
-		t.Errorf("nothing may be created: google=%v door=%v", dir.created, door.created)
+	if len(dir.Created) != 0 || len(door.Created) != 0 {
+		t.Errorf("nothing may be created: google=%v door=%v", dir.Created, door.Created)
 	}
 }
 
 // A failed AssignPolicy keeps the door user id (no duplicate create next pass),
-// records an error, and the next pass repairs the member via fix_unifi_policy.
+// records an error, and fix_unifi_policy repairs the member. The repair lands
+// in the same pass (the snapshot lists door users after provisioning), and a
+// later pass that still sees the user without the policy repairs it again.
 func TestReconcile_AssignPolicyFailureIsRepairedNextPass(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{assignErr: &unifi.APIError{Op: "AssignPolicy", Status: 400}}
+	door := &fakeDoor{AssignErr: &unifi.APIError{Op: "AssignPolicy", Status: 400}}
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -239,20 +241,25 @@ func TestReconcile_AssignPolicyFailureIsRepairedNextPass(t *testing.T) {
 		t.Fatalf("row = %+v, %v; want unifi id persisted", row, err)
 	}
 
-	// The controller now lists the policy-less user; the assign problem is fixed.
-	door.assignErr = nil
-	door.unifiUsers = []unifi.User{{ID: row.UnifiUserID, Status: unifi.StatusActive, Email: "jane@personal.com"}}
+	if len(door.Ensured) != 1 {
+		t.Errorf("first pass ensured = %v, want one same-pass repair", door.Ensured)
+	}
+
+	// The controller lists the user without the policy again.
+	door.Ensured = nil
+	door.AssignErr = nil
+	door.Users = []unifi.User{{ID: row.UnifiUserID, Status: unifi.StatusActive, Email: "jane@personal.com"}}
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(door.created) != 1 {
-		t.Errorf("door users created = %d, want 1 (no duplicate)", len(door.created))
+	if len(door.Created) != 1 {
+		t.Errorf("door users created = %d, want 1 (no duplicate)", len(door.Created))
 	}
 	if _, ok := findAction(latestPlan(t, st), domain.ActionFixUnifiPolicy); !ok {
 		t.Error("second pass should plan fix_unifi_policy")
 	}
-	if len(door.ensured) != 1 || len(door.ensured[0]) != 1 || door.ensured[0][0] != "policy-base" {
-		t.Errorf("ensured = %v, want [[policy-base]]", door.ensured)
+	if len(door.Ensured) != 1 || len(door.Ensured[0]) != 1 || door.Ensured[0][0] != "policy-base" {
+		t.Errorf("ensured = %v, want [[policy-base]]", door.Ensured)
 	}
 }
 
@@ -262,8 +269,8 @@ func policyRepairFixture(t *testing.T, row domain.Member, users []unifi.User, or
 	if err := st.Upsert(context.Background(), &row); err != nil {
 		t.Fatal(err)
 	}
-	door.unifiUsers = users
-	w := &fakeWix{orders: []domain.Order{{Status: orderStatus, BuyerMemberID: "wix-1"}}}
+	door.Users = users
+	w := &fakeWix{Orders: []domain.Order{{Status: orderStatus, BuyerMemberID: "wix-1"}}}
 	return newTestEngine(w, newFakeDir(), &fakeMail{}, door, st), st
 }
 
@@ -287,16 +294,16 @@ func TestReconcile_FixUnifiPolicy_CheckModePlansOnly_SyncApplies(t *testing.T) {
 	if a, ok := findAction(latestPlan(t, st), domain.ActionFixUnifiPolicy); !ok || a.MemberID == "" {
 		t.Fatalf("check mode should plan fix_unifi_policy, got %+v", a)
 	}
-	if len(door.ensured) != 0 {
-		t.Fatalf("check mode mutated: %v", door.ensured)
+	if len(door.Ensured) != 0 {
+		t.Fatalf("check mode mutated: %v", door.Ensured)
 	}
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	// Existing policies survive: the PUT carries the union.
-	if len(door.ensured) != 1 || strings.Join(door.ensured[0], ",") != "policy-other,policy-base" {
-		t.Errorf("ensured = %v, want [[policy-other policy-base]]", door.ensured)
+	if len(door.Ensured) != 1 || strings.Join(door.Ensured[0], ",") != "policy-other,policy-base" {
+		t.Errorf("ensured = %v, want [[policy-other policy-base]]", door.Ensured)
 	}
 }
 
@@ -325,15 +332,15 @@ func TestReconcile_FixUnifiPolicy_NotPlanned(t *testing.T) {
 			if _, ok := findAction(latestPlan(t, st), domain.ActionFixUnifiPolicy); ok {
 				t.Error("fix_unifi_policy must not be planned")
 			}
-			if len(door.ensured) != 0 {
-				t.Errorf("ensured = %v, want none", door.ensured)
+			if len(door.Ensured) != 0 {
+				t.Errorf("ensured = %v, want none", door.Ensured)
 			}
 		})
 	}
 }
 
 func TestReconcile_FixUnifiPolicy_WithheldWhenPolicyInvalid(t *testing.T) {
-	door := &fakeDoor{policyErr: errNoPolicy}
+	door := &fakeDoor{PolicyErr: errNoPolicy}
 	users := []unifi.User{{ID: "uid-1", Status: unifi.StatusActive}}
 	eng, st := policyRepairFixture(t, activeRow(), users, domain.StatusActive, door)
 	if _, err := eng.ReconcileOnce(context.Background(), true); err != nil {
@@ -343,8 +350,8 @@ func TestReconcile_FixUnifiPolicy_WithheldWhenPolicyInvalid(t *testing.T) {
 	if !ok || !strings.Contains(a.Reason, "WITHHELD") {
 		t.Errorf("action = %+v, want planned and WITHHELD", a)
 	}
-	if len(door.ensured) != 0 {
-		t.Errorf("ensured = %v, want none", door.ensured)
+	if len(door.Ensured) != 0 {
+		t.Errorf("ensured = %v, want none", door.Ensured)
 	}
 }
 
@@ -354,11 +361,11 @@ func TestDiagnose_BasePolicyCheck(t *testing.T) {
 		checks := eng.Diagnose(context.Background())
 		return checks[len(checks)-1]
 	}
-	ok := last(&fakeDoor{policyName: "Members"})
+	ok := last(&fakeDoor{PolicyName: "Members"})
 	if !ok.OK || !strings.Contains(ok.Detail, `"Members"`) || !strings.Contains(ok.Detail, "policy-base") {
 		t.Errorf("ok check = %+v", ok)
 	}
-	bad := last(&fakeDoor{policyErr: errNoPolicy})
+	bad := last(&fakeDoor{PolicyErr: errNoPolicy})
 	if bad.OK || !strings.Contains(bad.Detail, "invalid") {
 		t.Errorf("invalid check = %+v", bad)
 	}

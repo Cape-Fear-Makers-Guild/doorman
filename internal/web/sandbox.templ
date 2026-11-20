@@ -1,0 +1,474 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+	"strings"
+)
+
+// sandboxPage is sandbox mode's control room: the fake clock, the fake
+// Wix/Google/UniFi world with controls to change it between passes, failure
+// injection, and what the fakes "sent" (welcome emails, Discord messages)
+// and saw (the call log). Only routed when Config.Sandbox is set.
+templ (s *Server) sandboxPage(v SandboxView, msg, errMsg string) {
+	@s.layout("doorman — sandbox", "sandbox") {
+		<h1>Sandbox</h1>
+		<p class="muted">
+			Scenario <code>{ v.Scenario }</code>.
+			{ v.Description }
+		</p>
+		if errMsg != "" {
+			<div class="form-error">{ errMsg }</div>
+		}
+		if msg != "" {
+			<div class="form-notice">{ msg }</div>
+		}
+		<p class="muted">
+			Change the fake world here, then run a pass from the <a href="/plan">Plan</a> page
+			(or wait for the next scheduled one) to see what doorman makes of it. Restarting
+			<code>doorman serve --sandbox</code> rebuilds the world from the scenario.
+		</p>
+		if len(v.Overdue) > 0 {
+			<section class="form-warning sandbox-decide" id="overdue">
+				<strong>
+					if len(v.Overdue) == 1 {
+						1 active Wix order is past its end date.
+					} else {
+						{ strconv.Itoa(len(v.Overdue)) } active Wix orders are past their end date.
+					}
+				</strong>
+				Did they renew? Until you choose, Wix still says ACTIVE, so doorman keeps them entitled.
+				<table class="sandbox-table">
+					<tbody>
+						for _, o := range v.Overdue {
+							<tr>
+								<td>{ o.Name }<span class="sandbox-id">{ o.MemberID }</span></td>
+								<td>{ o.Plan }</td>
+								<td>due { o.EndDate.Local().Format("2006-01-02") }</td>
+								<td>
+									@overdueButtons(o.ID)
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+				if len(v.Overdue) > 1 {
+					<div class="sandbox-form">
+						All of them:
+						@overdueButtons("")
+					</div>
+				}
+			</section>
+		}
+		<div class="sandbox-grid">
+			<section class="sandbox-card" id="clock">
+				<h3>Clock</h3>
+				<p>
+					<strong>{ v.Now.Local().Format("Mon 2006-01-02 15:04") }</strong>
+					if v.ClockOffset != 0 {
+						<span class="muted">{ " (" + offsetText(v.ClockOffset) + ")" }</span>
+					} else {
+						<span class="muted">(real time)</span>
+					}
+				</p>
+				<form class="sandbox-form" method="post" action="/sandbox/clock-advance">
+					<input type="hidden" name="anchor" value="clock"/>
+					<button class="small" name="days" value="1">+1 day</button>
+					<button class="small" name="days" value="7">+7 days</button>
+					<button class="small" name="days" value="30">+30 days</button>
+				</form>
+				<form class="sandbox-form" method="post" action="/sandbox/clock-advance">
+					<input type="hidden" name="anchor" value="clock"/>
+					<label>Days <input type="number" name="days" value="14"/></label>
+					<button class="small">Advance</button>
+				</form>
+				<form class="sandbox-form" method="post" action="/sandbox/clock-reset">
+					<input type="hidden" name="anchor" value="clock"/>
+					<button class="small">Reset clock</button>
+				</form>
+			</section>
+			<section class="sandbox-card" id="faults">
+				<h3>Failures</h3>
+				<p class="muted">
+					Make a fake system misbehave. Failing calls are retried with backoff, as in
+					production, so a pass against a failing system takes a while.
+				</p>
+				for _, f := range v.Faults {
+					<form class="sandbox-form" method="post" action="/sandbox/fault">
+						<input type="hidden" name="anchor" value="faults"/>
+						<input type="hidden" name="system" value={ f.System }/>
+						<label>
+							{ f.Label }
+							<select name="mode">
+								for _, o := range f.Options {
+									<option value={ o.Value } selected?={ o.Value == f.Current }>{ o.Label }</option>
+								}
+							</select>
+						</label>
+						<button class="small">Set</button>
+						if f.Current != "ok" {
+							@badge("bad", "failing")
+						}
+					</form>
+				}
+			</section>
+			<section class="sandbox-card" id="discord-sim">
+				<h3>Discord</h3>
+				<p class="muted">
+					Run a <code>/doorman</code> command as the bot would. Replies and pass reports land
+					in the Discord outbox below.
+				</p>
+				<form class="sandbox-form" method="post" action="/sandbox/discord">
+					<input type="hidden" name="anchor" value="discord"/>
+					<button class="small" name="command" value="status">/doorman status</button>
+					<button class="small" name="command" value="check">/doorman check</button>
+					<button class="small" name="command" value="sync">/doorman sync</button>
+				</form>
+			</section>
+			<section class="sandbox-card" id="reset">
+				<h3>Start over</h3>
+				<p class="muted">
+					Put Wix, Google, and UniFi back the way the scenario describes, and clear the
+					outboxes and call log. The members database is left alone.
+				</p>
+				<form class="sandbox-form" method="post" action="/sandbox/reset">
+					<input type="hidden" name="anchor" value="reset"/>
+					<button class="small danger">Reset the fake world</button>
+				</form>
+			</section>
+		</div>
+		<h2 id="wix">Wix</h2>
+		<div class="sandbox-card">
+			<h3>New sign-up</h3>
+			<form class="sandbox-form" method="post" action="/sandbox/wix-signup">
+				<input type="hidden" name="anchor" value="wix"/>
+				<label>First <input type="text" name="first" required/></label>
+				<label>Last <input type="text" name="last" required/></label>
+				<label>Email <input type="email" name="email"/></label>
+				<label>Plan <input type="text" name="plan" value="Maker Membership"/></label>
+				<label>Ends in days <input type="number" name="ends_in_days" placeholder="open"/></label>
+				<button class="small primary">Add Wix member + ACTIVE order</button>
+			</form>
+		</div>
+		<table class="sortable sandbox-table">
+			<thead>
+				<tr><th>Buyer</th><th>Email</th><th>Plan</th><th>Status</th><th>Ends</th><th>Change</th></tr>
+			</thead>
+			<tbody>
+				for _, o := range v.Orders {
+					<tr>
+						<td>{ o.Name }<span class="sandbox-id">{ o.MemberID }</span></td>
+						<td>{ o.Email }</td>
+						<td>{ o.Plan }</td>
+						<td>@badge(orderBadgeClass(o.Status), o.Status)</td>
+						<td>
+							if o.EndDate != nil {
+								{ o.EndDate.Local().Format("2006-01-02") }
+							} else {
+								<span class="muted">open</span>
+							}
+						</td>
+						<td>
+							<form class="inline" method="post" action="/sandbox/wix-order">
+								<input type="hidden" name="anchor" value="wix"/>
+								<input type="hidden" name="order" value={ o.ID }/>
+								<select name="status">
+									for _, st := range []string{"ACTIVE", "CANCELED", "PAUSED", "ENDED"} {
+										<option value={ st } selected?={ st == o.Status }>{ st }</option>
+									}
+								</select>
+								<select name="ends_in_days">
+									<option value="keep">keep end date</option>
+									<option value="">open-ended</option>
+									<option value="-30">ended 30d ago</option>
+									<option value="-1">ended yesterday</option>
+									<option value="5">ends in 5d</option>
+									<option value="30">ends in 30d</option>
+								</select>
+								<button class="small">Set</button>
+							</form>
+						</td>
+					</tr>
+				}
+				if len(v.Orders) == 0 {
+					<tr><td colspan="6" class="empty">no Wix orders</td></tr>
+				}
+			</tbody>
+		</table>
+		<h2 id="google">Google Workspace</h2>
+		<div class="sandbox-card">
+			<h3>Add an account</h3>
+			<p class="muted">An account doorman didn't create: an orphan, or one a new member collides with.</p>
+			<form class="sandbox-form" method="post" action="/sandbox/google-add">
+				<input type="hidden" name="anchor" value="google"/>
+				<label>First <input type="text" name="first"/></label>
+				<label>Last <input type="text" name="last"/></label>
+				<label>Workspace email <input type="email" name="email" required/></label>
+				<button class="small primary">Add account</button>
+			</form>
+		</div>
+		<table class="sortable sandbox-table">
+			<thead>
+				<tr><th>Email</th><th>Name</th><th>State</th><th>Change</th></tr>
+			</thead>
+			<tbody>
+				for _, g := range v.Google {
+					<tr>
+						<td>{ g.Email }</td>
+						<td>{ g.Name }</td>
+						<td>
+							if g.Suspended {
+								@badge("warn", "suspended")
+							} else {
+								@badge("ok", "active")
+							}
+						</td>
+						<td>
+							<form class="inline" method="post" action="/sandbox/google-suspend">
+								<input type="hidden" name="anchor" value="google"/>
+								<input type="hidden" name="email" value={ g.Email }/>
+								if g.Suspended {
+									<button class="small" name="suspended" value="false">Unsuspend</button>
+								} else {
+									<button class="small" name="suspended" value="true">Suspend</button>
+								}
+							</form>
+						</td>
+					</tr>
+				}
+				if len(v.Google) == 0 {
+					<tr><td colspan="4" class="empty">no Workspace accounts</td></tr>
+				}
+			</tbody>
+		</table>
+		<h2 id="unifi">UniFi Access</h2>
+		<div class="sandbox-card">
+			<h3>Add a door user</h3>
+			<p class="muted">A door user doorman didn't create, e.g. one made by hand in the UniFi console.</p>
+			<form class="sandbox-form" method="post" action="/sandbox/door-add">
+				<input type="hidden" name="anchor" value="unifi"/>
+				<label>First <input type="text" name="first" required/></label>
+				<label>Last <input type="text" name="last"/></label>
+				<label>Email <input type="email" name="email"/></label>
+				<label>
+					Group
+					<select name="group">
+						<option value="">(none)</option>
+						for _, g := range v.Groups {
+							<option value={ g.ID }>{ g.Name }</option>
+						}
+					</select>
+				</label>
+				<button class="small primary">Add door user</button>
+			</form>
+		</div>
+		<table class="sortable sandbox-table">
+			<thead>
+				<tr><th>Name</th><th>Email</th><th>Status</th><th>Groups</th><th>Base policy</th><th>Access</th><th>Change</th></tr>
+			</thead>
+			<tbody>
+				for _, d := range v.Door {
+					<tr>
+						<td>{ d.Name }<span class="sandbox-id">{ d.ID }</span></td>
+						<td>{ d.Email }</td>
+						<td>@badge(doorBadgeClass(d.Status), d.Status)</td>
+						<td>
+							for _, g := range d.Groups {
+								@badge("accent", g)
+							}
+						</td>
+						<td>
+							if d.HasPolicy {
+								@badge("ok", "yes")
+							} else {
+								@badge("muted", "no")
+							}
+						</td>
+						<td>{ d.Access }</td>
+						<td>
+							<form class="inline" method="post" action="/sandbox/door-status">
+								<input type="hidden" name="anchor" value="unifi"/>
+								<input type="hidden" name="id" value={ d.ID }/>
+								if d.Status == "ACTIVE" {
+									<button class="small" name="status" value="DEACTIVATED">Deactivate</button>
+								} else {
+									<button class="small" name="status" value="ACTIVE">Activate</button>
+								}
+							</form>
+							if len(v.Groups) > 0 {
+								<form class="inline" method="post" action="/sandbox/group-toggle">
+									<input type="hidden" name="anchor" value="unifi"/>
+									<input type="hidden" name="user" value={ d.ID }/>
+									<select name="group">
+										for _, g := range v.Groups {
+											<option value={ g.ID }>{ groupToggleLabel(g, d) }</option>
+										}
+									</select>
+									<button class="small">Go</button>
+								</form>
+							}
+						</td>
+					</tr>
+				}
+				if len(v.Door) == 0 {
+					<tr><td colspan="7" class="empty">no door users</td></tr>
+				}
+			</tbody>
+		</table>
+		<h3>User groups</h3>
+		<table class="sandbox-table">
+			<thead>
+				<tr><th>Group</th><th>Role?</th><th>Members</th></tr>
+			</thead>
+			<tbody>
+				for _, g := range v.Groups {
+					<tr>
+						<td>{ g.Name }<span class="sandbox-id">{ g.ID }</span></td>
+						<td>
+							if g.Role {
+								@badge("accent", "role: carries the base policy")
+							} else {
+								<span class="muted">no</span>
+							}
+						</td>
+						<td>{ strconv.Itoa(g.Members) }</td>
+					</tr>
+				}
+				if len(v.Groups) == 0 {
+					<tr><td colspan="3" class="empty">no user groups</td></tr>
+				}
+			</tbody>
+		</table>
+		<h2 id="welcome">Welcome-email outbox</h2>
+		<p class="muted">
+			What the fake mailer would have sent. The temporary password is shown here only and
+			is never written to the database.
+		</p>
+		<table class="sandbox-table">
+			<thead>
+				<tr><th>When</th><th>To</th><th>Username</th><th>Temp password</th></tr>
+			</thead>
+			<tbody>
+				for _, m := range v.Welcome {
+					<tr>
+						<td>{ m.At.Local().Format("2006-01-02 15:04:05") }</td>
+						<td>{ m.To }</td>
+						<td>{ m.Username }</td>
+						<td class="secret-pw">{ m.TempPassword }</td>
+					</tr>
+				}
+				if len(v.Welcome) == 0 {
+					<tr><td colspan="4" class="empty">nothing sent yet</td></tr>
+				}
+			</tbody>
+		</table>
+		<h2 id="discord">Discord outbox</h2>
+		<p class="muted">Pass reports the bot would have posted, and replies to the commands run above. Newest first.</p>
+		for _, d := range v.Discord {
+			<div class="discord-embed" style={ embedStyle(d.Color) }>
+				<div class="muted">
+					{ d.At.Local().Format("15:04:05") } · { d.Kind }
+					if d.Command != "" {
+						{ " to /doorman " + d.Command }
+					}
+				</div>
+				if d.Title != "" {
+					<div class="t">{ d.Title }</div>
+				}
+				if d.Description != "" {
+					<div class="d">{ d.Description }</div>
+				}
+				for _, f := range d.Fields {
+					<div class="f"><b>{ f.Name }</b>{ f.Value }</div>
+				}
+				if d.Footer != "" {
+					<div class="foot">{ d.Footer }</div>
+				}
+			</div>
+		}
+		if len(v.Discord) == 0 {
+			<p class="empty">nothing posted yet</p>
+		}
+		<h2 id="calls">Call log</h2>
+		<details>
+			<summary class="muted">{ strconv.Itoa(len(v.Calls)) } most recent calls the fakes received, newest first</summary>
+		<table class="sandbox-table">
+			<thead>
+				<tr><th>When</th><th>Call</th><th>Argument</th><th>Result</th></tr>
+			</thead>
+			<tbody>
+				for _, c := range v.Calls {
+					<tr>
+						<td>{ c.At.Local().Format("15:04:05") }</td>
+						<td><code>{ c.System + "." + c.Op }</code></td>
+						<td>{ c.Arg }</td>
+						<td>
+							if c.Err != "" {
+								@badge("bad", "error")
+								{ " " + c.Err }
+							} else {
+								@badge("ok", "ok")
+							}
+						</td>
+					</tr>
+				}
+				if len(v.Calls) == 0 {
+					<tr><td colspan="4" class="empty">no calls yet</td></tr>
+				}
+			</tbody>
+		</table>
+		</details>
+	}
+}
+
+// overdueButtons settles one overdue order, or all of them when orderID is
+// empty (see sandbox.World.ResolveOverdue).
+templ overdueButtons(orderID string) {
+	<form class="inline" method="post" action="/sandbox/wix-overdue">
+		<input type="hidden" name="anchor" value="wix"/>
+		<input type="hidden" name="order" value={ orderID }/>
+		<button class="small primary" name="choice" value="renew-month">Renewed: +1 month</button>
+		<button class="small" name="choice" value="renew-year">Renewed: +1 year</button>
+		<button class="small danger" name="choice" value="cancel">Didn't renew: cancel</button>
+	</form>
+}
+
+func orderBadgeClass(status string) string {
+	switch status {
+	case "ACTIVE":
+		return "ok"
+	case "CANCELED", "PAUSED":
+		return "warn"
+	default:
+		return "muted"
+	}
+}
+
+func doorBadgeClass(status string) string {
+	if status == "ACTIVE" {
+		return "ok"
+	}
+	return "warn"
+}
+
+// groupToggleLabel names the group option as what choosing it does to d:
+// "+ Intern" adds them, "− Intern" removes them.
+func groupToggleLabel(g SandboxGroup, d SandboxDoorUser) string {
+	for _, name := range d.Groups {
+		if name == g.Name {
+			return "− " + g.Name
+		}
+	}
+	return "+ " + g.Name
+}
+
+// embedStyle colors an embed's left edge. color comes from the sandbox's own
+// embed conversion ("#rrggbb"), and anything else is dropped.
+func embedStyle(color string) templ.SafeCSS {
+	if len(color) != 7 || color[0] != '#' || strings.Trim(color[1:], "0123456789abcdef") != "" {
+		return ""
+	}
+	return templ.SafeCSS("border-left-color: " + color)
+}

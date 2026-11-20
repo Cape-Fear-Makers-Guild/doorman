@@ -156,7 +156,7 @@ func TestEngine_ReadOnlyPassesReportOnlyChanges(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
 	n := &recordingNotifier{}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 	eng.SetNotifier(n)
@@ -237,9 +237,9 @@ func TestEngine_AppliedPassReportsDoneActionsWithSubscriptionLink(t *testing.T) 
 	ctx := context.Background()
 	st := store.NewMemory()
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", SubscriptionID: "sub-1", Status: domain.StatusActive,
+		Orders: []domain.Order{{ID: "o1", SubscriptionID: "sub-1", Status: domain.StatusActive,
 			BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -274,7 +274,7 @@ func TestEngine_ModesCompareAgainstTheirOwnMode(t *testing.T) {
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive, WelcomeSent: true,
 	})
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
 	n := &recordingNotifier{}
 	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 	eng.SetNotifier(n)

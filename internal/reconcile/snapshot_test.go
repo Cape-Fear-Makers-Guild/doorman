@@ -28,15 +28,15 @@ func TestSnapshot_CleanMemberHasNoProblems(t *testing.T) {
 	})
 
 	dir := newFakeDir()
-	dir.googleUsers = []*admin.User{{PrimaryEmail: "jsmith@cfmakers.com", Suspended: false}}
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	dir.Users = []*admin.User{{PrimaryEmail: "jsmith@cfmakers.com", Suspended: false}}
+	door := &fakeDoor{Users: []unifi.User{
 		// Personal email: a door user carrying the org email would (correctly)
 		// trip the org-domain-email check.
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 	}}
 	w := &fakeWix{
-		orders: []domain.Order{{ID: "o1", SubscriptionID: "sub-1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		members: map[string]wix.Member{
+		Orders: []domain.Order{{ID: "o1", SubscriptionID: "sub-1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
@@ -86,12 +86,12 @@ func TestSnapshot_WixMemberWithSponsorFallbackShowsEntitledViaSponsor(t *testing
 	}
 
 	dir := newFakeDir()
-	dir.googleUsers = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	dir.Users = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer", Email: "fallback@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 	}}
 	// Only the sponsor has an entitled order; wix-fallback has none.
-	w := &fakeWix{orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
@@ -143,11 +143,11 @@ func TestSnapshot_WixMemberWithSponsorFallbackKeepsOwnLapsedStatus(t *testing.T)
 	}
 
 	dir := newFakeDir()
-	dir.googleUsers = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	dir.Users = []*admin.User{{PrimaryEmail: "fallback@cfmakers.com"}}
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-fallback", FirstName: "Fallback", LastName: "Wixer", Email: "fallback@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 	}}
-	w := &fakeWix{orders: []domain.Order{
+	w := &fakeWix{Orders: []domain.Order{
 		{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"},
 		{Status: domain.StatusEnded, BuyerMemberID: "wix-lapsed-fallback"},
 	}}
@@ -192,14 +192,14 @@ func TestSnapshot_FamilyDependentGetsEndingSoonFromSponsorsOrder(t *testing.T) {
 	}
 
 	dir := newFakeDir()
-	dir.googleUsers = []*admin.User{{PrimaryEmail: "dep@cfmakers.com"}}
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	dir.Users = []*admin.User{{PrimaryEmail: "dep@cfmakers.com"}}
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-dep", FirstName: "Dep", LastName: "Endent", Email: "dep@personal.com", Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 	}}
 	// Same fixed clock newTestEngine uses (Options.Now), so "soon" really is
 	// within the 14-day default ending-soon window.
 	soon := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC).Add(3 * 24 * time.Hour)
-	w := &fakeWix{orders: []domain.Order{
+	w := &fakeWix{Orders: []domain.Order{
 		{ID: "sponsor-order", SubscriptionID: "sponsor-sub", Status: domain.StatusCanceled, EndDate: &soon, BuyerMemberID: "wix-sponsor"},
 	}}
 	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
@@ -251,13 +251,13 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 	})
 
 	dir := newFakeDir()
-	dir.googleUsers = []*admin.User{
+	dir.Users = []*admin.User{
 		{PrimaryEmail: "partial@cfmakers.com"},
 		// Suspended Google account with no correlating member row — should be
 		// surfaced under a distinct problem code from an ordinary orphan account.
 		{PrimaryEmail: "suspended-orphan@cfmakers.com", Suspended: true},
 	}
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		// Active door user with no correlating member row at all.
 		{ID: "orphan-1", Email: "stray@personal.com", FullName: "Stray Door", Status: unifi.StatusActive, PINCode: []byte(`"1234"`)},
 		// Deactivated door user, also with no correlating member row — should
@@ -265,11 +265,11 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 		{ID: "orphan-2", Email: "gone@personal.com", FullName: "Gone Door", Status: unifi.StatusDeactivated},
 	}}
 	w := &fakeWix{
-		orders: []domain.Order{
+		Orders: []domain.Order{
 			// Entitled, but never provisioned (e.g. a still-pending signup).
 			{ID: "o2", Status: domain.StatusActive, BuyerMemberID: "wix-new", PlanName: "Maker"},
 		},
-		members: map[string]wix.Member{
+		Members: map[string]wix.Member{
 			"wix-new": {ID: "wix-new", FirstName: "New", LastName: "Comer", LoginEmail: "new@personal.com"},
 		},
 	}
@@ -374,10 +374,10 @@ func TestSnapshot_StaleUnifiID(t *testing.T) {
 				st.Upsert(ctx, m)
 			}
 			dir := newFakeDir()
-			door := &fakeDoor{unifiUsers: tc.users, listErr: tc.listErr}
+			door := &fakeDoor{Users: tc.users, ListErr: tc.listErr}
 			w := &fakeWix{
-				orders:  []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-				members: map[string]wix.Member{"wix-1": {ID: "wix-1", LoginEmail: "stale@personal.com"}},
+				Orders:  []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+				Members: map[string]wix.Member{"wix-1": {ID: "wix-1", LoginEmail: "stale@personal.com"}},
 			}
 			eng := newTestEngine(w, dir, &fakeMail{}, door, st)
 
@@ -417,16 +417,16 @@ func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 	st := store.NewMemory()
 
 	dir := newFakeDir()
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "orphan-canceled", Email: "lapsed@personal.com", FullName: "Lapsed Member", Status: unifi.StatusActive, PINCode: []byte(`"1234"`)},
 	}}
 	past := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	w := &fakeWix{
-		orders: []domain.Order{
+		Orders: []domain.Order{
 			{ID: "o-canceled", Status: domain.StatusCanceled, BuyerMemberID: "wix-canceled", PlanName: "Maker", EndDate: &past},
 			{ID: "o-paused", Status: domain.StatusPaused, BuyerMemberID: "wix-paused", PlanName: "Maker"},
 		},
-		members: map[string]wix.Member{
+		Members: map[string]wix.Member{
 			"wix-canceled": {ID: "wix-canceled", FirstName: "Lapsed", LastName: "Member", LoginEmail: "lapsed@personal.com"},
 			"wix-paused":   {ID: "wix-paused", FirstName: "Paused", LastName: "Person", LoginEmail: "paused@personal.com"},
 		},
@@ -478,12 +478,12 @@ func TestSnapshot_SyncsNameFromWix(t *testing.T) {
 			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
 		})
 		dir := newFakeDir()
-		door := &fakeDoor{unifiUsers: []unifi.User{
+		door := &fakeDoor{Users: []unifi.User{
 			{ID: "uid-1", Status: unifi.StatusActive, Email: "unnamed@personal.com", AccessPolicyIDs: []string{"policy-base"}, PINCode: []byte(`"1234"`)},
 		}}
 		w := &fakeWix{
-			orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-			members: map[string]wix.Member{
+			Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+			Members: map[string]wix.Member{
 				"wix-1": {ID: "wix-1", FirstName: "Nadia", LastName: "Torres", LoginEmail: "unnamed@personal.com"},
 			},
 		}
@@ -550,14 +550,14 @@ func TestSnapshot_RoleFromUnifiGroups(t *testing.T) {
 		}
 	}
 	door := &fakeDoor{
-		unifiUsers: []unifi.User{
+		Users: []unifi.User{
 			{ID: "uid-mentor", Status: unifi.StatusActive},
 			{ID: "uid-both", Status: unifi.StatusActive},
 			{ID: "uid-none", Status: unifi.StatusActive},
 		},
-		groups: []fakeGroup{
-			{unifi.UserGroup{ID: "g-wwm", Name: "Wired Wizards Mentor"}, []string{"uid-mentor", "uid-both"}, nil},
-			{unifi.UserGroup{ID: "g-int", Name: "Intern"}, []string{"uid-both"}, nil},
+		Groups: []fakeGroup{
+			{UserGroup: unifi.UserGroup{ID: "g-wwm", Name: "Wired Wizards Mentor"}, UserIDs: []string{"uid-mentor", "uid-both"}, PolicyIDs: nil},
+			{UserGroup: unifi.UserGroup{ID: "g-int", Name: "Intern"}, UserIDs: []string{"uid-both"}, PolicyIDs: nil},
 		},
 	}
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
@@ -586,7 +586,7 @@ func TestSnapshot_RoleFromUnifiGroups(t *testing.T) {
 		t.Errorf("roles = %v, want %v", got, want)
 	}
 
-	door.groupsErr = &unifi.APIError{Op: "ListUserGroups", Status: 403} // non-transient: no retry backoff
+	door.GroupsErr = &unifi.APIError{Op: "ListUserGroups", Status: 403} // non-transient: no retry backoff
 	sum, err := eng.ReconcileOnce(ctx, false)
 	if err != nil {
 		t.Fatal(err)

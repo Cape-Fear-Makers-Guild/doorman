@@ -53,7 +53,7 @@ func TestMatchAdoptable(t *testing.T) {
 // is created.
 func TestCompleteUnifi_AmbiguousCreatesAndAdoptsNothing(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "u1", Email: "jane@personal.com"}, {ID: "u2", Email: "jane@personal.com"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
@@ -63,16 +63,16 @@ func TestCompleteUnifi_AmbiguousCreatesAndAdoptsNothing(t *testing.T) {
 	if eng.completeUnifi(ctx, m, sum) {
 		t.Fatal("completeUnifi linked a user despite two candidates")
 	}
-	if sum.Errors != 1 || len(door.created) != 0 || len(door.reactivated)+len(door.ensured) != 0 {
+	if sum.Errors != 1 || len(door.Created) != 0 || len(door.Reactivated)+len(door.Ensured) != 0 {
 		t.Errorf("errors=%d created=%v reactivated=%v ensured=%v; want one error and no UniFi changes",
-			sum.Errors, door.created, door.reactivated, door.ensured)
+			sum.Errors, door.Created, door.Reactivated, door.Ensured)
 	}
 }
 
 // The 409 fallback applies the same ambiguity rule.
 func TestCompleteUnifi_ConflictAmbiguousLinksNothing(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{createErr: conflict409, usersAfterConflict: []unifi.User{
+	door := &fakeDoor{CreateErr: conflict409, UsersAfterConflict: []unifi.User{
 		{ID: "u1", Email: "jane@personal.com"}, {ID: "u2", Email: "jane@personal.com"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
@@ -99,7 +99,7 @@ func planReasons(t *testing.T, door *fakeDoor, rows ...*domain.Member) map[strin
 		}
 		orders = append(orders, domain.Order{Status: domain.StatusActive, BuyerMemberID: r.WixMemberID})
 	}
-	eng := newTestEngine(&fakeWix{orders: orders}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{Orders: orders}, newFakeDir(), &fakeMail{}, door, st)
 	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
 		t.Fatal(err)
 	}
@@ -133,14 +133,14 @@ func TestPlan_SaysAdoptOrCreate(t *testing.T) {
 		action string
 		want   string
 	}{
-		{"active, adopt", &fakeDoor{unifiUsers: []unifi.User{migrated}}, domain.StatusMemberActive, domain.ActionCompleteUnifi,
+		{"active, adopt", &fakeDoor{Users: []unifi.User{migrated}}, domain.StatusMemberActive, domain.ActionCompleteUnifi,
 			"will adopt existing UniFi user Callum Branwell (dougbranwell@example.com, deactivated, will reactivate)"},
 		{"active, create", &fakeDoor{}, domain.StatusMemberActive, domain.ActionCompleteUnifi, "will create a new UniFi user"},
-		{"active, ambiguous", &fakeDoor{unifiUsers: []unifi.User{migrated, {ID: "u-dup", Email: "dougbranwell@example.com"}}},
+		{"active, ambiguous", &fakeDoor{Users: []unifi.User{migrated, {ID: "u-dup", Email: "dougbranwell@example.com"}}},
 			domain.StatusMemberActive, domain.ActionCompleteUnifi, "WITHHELD: 2 unlinked UniFi users have dougbranwell@example.com"},
-		{"active, list failed", &fakeDoor{listErr: errors.New("down")}, domain.StatusMemberActive, domain.ActionCompleteUnifi,
+		{"active, list failed", &fakeDoor{ListErr: errors.New("down")}, domain.StatusMemberActive, domain.ActionCompleteUnifi,
 			"couldn't list UniFi users"},
-		{"reactivate, adopt", &fakeDoor{unifiUsers: []unifi.User{migrated}}, domain.StatusMemberSuspended, domain.ActionReactivate,
+		{"reactivate, adopt", &fakeDoor{Users: []unifi.User{migrated}}, domain.StatusMemberSuspended, domain.ActionReactivate,
 			"no UniFi door user, will adopt existing UniFi user Callum Branwell"},
 	} {
 		got := planReasons(t, tc.door, callum(tc.status))[tc.action]
@@ -154,7 +154,7 @@ func TestPlan_SaysAdoptOrCreate(t *testing.T) {
 func TestPlan_NamesOwnerOfMatchingUser(t *testing.T) {
 	doug := &domain.Member{WixMemberID: "wix-d", FirstName: "Doug", LastName: "Branwell", UnifiUserID: "u-doug",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true}
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "u-doug", Email: "dougbranwell@example.com", Status: unifi.StatusActive}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "u-doug", Email: "dougbranwell@example.com", Status: unifi.StatusActive}}}
 	got := planReasons(t, door, doug, callum(domain.StatusMemberActive))[domain.ActionCompleteUnifi]
 	if !strings.Contains(got, "belongs to Doug Branwell") {
 		t.Errorf("reason = %q, want it to name Doug Branwell", got)
@@ -172,7 +172,7 @@ func adoptPass(t *testing.T, door *fakeDoor, sponsorEntitled bool, rows ...*doma
 	if err := st.Upsert(ctx, sp); err != nil {
 		t.Fatal(err)
 	}
-	door.unifiUsers = append(door.unifiUsers, unifi.User{ID: "u-callum", Email: sp.PersonalEmail,
+	door.Users = append(door.Users, unifi.User{ID: "u-callum", Email: sp.PersonalEmail,
 		Status: unifi.StatusActive, AccessPolicyIDs: []string{"policy-base"}})
 	for _, r := range rows {
 		if r.ManagedBy == domain.ManagedByFamily {
@@ -186,7 +186,7 @@ func adoptPass(t *testing.T, door *fakeDoor, sponsorEntitled bool, rows ...*doma
 	if sponsorEntitled {
 		orders = []domain.Order{{Status: domain.StatusActive, BuyerMemberID: sp.WixMemberID}}
 	}
-	eng := newTestEngine(&fakeWix{orders: orders}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{Orders: orders}, newFakeDir(), &fakeMail{}, door, st)
 	eng.opt.MaxSuspendPerPass = 10 // let the unentitled case suspend
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func rocco() *domain.Member {
 // given the base policy if it lacks them. Nothing is created.
 func TestReconcile_AdoptsDoorUserForDependentAndManual(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{
+	door := &fakeDoor{Users: []unifi.User{
 		{ID: "u-corbin", FirstName: "Corbin", LastName: "Pell", Email: "CorbinPell@example.com", Status: unifi.StatusActive},
 		{ID: "u-rocco", Email: "roccoquint@example.com", Status: unifi.StatusDeactivated,
 			AccessPolicyIDs: []string{"policy-base"}},
@@ -235,15 +235,15 @@ func TestReconcile_AdoptsDoorUserForDependentAndManual(t *testing.T) {
 			t.Errorf("%s: unifi id = %q, want %q", tc.row.FirstName, got.UnifiUserID, tc.want)
 		}
 	}
-	if len(door.created) != 0 {
-		t.Errorf("created %v, want no new door users", door.created)
+	if len(door.Created) != 0 {
+		t.Errorf("created %v, want no new door users", door.Created)
 	}
-	if len(door.reactivated) != 1 || door.reactivated[0] != "u-rocco" {
-		t.Errorf("reactivated %v, want [u-rocco]", door.reactivated)
+	if len(door.Reactivated) != 1 || door.Reactivated[0] != "u-rocco" {
+		t.Errorf("reactivated %v, want [u-rocco]", door.Reactivated)
 	}
 	// Corbin's user lacks the policy. (The fake's listing doesn't change, so
 	// the pass's policy repair step may ask again; EnsurePolicy is idempotent.)
-	if len(door.ensured) == 0 {
+	if len(door.Ensured) == 0 {
 		t.Error("base policy not added to Corbin's adopted door user")
 	}
 	adopts := plan[domain.ActionAdoptUnifi]
@@ -266,7 +266,7 @@ func TestReconcile_AdoptSkipsNoMatchAndClaimed(t *testing.T) {
 	ctx := context.Background()
 	other := &domain.Member{WixMemberID: "wix-o", FirstName: "Other", LastName: "Person", UnifiUserID: "u-taken",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended, WelcomeSent: true}
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "u-taken", Email: "roccoquint@example.com", Status: unifi.StatusDeactivated}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "u-taken", Email: "roccoquint@example.com", Status: unifi.StatusDeactivated}}}
 	c, m := corbin(), rocco()
 	st, plan := adoptPass(t, door, true, other, c, m)
 
@@ -275,15 +275,15 @@ func TestReconcile_AdoptSkipsNoMatchAndClaimed(t *testing.T) {
 			t.Errorf("%s linked to %q, want none", r.FirstName, got.UnifiUserID)
 		}
 	}
-	if _, ok := plan[domain.ActionAdoptUnifi]; ok || len(door.created) != 0 || len(door.reactivated) != 0 {
-		t.Errorf("plan=%v created=%v reactivated=%v; want no adopt and no UniFi changes", plan, door.created, door.reactivated)
+	if _, ok := plan[domain.ActionAdoptUnifi]; ok || len(door.Created) != 0 || len(door.Reactivated) != 0 {
+		t.Errorf("plan=%v created=%v reactivated=%v; want no adopt and no UniFi changes", plan, door.Created, door.Reactivated)
 	}
 }
 
 // A dependent whose sponsor lapsed is being suspended, not given door access.
 func TestReconcile_AdoptSkipsUnentitledDependent(t *testing.T) {
 	ctx := context.Background()
-	door := &fakeDoor{unifiUsers: []unifi.User{{ID: "u-corbin", Email: "corbinpell@example.com", Status: unifi.StatusActive}}}
+	door := &fakeDoor{Users: []unifi.User{{ID: "u-corbin", Email: "corbinpell@example.com", Status: unifi.StatusActive}}}
 	c := corbin()
 	st, plan := adoptPass(t, door, false, c)
 	if got, _ := st.GetByID(ctx, c.ID); got.UnifiUserID != "" {

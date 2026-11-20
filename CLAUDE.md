@@ -36,6 +36,19 @@ gh api graphql -H "GraphQL-Features: issue_fields" -f query='{organization(login
 gh api graphql -H "GraphQL-Features: issue_fields" -f query='mutation{setIssueFieldValue(input:{issueId:"<ISSUE_ID>",issueFields:[{fieldId:"<FIELD_ID>",singleSelectOptionId:"<OPTION_ID>"}]}){clientMutationId}}'
 ```
 
+## Sandbox scenarios for new features
+
+Sandbox mode (`deploy/run-sandbox.sh [scenario]`; see the
+README's "Sandbox mode") runs doorman against fake Wix/Google/UniFi/Discord.
+When a change adds or alters a feature or guardrail, write a scenario that sets
+it up, so either of us can try it in a browser. Add it to
+`internal/sandbox/scenarios/<name>.json` when it's worth keeping (the
+sandbox tests load every built-in scenario), or hand over a one-off file to
+pass with `--scenario path/to/file.json`. Describe the world person by person
+(`people`), use relative dates (`ends_in_days`), and say in `description`
+what to try. Never put real member data in a scenario; the `mirror` scenario
+is the way to work from a real backup.
+
 ## Sharing screenshots of UI changes
 
 **Screenshots of any UI change are highly encouraged — share them directly in the
@@ -54,7 +67,9 @@ go run ./cmd/screenshot -addr http://localhost:8080 \
 ```
 
 `cmd/screenshot` captures every dashboard page (overview, members, problems, plan,
-and a discovered member/plan detail page). If a page needs richer data to be
+and a discovered member/plan detail page). For pages whose write actions or
+trigger buttons viewer mode hides, serve a sandbox instead (see above) and
+pass `-prefix sandbox-`; it also captures the /sandbox page. If a page needs richer data to be
 meaningful, extend the fixture in `cmd/seed-testdb` rather than hand-editing the
 database. CI runs this same flow on PRs and posts the results
 (`.github/workflows/screenshots.yml`).

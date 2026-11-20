@@ -1,0 +1,43 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+// ConfigPage lists the configuration this process resolved at startup: every
+// setting's value and where it came from. Secrets show only whether they are
+// set, never their value.
+templ (s *Server) ConfigPage(settings []Setting) {
+	@s.layout("doorman — config", "config") {
+		<h1>Config</h1>
+		<p class="muted">
+			The configuration this process is running with, as resolved at startup.
+			Secrets (API keys, tokens, passwords, the heartbeat URL) only say whether
+			they are set. Change a value by changing its env var and restarting.
+		</p>
+		<table class="sortable">
+			<thead>
+				<tr><th>Setting</th><th>Value</th><th>Source</th></tr>
+			</thead>
+			<tbody>
+				for _, st := range settings {
+					<tr>
+						<td><code>{ st.Name }</code></td>
+						<td>
+							if st.Secret {
+								@badge(secretBadgeClass(st.Value), st.Value)
+							} else if st.Value == "" {
+								<span class="muted">(empty)</span>
+							} else {
+								<code>{ st.Value }</code>
+							}
+						</td>
+						<td class="muted">{ st.Source }</td>
+					</tr>
+				}
+				if len(settings) == 0 {
+					<tr><td colspan="3" class="empty">no configuration was passed to the dashboard</td></tr>
+				}
+			</tbody>
+		</table>
+	}
+}
