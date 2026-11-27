@@ -246,7 +246,9 @@ first and the writes to UniFi last.
 3. **Links and exemptions.** The "Unmatched waivers" list, name suggestions for signers
    and minors, the Link and Unlink actions, and Exempt and Remove exemption. This ships
    before enforcement so every mismatch can be fixed by hand first.
-4. **PINs.** `unifi.SetPIN`, normalizing and zero-padding the PIN, the `set_pin` action
+4. **PINs.** First, find out why the PIN question doesn't reach doorman (see "Debug: the
+   PIN field is missing from the API" below); nothing else in this step works until it
+   does. Then `unifi.SetPIN`, normalizing and zero-padding the PIN, the `set_pin` action
    (including the backfill), `waiver_pin_unusable`, and `WAIVER_PIN_SYNC` (default off).
 5. **Enforcement.** The waiver requirement in the door entitlement, with no grace
    period, and `WAIVER_ENFORCE` (default off). We turn it on once the withheld
@@ -314,14 +316,50 @@ page, and flip `WAIVER_PIN_SYNC` and `WAIVER_ENFORCE`.
 
 ## To verify before building
 
-- [ ] Pull `getSampleWaiver` for our template and confirm the field types: is DOB a
-      `date_field` or a short answer, and is the PIN a `short_answer_field`? Also check
-      whether signed waivers carry a stable `uid`, which would be safer than titles.
-- [ ] Find the largest `per_page` that search accepts, and confirm that
-      `api.waiverforever.com` (not `app.`) is the right host.
+- [x] Field types (2026-11-27): DOB is readable on all 113 approved waivers (108 adult,
+      5 minor, none unknown). `getSampleWaiver` for our template comes back in a shape that
+      doesn't match a signed waiver (its minors `result_list` is an object, and no titled
+      fields were read from it), so Diagnostics checks the newest signed waivers instead.
+      The minors section is titled "please enter your minors' information (if
+      appropriate)"; it's found by type (`container_field`), not by title.
+- [x] Search pages at `per_page` 100 (113 waivers came back in two pages) on
+      `api.waiverforever.com`.
+- [ ] Whether signed waivers carry a stable `uid` (safer than titles).
+- [ ] **PIN field: debug before step 4.** See below.
 - [ ] Confirm the UniFi Access endpoint for assigning a PIN on our console version, and
       what it does with a PIN another user already has. Read-only calls can show how
       PINs come back on users; the duplicate-PIN behavior needs a test/dummy user.
+
+## Debug: the PIN field is missing from the API
+
+Found 2026-11-27. The waiver form definitely asks for a door PIN, but none of the 20 most
+recently signed approved waivers has a field with that title, or anything close, in
+`waiver/search`'s `data`. Their 29 titles run from "Name" through the agreement
+checkboxes to "Member's Full Name" and "Date". Every other field doorman reads is there.
+Before building step 4, find out where the PIN goes. In rough order:
+
+1. **Search vs. a single waiver.** Fetch one recent waiver that certainly answered the
+   PIN question with `GET /openapi/v1/waiver/{id}`, and compare its field list (titles,
+   types, keys, never values) with the same waiver from search. The docs say search
+   omits some fields (`device`, `pictures`); it may drop more.
+2. **Nesting.** Check whether the PIN sits inside another field: a `container_field`
+   other than the minors section, a section or page field, or a key doorman doesn't
+   read (`label`, `name`, `question`) with an empty `title`. Dump every field's type and
+   keys, recursively, for one waiver.
+3. **Template version or template.** Compare `template_version` across recent waivers,
+   and list `GET /openapi/v1/templates`: the PIN question may be on a newer version
+   than the signed waivers, or on a second template (a kiosk copy, say) that our
+   `WAIVERFOREVER_TEMPLATE_ID` doesn't cover.
+4. **Sensitive or hidden fields.** Check the question's settings in the WaiverForever
+   template editor. A field marked private, sensitive, or excluded from exports or the
+   API wouldn't come through, which would also explain why it isn't on the PDF or in
+   search.
+5. **Ask WaiverForever** if none of that finds it.
+
+Whatever the probe prints must be titles, types, keys, and value shapes only (digits
+as `9`, letters as `a`), never a PIN, name, or date. If the PIN turns out to be
+unreachable through the API, step 4 needs a different source for PINs, and steps 3
+and 5 go ahead without it.
 
 ## Risks
 

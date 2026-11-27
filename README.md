@@ -437,11 +437,15 @@ UniFi changes because of a waiver yet.
   the names of the minors listed on it, and whether it's valid. The PIN, date
   of birth, and address are read during the pass and never stored or logged.
 
-The Diagnostics page checks the API key and that the template still has a
-field with each title doorman reads (`Name`, `DOB`, `Email`, `Address`, and
+The Diagnostics page checks the API key and that the template's most recent
+approved waivers (or its sample waiver, before any are signed) have a field
+with each title doorman reads (`Name`, `DOB`, `Email`, `Address`, and
 `Select a six-digit numeric PIN number for door access`). If a field is
 renamed in WaiverForever, set the matching `WAIVERFOREVER_FIELD_*` variable to
-the new title.
+the new title; a failed check lists the titles it did find. Name, DOB, and
+Email are required, so the check fails without them. A missing PIN or Address
+field is only noted, since those feed features still to come (door PINs from
+waivers, and family suggestions from addresses).
 
 ### Trying the dashboard without credentials
 

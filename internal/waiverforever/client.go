@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -57,8 +58,9 @@ func DefaultFields() Fields {
 	}
 }
 
-// titles lists the configured titles in a stable order, for Ping.
-func (f Fields) titles() []string { return []string{f.Name, f.DOB, f.Email, f.Address, f.PIN} }
+// required are the titles matching can't work without: Ping fails when
+// one is missing.
+func (f Fields) required() []string { return []string{f.Name, f.DOB, f.Email} }
 
 // Client reads waivers from WaiverForever.
 type Client interface {
@@ -195,9 +197,31 @@ type searchData struct {
 // waivers. Callers treat a waiver's absence as "never signed", so a list
 // shorter than the reported total is an error, not a partial result.
 func (c *HTTPClient) ListApproved(ctx context.Context) ([]Waiver, error) {
+	wires, err := c.searchAll(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Waiver
 	seen := map[string]bool{}
-	received, total := 0, -1
+	for _, ww := range wires {
+		w := c.parse(ww)
+		// The filter is in the request; this guards against a server that
+		// ignores it.
+		if w.Status != StatusApproved || seen[w.ID] {
+			continue
+		}
+		seen[w.ID] = true
+		out = append(out, w)
+	}
+	c.debug("waiverforever waivers listed", "received", len(wires), "approved", len(out))
+	return out, nil
+}
+
+// searchAll pages through waiver/search for the template's approved
+// waivers, as sent.
+func (c *HTTPClient) searchAll(ctx context.Context) ([]wireWaiver, error) {
+	var out []wireWaiver
+	total := -1
 	for page := 1; ; page++ {
 		if page > maxPages {
 			return nil, fmt.Errorf("waiverforever search: gave up after %d pages", maxPages)
@@ -217,31 +241,27 @@ func (c *HTTPClient) ListApproved(ctx context.Context) ([]Waiver, error) {
 			return nil, fmt.Errorf("waiverforever search: decode page %d: %w", page, err)
 		}
 		total = sd.Total
-		received += len(sd.Waivers)
-		for _, ww := range sd.Waivers {
-			w := c.parse(ww)
-			// The filter is in the request; this guards against a server
-			// that ignores it.
-			if w.Status != StatusApproved || seen[w.ID] {
-				continue
-			}
-			seen[w.ID] = true
-			out = append(out, w)
-		}
+		out = append(out, sd.Waivers...)
 		c.debug("waiverforever search page", "page", page, "received", len(sd.Waivers), "total", sd.Total)
-		if len(sd.Waivers) == 0 || received >= total {
+		if len(sd.Waivers) == 0 || len(out) >= total {
 			break
 		}
 	}
-	if received < total {
-		return nil, fmt.Errorf("waiverforever search: truncated result: received %d waivers but total is %d", received, total)
+	if len(out) < total {
+		return nil, fmt.Errorf("waiverforever search: truncated result: received %d waivers but total is %d", len(out), total)
 	}
-	c.debug("waiverforever waivers listed", "received", received, "approved", len(out))
 	return out, nil
 }
 
-// Ping checks the key (auth/userInfo) and the template's field titles
-// (getSampleWaiver). A renamed field would otherwise silently match nothing.
+// Ping checks the key (auth/userInfo) and that the template's waivers have a
+// field with every title doorman reads: a renamed field would otherwise
+// silently match nothing. It checks the fields across the newest approved
+// waivers by signing date, which is what sync passes actually read (one
+// signer may leave an optional field out, so it's their union; search's own
+// order isn't documented, so it pulls them all and sorts), and falls back to the
+// template's sample waiver (getSampleWaiver) only when there are no approved
+// waivers yet: the sample's shape has been seen to differ from a signed
+// waiver's.
 func (c *HTTPClient) Ping(ctx context.Context) (string, error) {
 	raw, err := c.do(ctx, "userInfo", http.MethodGet, "/openapi/v1/auth/userInfo", nil)
 	if err != nil {
@@ -256,38 +276,150 @@ func (c *HTTPClient) Ping(ctx context.Context) (string, error) {
 	}
 	_ = json.Unmarshal(data, &user)
 
-	raw, err = c.do(ctx, "getSampleWaiver", http.MethodGet,
-		"/openapi/v1/template/"+url.PathEscape(c.templateID)+"/getSampleWaiver", nil)
+	w, source, err := c.recentOrSample(ctx)
 	if err != nil {
 		return "", err
 	}
-	data, err = unwrap("getSampleWaiver", raw)
-	if err != nil {
-		return "", err
+	if missing := missingTitles(w, c.fields.required()); len(missing) > 0 {
+		return "", fmt.Errorf("the %s for template %s have no field titled %s%s; their fields are titled %s "+
+			"(set WAIVERFOREVER_FIELD_* to match)", source, c.templateID, quoteJoin(missing),
+			closestHints(missing, w), fieldTitles(w))
 	}
-	var sample wireWaiver
-	if err := json.Unmarshal(data, &sample); err != nil {
-		return "", fmt.Errorf("waiverforever getSampleWaiver: decode: %w", err)
+	detail := fmt.Sprintf("the %s for template %s have every field doorman needs", source, c.templateID)
+	for _, opt := range []struct{ title, feature, env string }{
+		{c.fields.PIN, "door PINs from waivers", "WAIVERFOREVER_FIELD_PIN"},
+		{c.fields.Address, "family suggestions from addresses", "WAIVERFOREVER_FIELD_ADDRESS"},
+	} {
+		if missing := missingTitles(w, []string{opt.title}); len(missing) > 0 {
+			detail += fmt.Sprintf("; no field titled %q%s, so %s won't work (set %s if it's titled differently)",
+				opt.title, closestHints(missing, w), opt.feature, opt.env)
+		}
 	}
-	if missing := c.missingTitles(sample); len(missing) > 0 {
-		return "", fmt.Errorf("template %s has no field titled %s (set WAIVERFOREVER_FIELD_* to match the template)",
-			c.templateID, quoteJoin(missing))
-	}
-	detail := fmt.Sprintf("template %s has every field doorman reads", c.templateID)
 	if user.Username != "" {
 		detail = "account " + user.Username + "; " + detail
 	}
 	return detail, nil
 }
 
+// pingRecent is how many of the newest approved waivers Ping reads the
+// fields of.
+const pingRecent = 20
+
+// recentOrSample returns the fields of the newest approved waivers, merged
+// into one wireWaiver (each title once), or the template's sample waiver
+// when there are none, and which it was.
+func (c *HTTPClient) recentOrSample(ctx context.Context) (wireWaiver, string, error) {
+	all, err := c.searchAll(ctx)
+	if err != nil {
+		return wireWaiver{}, "", err
+	}
+	signed := make([]time.Time, len(all))
+	for i := range all {
+		signed[i] = c.parse(all[i]).SignedAt
+	}
+	idx := make([]int, len(all))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return signed[idx[a]].After(signed[idx[b]]) })
+	if len(idx) > pingRecent {
+		idx = idx[:pingRecent]
+	}
+	if len(idx) > 0 {
+		var merged wireWaiver
+		seen := map[string]bool{}
+		for _, k := range idx {
+			w := all[k]
+			for _, f := range w.Data {
+				if t := normTitle(f.Title); t != "" && !seen[t] {
+					seen[t] = true
+					merged.Data = append(merged.Data, f)
+				}
+			}
+		}
+		return merged, fmt.Sprintf("%d most recently signed approved waivers", len(idx)), nil
+	}
+
+	raw, err := c.do(ctx, "getSampleWaiver", http.MethodGet,
+		"/openapi/v1/template/"+url.PathEscape(c.templateID)+"/getSampleWaiver", nil)
+	if err != nil {
+		return wireWaiver{}, "", err
+	}
+	data, err := unwrap("getSampleWaiver", raw)
+	if err != nil {
+		return wireWaiver{}, "", err
+	}
+	var sample wireWaiver
+	if err := json.Unmarshal(data, &sample); err != nil {
+		return wireWaiver{}, "", fmt.Errorf("waiverforever getSampleWaiver: decode: %w", err)
+	}
+	return sample, "sample waiver", nil
+}
+
+// fieldTitles lists a waiver's field titles for an error message: template
+// labels, never values. "none" when it has no fields at all.
+func fieldTitles(w wireWaiver) string {
+	var titles []string
+	for _, f := range w.Data {
+		if t := strings.TrimSpace(f.Title); t != "" {
+			titles = append(titles, t)
+		}
+	}
+	if len(titles) == 0 {
+		return "(none: no fields could be read)"
+	}
+	return quoteJoin(titles)
+}
+
+// closestHints names, for each missing title, the found title sharing the
+// most words with it (words of four letters or more, plus "pin" and "dob"),
+// as ` (closest: "Door PIN number" for "PIN number for door")`. A single
+// shared word is too weak to suggest. "" when nothing is close.
+func closestHints(missing []string, w wireWaiver) string {
+	words := func(s string) map[string]bool {
+		out := map[string]bool{}
+		for _, f := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}) {
+			if len(f) >= 4 || f == "pin" || f == "dob" {
+				out[f] = true
+			}
+		}
+		return out
+	}
+	var hints []string
+	for _, m := range missing {
+		want := words(m)
+		best, bestScore := "", 0
+		for _, f := range w.Data {
+			score := 0
+			for wd := range words(f.Title) {
+				if want[wd] {
+					score++
+				}
+			}
+			if score >= 2 && score > bestScore {
+				best, bestScore = strings.TrimSpace(f.Title), score
+			}
+		}
+		if best != "" {
+			hints = append(hints, fmt.Sprintf("%q for %q", best, m))
+		}
+	}
+	if len(hints) == 0 {
+		return ""
+	}
+	return " (closest: " + strings.Join(hints, "; ") + ")"
+}
+
 // missingTitles reports which configured titles the waiver has no field for.
-func (c *HTTPClient) missingTitles(w wireWaiver) []string {
+func missingTitles(w wireWaiver, titles []string) []string {
 	have := map[string]bool{}
 	for _, f := range w.Data {
 		have[normTitle(f.Title)] = true
 	}
 	var missing []string
-	for _, t := range c.fields.titles() {
+	for _, t := range titles {
 		if !have[normTitle(t)] {
 			missing = append(missing, t)
 		}

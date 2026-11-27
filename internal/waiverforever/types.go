@@ -5,6 +5,7 @@ package waiverforever
 
 import (
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -119,11 +120,68 @@ type wireField struct {
 	State      string     `json:"state"`
 	Zipcode    flexString `json:"zipcode"`
 	// container_field: one list of fields per entry (per minor)
-	ResultList [][]wireField `json:"result_list"`
+	ResultList resultList `json:"result_list"`
+}
+
+// resultList is a container field's entries. Signed waivers send a list of
+// entries, each a list of fields, as the docs show. Other shapes have been
+// seen too (the template's sample waiver sends an object), so it also
+// accepts a flat list of fields (one entry), an object of entries keyed by
+// index, or a single field object, and reads anything else as no entries
+// rather than failing the whole response: a minors section doorman can't
+// read must never stop it reading the waiver itself.
+type resultList [][]wireField
+
+func (r *resultList) UnmarshalJSON(b []byte) error {
+	*r = nil
+	var groups [][]wireField
+	if json.Unmarshal(b, &groups) == nil {
+		*r = groups
+		return nil
+	}
+	var flat []wireField
+	if json.Unmarshal(b, &flat) == nil {
+		if len(flat) > 0 {
+			*r = [][]wireField{flat}
+		}
+		return nil
+	}
+	var keyed map[string]json.RawMessage
+	if json.Unmarshal(b, &keyed) != nil {
+		return nil
+	}
+	// A single field object ({"title": …, "type": …}).
+	if _, ok := keyed["type"]; ok {
+		var f wireField
+		if json.Unmarshal(b, &f) == nil {
+			*r = [][]wireField{{f}}
+		}
+		return nil
+	}
+	// Entries keyed by index ({"0": [...], "1": [...]}), in key order.
+	keys := make([]string, 0, len(keyed))
+	for k := range keyed {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, ea := strconv.Atoi(keys[i])
+		c, ec := strconv.Atoi(keys[j])
+		if ea == nil && ec == nil {
+			return a < c
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		var entry resultList
+		if json.Unmarshal(keyed[k], &entry) == nil {
+			*r = append(*r, entry...)
+		}
+	}
+	return nil
 }
 
 // flexString accepts a JSON string or number (ids and date parts are
-// documented as one and shown as the other).
+// documented as one and shown as the other); any other value reads as "".
 type flexString string
 
 func (f *flexString) UnmarshalJSON(b []byte) error {
@@ -137,10 +195,13 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	var n json.Number
-	if err := json.Unmarshal(b, &n); err != nil {
-		return err
+	if json.Unmarshal(b, &n) == nil {
+		*f = flexString(n.String())
+		return nil
 	}
-	*f = flexString(n.String())
+	// Anything else (an object, a list, a bool) reads as empty rather than
+	// failing the whole response.
+	*f = ""
 	return nil
 }
 

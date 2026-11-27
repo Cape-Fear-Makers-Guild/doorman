@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,16 +183,53 @@ func TestPing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(detail, "waivers@example.org") {
+	// Bob's waiver has no Address field but Alice's does: the titles are
+	// checked across the page, so one signer's blank doesn't fail it.
+	if !strings.Contains(detail, "waivers@example.org") || !strings.Contains(detail, "3 most recently signed approved waivers") {
 		t.Errorf("detail = %q", detail)
 	}
 
-	// A renamed field is reported by its configured title.
+	// A missing optional field (the PIN) is a note on a passing check.
 	c.fields.PIN = "Door PIN"
-	if _, err := c.Ping(context.Background()); err == nil || !strings.Contains(err.Error(), `"Door PIN"`) {
-		t.Errorf("err = %v, want the missing title named", err)
+	detail, err = c.Ping(context.Background())
+	if err != nil || !strings.Contains(detail, `no field titled "Door PIN"`) || !strings.Contains(detail, "so door PINs from waivers won't work") || strings.Contains(detail, "addresses") {
+		t.Errorf("missing PIN: detail = %q, err = %v, want a passing check with a note", detail, err)
+	}
+
+	// A missing required field fails, naming it and listing what was found.
+	c.fields.DOB = "Birthday"
+	_, err = c.Ping(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `no field titled "Birthday";`) ||
+		!strings.Contains(err.Error(), `"Select a six-digit numeric PIN number for door access"`) {
+		t.Errorf("err = %v, want the missing title named and the found ones listed", err)
 	}
 }
+
+func TestPingUnreadableSample(t *testing.T) {
+	// No approved waivers, and a sample whose fields sit somewhere doorman
+	// doesn't look: the error says no fields could be read.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "userInfo"):
+			w.Write([]byte(`{"result":true,"msg":"","data":{"username":"u"}}`))
+		case strings.HasSuffix(r.URL.Path, "/search"):
+			w.Write([]byte(emptySearch))
+		default:
+			w.Write([]byte(`{"waiver":{"data":[{"title":"Name","type":"name_field"}]}}`))
+		}
+	}))
+	defer srv.Close()
+	c := New("k", "t", Fields{})
+	c.baseURL = srv.URL
+	_, err := c.Ping(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "sample waiver") || !strings.Contains(err.Error(), "no fields could be read") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// emptySearch is a search result with no waivers: Ping then falls back to
+// the template's sample waiver.
+const emptySearch = `{"result":true,"msg":"success","data":{"page":1,"per_page":20,"total":0,"waivers":[]}}`
 
 func TestPingWrappedSample(t *testing.T) {
 	// The docs show getSampleWaiver both bare and wrapped; accept both.
@@ -202,6 +241,10 @@ func TestPingWrappedSample(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "getSampleWaiver") {
 			w.Write([]byte(`{"result":true,"msg":"success","data":` + string(b) + `}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/search") {
+			w.Write([]byte(emptySearch))
 			return
 		}
 		api.ServeHTTP(w, r)
@@ -274,5 +317,123 @@ func TestParseDateLayouts(t *testing.T) {
 		if got.OK != ok {
 			t.Errorf("parseDate(%q).OK = %v, want %v", in, got.OK, ok)
 		}
+	}
+}
+
+func TestResultListShapes(t *testing.T) {
+	kid := `{"type":"name_field","title":"Name","first_name":"Kid","last_name":"Fox"}`
+	for _, tc := range []struct {
+		name, json string
+		minors     int
+	}{
+		{"list of entries (documented)", `[[` + kid + `],[` + kid + `]]`, 2},
+		{"flat list: one entry", `[` + kid + `]`, 1},
+		{"single field object", kid, 1},
+		{"entries keyed by index", `{"1":[` + kid + `],"0":[` + kid + `]}`, 2},
+		{"empty object (template sample)", `{}`, 0},
+		{"null", `null`, 0},
+		{"something else entirely", `{"min":0,"max":5,"fields":"x"}`, 0},
+		{"a string", `"n/a"`, 0},
+	} {
+		raw := `{"id":"w","status":"approved","signed_at":1,"data":[{"title":"Minors","type":"container_field","result_list":` + tc.json + `}]}`
+		var ww wireWaiver
+		if err := json.Unmarshal([]byte(raw), &ww); err != nil {
+			t.Errorf("%s: decode failed: %v", tc.name, err)
+			continue
+		}
+		if got := New("k", "t", Fields{}).parse(ww).Minors; len(got) != tc.minors {
+			t.Errorf("%s: %d minors, want %d", tc.name, len(got), tc.minors)
+		}
+	}
+}
+
+func TestSampleWithOddShapesStillPings(t *testing.T) {
+	sample := `{"id":"sample","status":"approved","signed_at":0,"data":[
+		{"id":1,"title":"Name","type":"name_field","first_name":"","last_name":""},
+		{"id":2,"title":"DOB","type":"date_field","year":{},"month":null,"day":[]},
+		{"id":3,"title":"Email","type":"email_field","value":""},
+		{"id":4,"title":"Address","type":"address_field","zipcode":{}},
+		{"id":5,"title":"Select a six-digit numeric PIN number for door access","type":"short_answer_field","value":""},
+		{"id":6,"title":"Minors","type":"container_field","result_list":{}}]}`
+	api := &fakeAPI{t: t}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "getSampleWaiver") {
+			w.Write([]byte(sample))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/search") {
+			w.Write([]byte(emptySearch))
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	c := New("key-123", "tmpl-1", Fields{})
+	c.baseURL = srv.URL
+	if _, err := c.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPingNewestBySigningDate(t *testing.T) {
+	// The server lists oldest first, and the PIN question was added to the
+	// template later: 25 old waivers without it, then 3 new ones with it.
+	field := func(title string) string { return `{"title":"` + title + `","type":"short_answer_field","value":""}` }
+	base := field("Name") + "," + field("DOB") + "," + field("Email") + "," + field("Address")
+	var ws []string
+	for i := range 28 {
+		data := base
+		if i >= 25 {
+			data += "," + field("Select a six-digit numeric PIN number for door access")
+		}
+		ws = append(ws, fmt.Sprintf(`{"id":"w%d","status":"approved","signed_at":%d,"data":[%s]}`, i, 1700000000+i*86400, data))
+	}
+	page := func(n int) string {
+		lo, hi := (n-1)*10, min(n*10, len(ws))
+		if lo >= len(ws) {
+			return `{"result":true,"msg":"","data":{"page":` + strconv.Itoa(n) + `,"per_page":10,"total":28,"waivers":[]}}`
+		}
+		return `{"result":true,"msg":"","data":{"page":` + strconv.Itoa(n) + `,"per_page":10,"total":28,"waivers":[` +
+			strings.Join(ws[lo:hi], ",") + `]}}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "userInfo"):
+			w.Write([]byte(`{"result":true,"msg":"","data":{"username":"u"}}`))
+		case strings.HasSuffix(r.URL.Path, "/search"):
+			var req searchRequest
+			json.NewDecoder(r.Body).Decode(&req)
+			w.Write([]byte(page(req.Page)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := New("k", "t", Fields{})
+	c.baseURL = srv.URL
+	if _, err := c.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping = %v, want the newest waivers (which have the PIN field) to pass", err)
+	}
+
+	// A title that's close but not exact gets a hint.
+	c.fields.PIN = "Select a six-digit PIN for the door"
+	detail, err := c.Ping(context.Background())
+	if err != nil || !strings.Contains(detail, `closest: "Select a six-digit numeric PIN number for door access" for "Select a six-digit PIN for the door"`) {
+		t.Errorf("detail = %q, err = %v, want a closest-title hint", detail, err)
+	}
+}
+
+func TestClosestHintsNeedTwoWords(t *testing.T) {
+	w := wireWaiver{Data: []wireField{
+		{Title: "I understand that failure to follow them may result in loss of access."},
+		{Title: "Door access PIN"},
+	}}
+	if got := closestHints([]string{"Select a six-digit numeric PIN number for door access"}, w); got !=
+		` (closest: "Door access PIN" for "Select a six-digit numeric PIN number for door access")` {
+		t.Errorf("hint = %q", got)
+	}
+	w.Data = w.Data[:1] // only one shared word ("access"): no hint
+	if got := closestHints([]string{"Select a six-digit numeric PIN number for door access"}, w); got != "" {
+		t.Errorf("hint on one shared word = %q", got)
 	}
 }
