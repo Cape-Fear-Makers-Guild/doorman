@@ -369,3 +369,133 @@ func TestDiagnose_WaiverForever(t *testing.T) {
 		t.Fatalf("check = %+v", c)
 	}
 }
+
+func TestMatchWaivers_MinorNowAdultAndNoneVia(t *testing.T) {
+	rows := []*domain.Member{
+		{ID: "s", FirstName: "Sam", LastName: "Fox", PersonalEmail: "sam@x"},
+		{ID: "k", FirstName: "Kid", LastName: "Fox", SponsorID: "s"},
+		{ID: "m", FirstName: "Max", LastName: "Fox", SponsorID: "s"},
+		{ID: "z", FirstName: "Zed", LastName: "Q", PersonalEmail: "zed@x"},
+	}
+	waivers := []domain.Waiver{{ID: "ws", FirstName: "Sam", LastName: "Fox", Email: "sam@x", Age: domain.WaiverAgeAdult,
+		Minors: []domain.WaiverMinor{{Name: "Kid Fox"}, {Name: "Max Fox", Adult: true}}}}
+	got := matchWaivers(rows, func(r *domain.Member) []string { return memberEmails(nil, r.PersonalEmail, "") }, waivers)
+	if got["k"].MinorNowAdult || !got["m"].MinorNowAdult || !strings.Contains(got["m"].Via, "turned 18") {
+		t.Errorf("kid = %+v, max = %+v", got["k"], got["m"])
+	}
+	if got["z"].Via != "no waiver under zed@x" {
+		t.Errorf("zed via = %q", got["z"].Via)
+	}
+}
+
+func TestWaiverProblem(t *testing.T) {
+	active := func(managedBy string) *domain.Member {
+		return &domain.Member{ManagedBy: managedBy, Status: domain.StatusMemberActive}
+	}
+	suspended := &domain.Member{ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended}
+	none := waiverMatch{State: domain.WaiverStateNone}
+	for _, tc := range []struct {
+		name     string
+		m        waiverMatch
+		row      *domain.Member
+		entitled bool
+		want     string
+	}{
+		{"entitled, no waiver", none, active(domain.ManagedByWix), true, ProblemMissingWaiver},
+		{"role member, no waiver", none, active(domain.ManagedByUnifi), true, ProblemMissingWaiver},
+		{"manual member needs one too", none, active(domain.ManagedByManual), false, ProblemMissingWaiver},
+		{"unentitled active: a different problem", none, active(domain.ManagedByWix), false, ""},
+		{"suspended: not a to-do", none, suspended, true, ""},
+		{"underage", waiverMatch{State: domain.WaiverStateUnderage}, active(domain.ManagedByWix), true, ProblemUnderageWaiver},
+		{"minor now adult", waiverMatch{State: domain.WaiverStateMinor, MinorNowAdult: true}, active(domain.ManagedByFamily), true, ProblemMinorNowAdult},
+		{"minor", waiverMatch{State: domain.WaiverStateMinor}, active(domain.ManagedByFamily), true, ""},
+		{"valid", waiverMatch{State: domain.WaiverStateValid}, active(domain.ManagedByWix), true, ""},
+	} {
+		if got := waiverProblem(tc.m, tc.row, tc.entitled); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func hasProblem(st domain.MemberStatus, code string) bool {
+	for _, p := range st.Problems {
+		if p == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestReconcile_MissingWaiverProblem(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	wf.Waivers = []waiverforever.Waiver{{ID: "other", Email: "someone@else.com"}}
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if js := janeStatus(t, st); !hasProblem(js, ProblemMissingWaiver) {
+		t.Fatalf("jane = %+v, want missing_waiver", js)
+	}
+
+	// She signs: the problem clears on the next pass.
+	wf.Waivers = append(wf.Waivers, waiverforever.Waiver{ID: "w-jane", Email: "jane@login.com",
+		SignedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), DOB: waiverforever.Date{Year: 1990, Month: 1, Day: 1, OK: true}})
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if js := janeStatus(t, st); hasProblem(js, ProblemMissingWaiver) {
+		t.Fatalf("jane = %+v, want no waiver problem once signed", js)
+	}
+}
+
+func TestReconcile_StalePassRaisesNoNewWaiverProblems(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	jane := waiverforever.Waiver{ID: "w-jane", Email: "jane@login.com",
+		SignedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), DOB: waiverforever.Date{Year: 1990, Month: 1, Day: 1, OK: true}}
+	wf.Waivers = []waiverforever.Waiver{jane}
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Bob joins while WaiverForever is down: he has no waiver in the last
+	// good pull, but a stale pass doesn't flag him.
+	w := eng.wix.(*fakeWix)
+	w.Orders = append(w.Orders, domain.Order{ID: "o2", Status: domain.StatusActive, BuyerMemberID: "wix-2", PlanName: "Maker"})
+	w.Members["wix-2"] = wix.Member{ID: "wix-2", FirstName: "Bob", LastName: "Ray", LoginEmail: "bob@x.com"}
+	wf.Hook = func(string) error { return forbidden }
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	bob, err := st.GetByWixID(ctx, "wix-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := st.ListMemberStatus(ctx)
+	if hasProblem(all[bob.ID], ProblemMissingWaiver) {
+		t.Errorf("bob flagged on a stale pass: %+v", all[bob.ID])
+	}
+
+	// Back up: now he's flagged. Down again: he stays flagged.
+	wf.Hook = nil
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	all, _ = st.ListMemberStatus(ctx)
+	if !hasProblem(all[bob.ID], ProblemMissingWaiver) {
+		t.Errorf("bob not flagged after a good pull: %+v", all[bob.ID])
+	}
+	wf.Hook = func(string) error { return forbidden }
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	all, _ = st.ListMemberStatus(ctx)
+	if !hasProblem(all[bob.ID], ProblemMissingWaiver) {
+		t.Errorf("bob's problem dropped on a stale pass: %+v", all[bob.ID])
+	}
+	if hasProblem(janeStatus(t, st), ProblemMissingWaiver) {
+		t.Error("jane flagged")
+	}
+}

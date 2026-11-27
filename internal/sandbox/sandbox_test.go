@@ -533,9 +533,31 @@ func TestWaiversScenario_Matches(t *testing.T) {
 		"Rita Moss":    "none ",
 		"Uma Lin":      "none ",
 		"John Smith":   "none ",
+		"Nia Hart":     "none ",
+		"Ned Park":     "none ",
 	} {
 		if got[name] != want {
 			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+
+	// Problems: active members who need a waiver, never the suspended one.
+	problems := map[string][]string{}
+	for _, r := range rows {
+		for _, p := range statuses[r.ID].Problems {
+			if strings.Contains(p, "waiver") || p == "minor_now_adult" {
+				problems[p] = append(problems[p], r.FirstName+" "+r.LastName)
+			}
+		}
+	}
+	for code, want := range map[string]string{
+		"missing_waiver":  "Carol Petrov, Jo Grant, John Smith, Nia Hart, Rita Moss, Uma Lin",
+		"underage_waiver": "Dana Reyes, Evan Cole",
+		"minor_now_adult": "Max Fox",
+	} {
+		sort.Strings(problems[code])
+		if got := strings.Join(problems[code], ", "); got != want {
+			t.Errorf("%s = %s, want %s", code, got, want)
 		}
 	}
 

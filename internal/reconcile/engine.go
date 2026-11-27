@@ -627,12 +627,12 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	// nothing about whether stored ids are still on the controller.
 	unifiOK := err == nil
 	// Signed waivers: the new pull, or the last good one if it failed.
-	waiverSnap, waiversOK := e.pullWaivers(ctx, &sum)
+	waiverSnap, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
 	if !waiversOK {
 		waiverSnap.Waivers = nil
 	}
 	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
-		waiverInput{ok: waiversOK, waivers: waiverSnap.Waivers}, &sum)
+		waiverInput{ok: waiversOK, stale: waiversStale, waivers: waiverSnap.Waivers}, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left

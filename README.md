@@ -401,9 +401,9 @@ gone. It's read-only; filter it with `?q=` (name or email) and `?problems=1`.
 
 With `WAIVERFOREVER_API_KEY` and `WAIVERFOREVER_TEMPLATE_ID` set, each sync
 pass pulls every approved waiver for that WaiverForever template and matches
-it to a member. This is the first step of
-[the waiver plan](docs/plans/waivers.md): it only reports. Nothing in UniFi
-changes because of a waiver yet.
+it to a member. This is the start of
+[the waiver plan](docs/plans/waivers.md): so far it only reports. Nothing in
+UniFi changes because of a waiver yet.
 
 - **Matching.** A member's waiver is found by email: their Wix login email,
   then each Wix contact email in order, then the member row's personal email,
@@ -419,9 +419,20 @@ changes because of a waiver yet.
 - **Member page.** The **Waiver** row shows *signed*, *covered as a minor*,
   *not valid* (signed under 18, or no readable date of birth), or *no waiver*,
   with the signing date, the email it matched on, and the waiver id.
+- **Problems page.** Active members who need door access (entitled members,
+  family dependents, role members, and manual members) are listed under
+  **No signed waiver** when no waiver covers them, and under **Waiver not
+  valid** when their only waivers were signed under 18 or have no readable
+  date of birth. A minor on a parent's waiver who has since turned 18 is
+  listed under **Covered as a minor but has turned 18**. Suspended members
+  aren't listed. Each row says which emails were tried, or which waiver
+  matched. These can't be dismissed; a manual waiver link or an exemption
+  (coming next) is how one is cleared without a new waiver.
 - **Outages.** A failed pull, or one that returns fewer than half the waivers
   the last good pull held, is recorded as an error on the pass, and members
-  keep the last good pull's results.
+  keep the last good pull's results. Such a pass flags nobody new: members
+  keep the waiver problems they already had, and a member who joined during
+  the outage isn't listed until a good pull.
 - **What's stored.** The waiver's id, signing date, signer's name and email,
   the names of the minors listed on it, and whether it's valid. The PIN, date
   of birth, and address are read during the pass and never stored or logged.

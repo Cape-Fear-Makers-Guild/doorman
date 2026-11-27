@@ -36,6 +36,9 @@ templ (s *Server) ProblemsPage(v problemsView) {
 						if g.ShowStatus {
 							<th>Status</th>
 						}
+						if g.ShowDetail {
+							<th>Detail</th>
+						}
 					</tr>
 				</thead>
 				<tbody>
@@ -47,6 +50,9 @@ templ (s *Server) ProblemsPage(v problemsView) {
 								<td>
 									@badge(dependentStatusBadge(e.Status))
 								</td>
+							}
+							if g.ShowDetail {
+								<td class="muted">{ e.Detail }</td>
 							}
 						</tr>
 					}

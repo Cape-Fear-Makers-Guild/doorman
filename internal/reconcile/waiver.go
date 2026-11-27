@@ -34,10 +34,12 @@ const waiverShrinkFloor = 5
 // the stored copy with it. It returns the waivers this pass should match
 // against: the new pull, or the last good one when the pull failed or was
 // withheld. ok is false when there's nothing to match against at all
-// (waivers off, or never pulled successfully).
-func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, ok bool) {
+// (waivers off, or never pulled successfully). stale is true when the pull
+// failed or was withheld and snap is the last good pull: such a pass raises
+// no new waiver problems.
+func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, ok, stale bool) {
 	if e.waivers == nil {
-		return snap, false
+		return snap, false, false
 	}
 	prev, err := e.store.LoadWaivers(ctx)
 	if err != nil {
@@ -49,7 +51,7 @@ func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.Wai
 	if err != nil {
 		e.recordErr(sum, "waiverforever pull failed; using the last good pull", err,
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, !prev.PulledAt.IsZero()
+		return prev, !prev.PulledAt.IsZero(), true
 	}
 	now := e.opt.Now()
 	next := domain.WaiverSnapshot{PulledAt: now, Waivers: make([]domain.Waiver, 0, len(pulled))}
@@ -60,14 +62,14 @@ func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.Wai
 		e.recordErr(sum, "waiverforever pull withheld; using the last good pull",
 			fmt.Errorf("pulled %d approved waivers, fewer than half the %d stored", n, was),
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, true
+		return prev, true, true
 	}
 	if err := e.store.SaveWaivers(ctx, next); err != nil {
 		e.recordErr(sum, "save waivers failed", err)
 	}
 	e.log.Debug("waivers pulled", "approved", len(next.Waivers), "previous", len(prev.Waivers),
 		"by_age", countBy(next.Waivers, func(w domain.Waiver) string { return w.Age }))
-	return next, true
+	return next, true, false
 }
 
 func fmtPulled(t time.Time) string {
@@ -107,6 +109,9 @@ type waiverMatch struct {
 	State  string // domain.WaiverState*
 	Waiver *domain.Waiver
 	Via    string
+	// MinorNowAdult is set for WaiverStateMinor when the minor has turned 18
+	// since the waiver listing them was signed.
+	MinorNowAdult bool
 }
 
 // matchWaivers decides each member's waiver standing. emailsFor gives a
@@ -213,22 +218,30 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 		}
 		var best *domain.Waiver
 		var signer *domain.Member
+		var nowAdult bool
 		for _, adult := range families[row.SponsorID] {
 			if adult.ID == row.ID {
 				continue
 			}
 			for _, w := range own[adult.ID] {
-				if w.Age != domain.WaiverAgeAdult || !listsMinor(w, row) {
+				if w.Age != domain.WaiverAgeAdult {
+					continue
+				}
+				listed, grown := listsMinor(w, row)
+				if !listed {
 					continue
 				}
 				if best == nil || w.SignedAt.After(best.SignedAt) {
-					best, signer = w, adult
+					best, signer, nowAdult = w, adult, grown
 				}
 			}
 		}
 		if best != nil {
-			out[row.ID] = waiverMatch{State: domain.WaiverStateMinor, Waiver: best,
-				Via: "listed as a minor on " + strings.TrimSpace(signer.FirstName+" "+signer.LastName) + "'s waiver"}
+			via := "listed as a minor on " + strings.TrimSpace(signer.FirstName+" "+signer.LastName) + "'s waiver"
+			if nowAdult {
+				via += "; has turned 18 since"
+			}
+			out[row.ID] = waiverMatch{State: domain.WaiverStateMinor, Waiver: best, Via: via, MinorNowAdult: nowAdult}
 		}
 	}
 
@@ -246,19 +259,49 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 			out[row.ID] = waiverMatch{State: domain.WaiverStateUnderage, Waiver: w, Via: via}
 			continue
 		}
-		out[row.ID] = waiverMatch{State: domain.WaiverStateNone}
+		via := "no email on file"
+		if emails := emailsFor(row); len(emails) > 0 {
+			via = "no waiver under " + strings.Join(emails, ", ")
+		}
+		out[row.ID] = waiverMatch{State: domain.WaiverStateNone, Via: via}
 	}
 	return out
 }
 
-// listsMinor reports whether w lists row by name in its minors section.
-func listsMinor(w *domain.Waiver, row *domain.Member) bool {
+// listsMinor reports whether w lists row by name in its minors section, and
+// whether that minor has turned 18 since (as of the pull).
+func listsMinor(w *domain.Waiver, row *domain.Member) (listed, nowAdult bool) {
 	for _, m := range w.Minors {
 		if sameName(m.Name, row.FirstName+" "+row.LastName) {
-			return true
+			return true, m.Adult
 		}
 	}
-	return false
+	return false, false
+}
+
+// Waiver problem codes (member_status.problems).
+const (
+	ProblemMissingWaiver  = "missing_waiver"
+	ProblemUnderageWaiver = "underage_waiver"
+	ProblemMinorNowAdult  = "minor_now_adult"
+)
+
+// waiverProblem is the problem a member's waiver match raises, or "". Only
+// active members who need door access are checked: entitled ones, and
+// manual members (who have door access with no entitlement to resolve).
+func waiverProblem(m waiverMatch, row *domain.Member, entitled bool) string {
+	if row.Status != domain.StatusMemberActive || (!entitled && row.ManagedBy != domain.ManagedByManual) {
+		return ""
+	}
+	switch {
+	case m.State == domain.WaiverStateNone:
+		return ProblemMissingWaiver
+	case m.State == domain.WaiverStateUnderage:
+		return ProblemUnderageWaiver
+	case m.State == domain.WaiverStateMinor && m.MinorNowAdult:
+		return ProblemMinorNowAdult
+	}
+	return ""
 }
 
 // sameName compares two names after normalizing (normName).

@@ -83,3 +83,20 @@ func TestMembersPage_WaiverColumn(t *testing.T) {
 		t.Errorf("empty search row = %s", rows)
 	}
 }
+
+func TestProblemsPage_WaiverGroups(t *testing.T) {
+	ts, st := newTestServer(t)
+	m := seedManualMember(t, st, domain.StatusMemberActive)
+	if err := st.SaveSnapshot(context.Background(), []domain.MemberStatus{{
+		MemberID: m.ID, WaiverState: domain.WaiverStateNone, WaiverVia: "no waiver under jane@personal.com",
+		Problems: []string{"missing_waiver"},
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, body := getBody(t, ts.URL, "/problems")
+	for _, want := range []string{"No signed waiver (1)", "<th>Detail</th>", "no waiver under jane@personal.com"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("problems page lacks %q", want)
+		}
+	}
+}

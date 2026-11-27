@@ -196,9 +196,11 @@ roles are unaffected: only the UniFi user changes.
 | `minor_now_adult` | People covered only as a minor on a parent's waiver who have since turned 18 (needs a DOB in the minors section) | None. A to-do for us. |
 | `waiver_pin_unusable` | Adults with no UniFi PIN whose waiver PIN has letters, is longer than six digits, or was rejected by UniFi | None. They're covered, they just need a PIN set another way. |
 
-All four use the existing dismiss mechanism. Dismissing a `missing_waiver` hides it from
-the page but doesn't stop the deactivation. Excusing someone takes an exemption or a
-manual waiver link.
+These can't be dismissed: the existing dismiss mechanism covers only unmatched entries, not
+member problems, and the real fixes (a manual waiver link or an exemption, in step 3)
+clear the problem properly. Only active members are flagged: a suspended member with no
+waiver isn't a to-do until they come back. Manual members need a waiver like everyone
+else, since they have door access.
 
 ### When WaiverForever is down or looks wrong
 
@@ -306,6 +308,9 @@ page, and flip `WAIVER_PIN_SYNC` and `WAIVER_ENFORCE`.
 | Storing addresses | Don't. Fuzzy-match in memory each pass and store only the resulting suggestions (ids and a score). |
 | Backfilling PINs for existing no-PIN users | Yes, when they have a signed waiver with a usable PIN. |
 | Waiver expiry | Waivers don't expire. |
+| Manual members (2026-11-27) | Need a waiver too: they have door access, even though `Resolve` doesn't cover them. |
+| Dismissing waiver problems (2026-11-27) | Not offered. Manual links and exemptions (step 3) are the way to clear one. |
+| Suspended members (2026-11-27) | Not flagged. Only active members appear on the Problems page. |
 
 ## To verify before building
 

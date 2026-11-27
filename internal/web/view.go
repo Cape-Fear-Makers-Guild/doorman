@@ -76,6 +76,15 @@ var problemLabelText = map[string]string{
 	"orphan_account_suspended": "Orphan suspended Google account",
 	"wix_canceled_unlinked":    "Canceled Wix member, not linked",
 	"sponsor_missing":          "Family sponsor missing or no longer Wix-managed",
+	"missing_waiver":           "No signed waiver",
+	"underage_waiver":          "Waiver not valid (signed under 18, or no readable date of birth)",
+	"minor_now_adult":          "Covered as a minor but has turned 18",
+}
+
+// waiverProblemCodes are the problems whose Problems-page group shows how the
+// member's waiver matched (MemberStatus.WaiverVia).
+var waiverProblemCodes = map[string]bool{
+	"missing_waiver": true, "underage_waiver": true, "minor_now_adult": true,
 }
 
 // memberFormView is the "add/edit manual member" form's state: the current

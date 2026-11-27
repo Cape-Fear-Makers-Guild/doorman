@@ -1,5 +1,5 @@
 {
-  "description": "Signed waivers from a fake WaiverForever (docs/plans/waivers.md, first step: matching only, nothing changes in UniFi). Run a pass, then open each member's page and read the Waiver row. Alice matches on her Wix login email and Bob only on a Wix contact email. Carol has no waiver. Dana signed at 17 and Evan's date of birth is unreadable, so neither waiver is valid. Sam and Pat Fox share an email and each signed their own waiver: the name decides whose is whose. Kid and Max Fox are minors on Sam's waiver (Max turned 18 last month). Jo Grant's other parent signed but Jo didn't. Oscar is a role member who signed with his UniFi email, and Rita is one who didn't. Uma's waiver was revoked. 'Jon Smith' signed a waiver that matches no one (member John Smith has none). On /sandbox, set WaiverForever to 'returns one waiver' or '500 on every call' and run a pass: the pass reports the error and members keep the last good pull.",
+  "description": "Signed waivers from a fake WaiverForever (docs/plans/waivers.md; nothing changes in UniFi because of a waiver yet). Run a pass, then open the Problems page: 'No signed waiver' lists the active members who need one (Carol, Jo, Rita, Uma, John, and Nia, a manual member), 'Waiver not valid' lists Dana and Evan, and 'Covered as a minor but has turned 18' lists Max. Ned is suspended, so he isn't listed. The Members page's Waiver column and each member's Waiver row say how they matched. Alice matches on her Wix login email and Bob only on a Wix contact email. Carol has no waiver. Dana signed at 17 and Evan's date of birth is unreadable, so neither waiver is valid. Sam and Pat Fox share an email and each signed their own waiver: the name decides whose is whose. Kid and Max Fox are minors on Sam's waiver (Max turned 18 last month). Jo Grant's other parent signed but Jo didn't. Oscar is a role member who signed with his UniFi email, and Rita is one who didn't. Uma's waiver was revoked. 'Jon Smith' signed a waiver that matches no one (member John Smith has none). On /sandbox, set WaiverForever to 'returns one waiver' or '500 on every call', add a sign-up, and run a pass: the pass reports the error, members keep the last good pull, and the new member isn't flagged until a good pull.",
   "unifi": {
     "groups": [
       {"name": "Wired Wizards Mentor", "role": true}
@@ -51,6 +51,12 @@
 
     {"first": "John", "last": "Smith", "email": "john.smith@example.com",
      "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Nia", "last": "Hart", "email": "nia.hart@example.com",
+     "unifi": {}, "member": {}},
+    {"first": "Ned", "last": "Park", "email": "ned.park@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -60}, "google": {"suspended": true},
+     "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
+
     {"key": "jon-smith-waiver", "first": "Jon", "last": "Smith", "email": "jsmith1987@example.com",
      "waiver": {}}
   ]

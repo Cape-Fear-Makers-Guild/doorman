@@ -685,6 +685,7 @@ func (s *Server) handleLinkApplyBulk(w http.ResponseWriter, r *http.Request) {
 type memberProblemEntry struct {
 	ID, Name, Email string
 	Status          string // members.status (active/suspended); shown only when the group's ShowStatus is set
+	Detail          string // shown only when the group's ShowDetail is set
 }
 
 type problemGroup struct {
@@ -697,6 +698,9 @@ type problemGroup struct {
 	// ShowStatus adds an active/suspended column. Set for stale_unifi_id,
 	// where it decides what clearing the id does next.
 	ShowStatus bool
+	// ShowDetail adds a Detail column. Set for the waiver problems, where it
+	// says how the waiver matched or which emails were tried.
+	ShowDetail bool
 }
 
 type unmatchedGroup struct {
@@ -786,15 +790,23 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 			if _, seen := byCode[code]; !seen {
 				codeOrder = append(codeOrder, code)
 			}
-			byCode[code] = append(byCode[code], memberProblemEntry{
+			e := memberProblemEntry{
 				ID: m.ID, Name: m.FirstName + " " + m.LastName, Email: displayEmail(m), Status: m.Status,
-			})
+			}
+			if waiverProblemCodes[code] {
+				e.Detail = st.WaiverVia
+				if st.WaiverID != "" {
+					e.Detail += " (waiver " + st.WaiverID + ")"
+				}
+			}
+			byCode[code] = append(byCode[code], e)
 		}
 	}
 	sort.Strings(codeOrder)
 	memberGroups := make([]problemGroup, 0, len(codeOrder))
 	for _, code := range codeOrder {
-		g := problemGroup{Code: code, Label: problemLabelText[code], Entries: byCode[code], ShowStatus: code == "stale_unifi_id"}
+		g := problemGroup{Code: code, Label: problemLabelText[code], Entries: byCode[code],
+			ShowStatus: code == "stale_unifi_id", ShowDetail: waiverProblemCodes[code]}
 		if code == "stale_unifi_id" && s.reconciler != nil {
 			g.ClearConfirm = clearAllStaleUnifiConfirm(staleUnifi)
 		}

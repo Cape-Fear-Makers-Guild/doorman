@@ -25,7 +25,11 @@ type nameFix struct {
 // waiverInput is the waivers a pass matches against. ok is false when
 // waivers are off or have never been pulled, so no member gets a state.
 type waiverInput struct {
-	ok      bool
+	ok bool
+	// stale is set when this pass's pull failed or was withheld and waivers
+	// is the last good pull: members keep the waiver problems they already
+	// had, and nobody gains a new one on old data.
+	stale   bool
 	waivers []domain.Waiver
 }
 
@@ -145,6 +149,23 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			return memberEmails(byWixID[row.WixMemberID].Emails, row.PersonalEmail, unifiEmail)
 		}, waivers.waivers)
 		e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches))
+	}
+	// On a stale pass a waiver problem is kept only where last pass had it.
+	var hadWaiverProblem map[string]map[string]bool
+	if waivers.ok && waivers.stale {
+		prev, err := e.store.ListMemberStatus(ctx)
+		if err != nil {
+			e.recordErr(sum, "snapshot: list previous member status failed", err)
+		}
+		hadWaiverProblem = make(map[string]map[string]bool, len(prev))
+		for id, st := range prev {
+			for _, p := range st.Problems {
+				if hadWaiverProblem[id] == nil {
+					hadWaiverProblem[id] = map[string]bool{}
+				}
+				hadWaiverProblem[id][p] = true
+			}
+		}
 	}
 
 	look := LookupIn(byID)
@@ -291,6 +312,13 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			}
 		} else if row.Status == domain.StatusMemberActive {
 			problems = append(problems, "missing_unifi_account")
+		}
+
+		if m, ok := waiverMatches[row.ID]; ok {
+			if p := waiverProblem(m, row, st.WixEntitled); p != "" &&
+				(!waivers.stale || hadWaiverProblem[row.ID][p]) {
+				problems = append(problems, p)
+			}
 		}
 
 		st.Problems = problems
