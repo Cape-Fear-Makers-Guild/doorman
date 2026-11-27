@@ -629,6 +629,52 @@ func unifiBadge(v memberView) (class, text string) {
 	return "ok", "active"
 }
 
+// waiverBadge returns the (class, text) pill for a member's waiver state
+// (domain.WaiverState*).
+func waiverBadge(state string) (class, text string) {
+	switch state {
+	case domain.WaiverStateValid:
+		return "ok", "signed"
+	case domain.WaiverStateMinor:
+		return "ok", "covered as a minor"
+	case domain.WaiverStateUnderage:
+		return "bad", "not valid"
+	default:
+		return "warn", "no waiver"
+	}
+}
+
+// waiverListBadge is waiverBadge for the members list, where a member with
+// no waiver state yet (added since the last pass) shows as unknown rather
+// than as missing a waiver.
+func waiverListBadge(state string) (class, text string) {
+	if state == "" {
+		return "muted", "unknown"
+	}
+	return waiverBadge(state)
+}
+
+// anyWaiverState reports whether any member has a waiver state, i.e.
+// waivers are on and have been pulled: the members list shows its Waiver
+// column only then.
+func anyWaiverState(views []memberView) bool {
+	for _, v := range views {
+		if v.Status.WaiverState != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// memberColumns is the members table's column count, for the empty row's
+// colspan.
+func memberColumns(showWaivers bool) string {
+	if showWaivers {
+		return "8"
+	}
+	return "7"
+}
+
 // dependentStatusBadge returns the (class, text) pill for a family
 // dependent's own Status on the sponsor's Dependents list (member.templ).
 // Unlike wixBadge/googleBadge/unifiBadge this reads the plain Member.Status

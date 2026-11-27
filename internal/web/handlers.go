@@ -175,7 +175,7 @@ func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.render(w, r, s.MembersPage(views, s.reconciler != nil))
+	s.render(w, r, s.MembersPage(views, s.reconciler != nil, anyWaiverState(views)))
 }
 
 // handleMemberRows serves the live-search fragment: the members page's search
@@ -187,18 +187,25 @@ func (s *Server) handleMemberRows(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// Decided from every member, not the matches, so the search never drops
+	// the column from a table that has it.
+	showWaivers := anyWaiverState(views)
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	if q != "" {
 		filtered := views[:0:0]
 		for _, v := range views {
 			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Member.PersonalEmail + " " + planCell(v))
+			if showWaivers {
+				_, text := waiverBadge(v.Status.WaiverState)
+				haystack += " " + text
+			}
 			if strings.Contains(haystack, q) {
 				filtered = append(filtered, v)
 			}
 		}
 		views = filtered
 	}
-	s.render(w, r, MemberRows(views, "no members match"))
+	s.render(w, r, MemberRows(views, "no members match", showWaivers))
 }
 
 func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {

@@ -13,6 +13,7 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/fakes"
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	"github.com/google/uuid"
 	admin "google.golang.org/api/admin/directory/v1"
@@ -28,6 +29,7 @@ type state struct {
 	groups      []fakes.Group
 	policies    map[string]string
 	members     []domain.Member
+	waivers     []waiverforever.Waiver
 }
 
 // expand turns a scenario into state, resolving relative dates against now
@@ -167,7 +169,8 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 			if plan == "" {
 				plan = "Maker Membership"
 			}
-			st.wixMembers[wixID] = wix.Member{ID: wixID, FirstName: p.First, LastName: p.Last, LoginEmail: email}
+			st.wixMembers[wixID] = wix.Member{ID: wixID, FirstName: p.First, LastName: p.Last, LoginEmail: email,
+				Contacts: append([]string(nil), w.Contacts...)}
 			status := strings.ToUpper(w.Status)
 			if status == "" {
 				status = string(domain.StatusActive)
@@ -212,6 +215,13 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 			if err := joinGroups(who, unifiID, u.Groups); err != nil {
 				return nil, err
 			}
+		}
+		if wv := p.Waiver; wv != nil {
+			w, err := scenarioWaiver(key, p, email, *wv, now)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", who, err)
+			}
+			st.waivers = append(st.waivers, w)
 		}
 		if mb := p.Member; mb != nil {
 			managed := mb.ManagedBy
@@ -271,6 +281,61 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 		}
 	}
 	return st, nil
+}
+
+// scenarioWaiver builds a person's waiver, dating it relative to now.
+func scenarioWaiver(key string, p Person, email string, wv PersonWaiver, now time.Time) (waiverforever.Waiver, error) {
+	status := strings.ToLower(wv.Status)
+	switch status {
+	case "":
+		status = waiverforever.StatusApproved
+	case waiverforever.StatusApproved, waiverforever.StatusPending, waiverforever.StatusRevoked:
+	default:
+		return waiverforever.Waiver{}, fmt.Errorf("waiver status %q: want approved, pending, or revoked", wv.Status)
+	}
+	daysAgo, age := 30, 30
+	if wv.SignedDaysAgo != nil {
+		daysAgo = *wv.SignedDaysAgo
+	}
+	if wv.Age != nil {
+		age = *wv.Age
+	}
+	signed := now.AddDate(0, 0, -daysAgo)
+	w := waiverforever.Waiver{
+		ID: "waiver-" + key, TrackingID: "trk-" + key, Status: status,
+		First: p.First, Last: p.Last, Email: email, PIN: wv.PIN,
+		Address: waiverforever.Address{Line1: wv.Address},
+	}
+	if status == waiverforever.StatusApproved {
+		w.SignedAt = signed
+	}
+	if wv.First != "" {
+		w.First = wv.First
+	}
+	if wv.Last != "" {
+		w.Last = wv.Last
+	}
+	if wv.Email != "" {
+		w.Email = wv.Email
+	}
+	switch wv.DOB {
+	case "":
+		// Born a month before their birthday so the age is exact on the day
+		// of signing: `age` years and about 30 days old.
+		w.DOB = dateOf(signed.AddDate(-age, -1, 0))
+	case "unreadable":
+	default:
+		return waiverforever.Waiver{}, fmt.Errorf("waiver dob %q: want \"\" or \"unreadable\"", wv.DOB)
+	}
+	for _, m := range wv.Minors {
+		w.Minors = append(w.Minors, waiverforever.Minor{First: m.First, Last: m.Last,
+			DOB: dateOf(now.AddDate(-m.Age, -1, 0))})
+	}
+	return w, nil
+}
+
+func dateOf(t time.Time) waiverforever.Date {
+	return waiverforever.Date{Year: t.Year(), Month: t.Month(), Day: t.Day(), OK: true}
 }
 
 func memberFromRow(r MemberRow) domain.Member {

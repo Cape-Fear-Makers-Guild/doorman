@@ -56,6 +56,9 @@ type Settings struct {
 	MaxSuspendPerPass   *int     `json:"max_suspend_per_pass,omitempty"`
 	MaxProvisionPerPass *int     `json:"max_provision_per_pass,omitempty"`
 	EndingSoonDays      *int     `json:"ending_soon_days,omitempty"`
+	// Waivers turns on the fake WaiverForever. Default: on when any person
+	// has a waiver block.
+	Waivers *bool `json:"waivers,omitempty"`
 }
 
 // Sandbox defaults for Settings.
@@ -102,6 +105,41 @@ type Person struct {
 	Google *PersonGoogle `json:"google,omitempty"`
 	Unifi  *PersonUnifi  `json:"unifi,omitempty"`
 	Member *PersonMember `json:"member,omitempty"`
+	// Waiver is a waiver the person signed in WaiverForever.
+	Waiver *PersonWaiver `json:"waiver,omitempty"`
+}
+
+// PersonWaiver is a signed WaiverForever waiver.
+type PersonWaiver struct {
+	// First and Last override the name signed on the waiver (a typo, a
+	// nickname).
+	First string `json:"first,omitempty"`
+	Last  string `json:"last,omitempty"`
+	// Email overrides the email given on the waiver.
+	Email string `json:"email,omitempty"`
+	// SignedDaysAgo is when it was signed. Default 30.
+	SignedDaysAgo *int `json:"signed_days_ago,omitempty"`
+	// Age is the signer's age in years on the day they signed. Default 30.
+	Age *int `json:"age,omitempty"`
+	// DOB is "" for a date of birth derived from Age, or "unreadable" for a
+	// date of birth doorman can't parse.
+	DOB string `json:"dob,omitempty"`
+	// PIN is the PIN as typed on the form. Default "".
+	PIN string `json:"pin,omitempty"`
+	// Status is approved (default), pending, or revoked.
+	Status string `json:"status,omitempty"`
+	// Address is the signer's street address, only ever held in the fake.
+	Address string `json:"address,omitempty"`
+	// Minors are the minors listed on the waiver.
+	Minors []WaiverMinor `json:"minors,omitempty"`
+}
+
+// WaiverMinor is a minor listed on a waiver.
+type WaiverMinor struct {
+	First string `json:"first"`
+	Last  string `json:"last"`
+	// Age is the minor's age in years today (by the sandbox clock).
+	Age int `json:"age"`
 }
 
 // PersonWix is a person's Wix member and pricing-plan order.
@@ -110,6 +148,8 @@ type PersonWix struct {
 	// Status is the order status: ACTIVE (default), CANCELED, PAUSED,
 	// ENDED, or "none" for a Wix member with no order at all.
 	Status string `json:"status,omitempty"`
+	// Contacts are extra Wix contact emails, after the login email.
+	Contacts []string `json:"contacts,omitempty"`
 	// EndsInDays sets the order's end date relative to the clock (negative
 	// is in the past). Omitted: open-ended for ACTIVE/PAUSED, 30 days ago
 	// for CANCELED/ENDED.

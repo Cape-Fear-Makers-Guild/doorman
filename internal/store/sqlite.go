@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -309,14 +310,16 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO member_status (member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 				wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
-				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at,
+				waiver_state, waiver_id, waiver_signed_at, waiver_via)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		`,
 			st.MemberID, st.WixOrderStatus, st.WixSubscriptionID, st.WixPlanName, nullableTime(st.WixEndDate),
 			boolToInt(st.WixEntitled), boolToInt(st.GoogleExists), boolToInt(st.GoogleSuspended),
 			boolToInt(st.UnifiExists), st.UnifiStatus,
 			boolToInt(st.UnifiHasPIN), boolToInt(st.UnifiHasNFC), boolToInt(st.UnifiHasTouchPass), boolToInt(st.UnifiHasPolicy),
 			st.UnifiRole, strings.Join(st.Problems, ","), st.SnapshotAt.UTC().Format(time.RFC3339),
+			st.WaiverState, st.WaiverID, nullableTime(st.WaiverSignedAt), st.WaiverVia,
 		); err != nil {
 			return fmt.Errorf("insert member_status %s: %w", st.MemberID, err)
 		}
@@ -354,7 +357,8 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 
 const memberStatusColumns = `member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
 	wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
-	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at`
+	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at,
+	waiver_state, waiver_id, waiver_signed_at, waiver_via`
 
 func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.MemberStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+memberStatusColumns+` FROM member_status`)
@@ -367,7 +371,7 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 	for rows.Next() {
 		var (
 			st                       domain.MemberStatus
-			endDate                  sql.NullString
+			endDate, waiverSigned    sql.NullString
 			entitled, googleExists   int
 			googleSuspended          int
 			unifiExists              int
@@ -378,12 +382,18 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixSubscriptionID, &st.WixPlanName, &endDate,
 			&entitled, &googleExists, &googleSuspended, &unifiExists, &st.UnifiStatus,
 			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &st.UnifiRole, &problems, &snapshotAt,
+			&st.WaiverState, &st.WaiverID, &waiverSigned, &st.WaiverVia,
 		); err != nil {
 			return nil, err
 		}
 		if endDate.Valid {
 			if t, err := time.Parse(time.RFC3339, endDate.String); err == nil {
 				st.WixEndDate = &t
+			}
+		}
+		if waiverSigned.Valid {
+			if t, err := time.Parse(time.RFC3339, waiverSigned.String); err == nil {
+				st.WaiverSignedAt = &t
 			}
 		}
 		st.WixEntitled = entitled != 0
@@ -668,4 +678,86 @@ func nullableTime(t *time.Time) any {
 		return nil
 	}
 	return t.UTC().Format(time.RFC3339)
+}
+
+// --- waivers ---
+
+func (s *SQLite) SaveWaivers(ctx context.Context, snap domain.WaiverSnapshot) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM waivers`); err != nil {
+		return fmt.Errorf("clear waivers: %w", err)
+	}
+	for _, w := range snap.Waivers {
+		minors, err := json.Marshal(nonNilMinors(w.Minors))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO waivers (id, tracking_id, signed_at, first_name, last_name, email, minors, age, pin_ok)
+			VALUES (?,?,?,?,?,?,?,?,?)`,
+			w.ID, w.TrackingID, w.SignedAt.UTC().Format(time.RFC3339), w.FirstName, w.LastName,
+			w.Email, string(minors), w.Age, boolToInt(w.PINOK)); err != nil {
+			return fmt.Errorf("insert waiver %s: %w", w.ID, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO waiver_pull (id, pulled_at, count) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET pulled_at = excluded.pulled_at, count = excluded.count`,
+		snap.PulledAt.UTC().Format(time.RFC3339), len(snap.Waivers)); err != nil {
+		return fmt.Errorf("record waiver pull: %w", err)
+	}
+	return tx.Commit()
+}
+
+func (s *SQLite) LoadWaivers(ctx context.Context) (domain.WaiverSnapshot, error) {
+	var snap domain.WaiverSnapshot
+	var pulledAt string
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT pulled_at, count FROM waiver_pull WHERE id = 1`).Scan(&pulledAt, &count)
+	if errors.Is(err, sql.ErrNoRows) {
+		return snap, nil
+	}
+	if err != nil {
+		return snap, err
+	}
+	if snap.PulledAt, err = time.Parse(time.RFC3339, pulledAt); err != nil {
+		return snap, fmt.Errorf("waiver_pull.pulled_at: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, tracking_id, signed_at, first_name, last_name, email, minors, age, pin_ok
+		FROM waivers ORDER BY signed_at, id`)
+	if err != nil {
+		return snap, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			w                domain.Waiver
+			signedAt, minors string
+			pinOK            int
+		)
+		if err := rows.Scan(&w.ID, &w.TrackingID, &signedAt, &w.FirstName, &w.LastName,
+			&w.Email, &minors, &w.Age, &pinOK); err != nil {
+			return snap, err
+		}
+		w.SignedAt, _ = time.Parse(time.RFC3339, signedAt)
+		w.PINOK = pinOK != 0
+		if err := json.Unmarshal([]byte(minors), &w.Minors); err != nil {
+			return snap, fmt.Errorf("waiver %s minors: %w", w.ID, err)
+		}
+		snap.Waivers = append(snap.Waivers, w)
+	}
+	return snap, rows.Err()
+}
+
+// nonNilMinors makes an empty list encode as [] rather than null.
+func nonNilMinors(m []domain.WaiverMinor) []domain.WaiverMinor {
+	if m == nil {
+		return []domain.WaiverMinor{}
+	}
+	return m
 }

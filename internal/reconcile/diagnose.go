@@ -13,7 +13,7 @@ import (
 
 // Diagnose runs the read-only connectivity probes formerly behind `doorman doctor`.
 func (e *Engine) Diagnose(ctx context.Context) []domain.Check {
-	return []domain.Check{
+	checks := []domain.Check{
 		diagnoseCheck("Wix", func() (string, error) {
 			_, err := e.wix.ListEntitlementOrders(ctx)
 			return "", err
@@ -37,6 +37,14 @@ func (e *Engine) Diagnose(ctx context.Context) []domain.Check {
 			return fmt.Sprintf("Base access policy %q (%s)", name, e.opt.BaseAccessPolicyID), nil
 		}),
 	}
+	if e.waivers != nil {
+		// Checks the key and that the template still has every field title
+		// doorman reads: a renamed field would otherwise match nothing.
+		checks = append(checks, diagnoseCheck("WaiverForever", func() (string, error) {
+			return e.waivers.Ping(ctx)
+		}))
+	}
+	return checks
 }
 
 // pingUnifi issues a read-only GET for a sentinel id. A server-side APIError (the

@@ -43,7 +43,11 @@ func newHarness(t *testing.T, sc *Scenario) *harness {
 		WorkspaceDomain: set.WorkspaceDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
 		WorkspaceAdminEmail: set.GoogleImpersonate, GoogleRoles: set.GoogleRoles, Now: w.Clock.Now,
 	}
-	return &harness{w: w, st: st, eng: reconcile.New(w.Wix, w.Google, w.Mail, w.Door, st, quiet(), opt)}
+	eng := reconcile.New(w.Wix, w.Google, w.Mail, w.Door, st, quiet(), opt)
+	if w.WaiversOn() {
+		eng.SetWaivers(w.Waivers)
+	}
+	return &harness{w: w, st: st, eng: eng}
 }
 
 func load(t *testing.T, name string) *Scenario {
@@ -492,3 +496,71 @@ func TestOverdue_RenewAllAfterLongJump(t *testing.T) {
 }
 
 func ptr(n int) *int { return &n }
+
+func TestWaiversScenario_Matches(t *testing.T) {
+	h := newHarness(t, load(t, "waivers"))
+	if !h.w.WaiversOn() {
+		t.Fatal("waivers scenario doesn't turn waivers on")
+	}
+	ctx := context.Background()
+	h.pass(t, false)
+	rows, err := h.st.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := h.st.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range rows {
+		st := statuses[r.ID]
+		got[r.FirstName+" "+r.LastName] = st.WaiverState + " " + st.WaiverID
+	}
+	for name, want := range map[string]string{
+		"Alice Nguyen": "valid waiver-alice-nguyen",
+		"Bob Okafor":   "valid waiver-bob-okafor",
+		"Carol Petrov": "none ",
+		"Dana Reyes":   "underage waiver-dana-reyes",
+		"Evan Cole":    "underage waiver-evan-cole",
+		"Sam Fox":      "valid waiver-sam-fox",
+		"Pat Fox":      "valid waiver-pat-fox",
+		"Kid Fox":      "minor waiver-sam-fox",
+		"Max Fox":      "minor waiver-sam-fox",
+		"Lee Grant":    "valid waiver-lee-grant",
+		"Jo Grant":     "none ",
+		"Oscar Reyes":  "valid waiver-oscar-reyes",
+		"Rita Moss":    "none ",
+		"Uma Lin":      "none ",
+		"John Smith":   "none ",
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %q, want %q", name, got[name], want)
+		}
+	}
+
+	snap, err := h.st.LoadWaivers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range snap.Waivers {
+		if w.ID == "waiver-uma-lin" {
+			t.Error("a revoked waiver was stored")
+		}
+		if w.ID == "waiver-sam-fox" && (len(w.Minors) != 2 || w.Minors[0].Adult || !w.Minors[1].Adult) {
+			t.Errorf("sam's minors = %+v, want Max (only) now adult", w.Minors)
+		}
+	}
+
+	// A WaiverForever outage keeps the last good pull.
+	if err := h.w.SetFault("waiverforever", "shrink"); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ := h.pass(t, false)
+	if !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "waiverforever pull withheld") {
+		t.Errorf("errors = %v, want the short pull withheld", sum.ErrorMessages)
+	}
+	if after, _ := h.st.LoadWaivers(ctx); len(after.Waivers) != len(snap.Waivers) {
+		t.Errorf("stored %d waivers after a withheld pull, want %d", len(after.Waivers), len(snap.Waivers))
+	}
+}

@@ -1,0 +1,54 @@
+{
+  "result": true,
+  "msg": "success",
+  "data": {
+    "page": 1,
+    "per_page": 2,
+    "total": 3,
+    "waivers": [
+      {
+        "id": "wv-alice",
+        "status": "approved",
+        "signed_at": 1735732800,
+        "received_at": 1735732800,
+        "template_id": "tmpl-1",
+        "tracking_id": "trk-alice",
+        "has_pdf": true,
+        "device": null,
+        "pictures": [],
+        "tags": [],
+        "note": "",
+        "data": [
+          {"id": 1, "title": "Name", "type": "name_field", "value": "Alice Q Nguyen", "first_name": "Alice", "middle_name": "Q", "last_name": "Nguyen"},
+          {"id": 2, "title": "DOB", "type": "date_field", "value": "1990-3-14", "year": "1990", "month": "3", "day": "14"},
+          {"id": 3, "title": "Email", "type": "email_field", "value": " Alice.Nguyen@Example.com "},
+          {"id": 4, "title": "Address", "type": "address_field", "first_line": "1 Main St", "second_line": "", "city": "Wilmington", "state": "NC", "country": "US", "zipcode": "28401"},
+          {"id": 5, "title": "Select a six-digit numeric PIN number for door access", "type": "short_answer_field", "value": "4821"},
+          {"id": 6, "title": "Minors", "type": "container_field", "result_list": [
+            [
+              {"id": 1, "title": "Name", "type": "name_field", "value": "Kai Nguyen", "first_name": "Kai", "last_name": "Nguyen"},
+              {"id": 2, "title": "Date of birth", "type": "date_field", "year": "2015", "month": "6", "day": "1"}
+            ],
+            [
+              {"id": 1, "title": "Name", "type": "name_field", "value": "Mai Nguyen"},
+              {"id": 2, "title": "Email", "type": "email_field", "value": "mai@example.com"}
+            ]
+          ]}
+        ]
+      },
+      {
+        "id": 4242,
+        "status": "approved",
+        "signed_at": 1735819200,
+        "template_id": "tmpl-1",
+        "tracking_id": "trk-bob",
+        "data": [
+          {"id": 1, "title": "name", "type": "short_answer_field", "value": "Bob  Okafor"},
+          {"id": 2, "title": "DOB", "type": "short_answer_field", "value": "07/04/1985"},
+          {"id": 3, "title": "Email", "type": "email_field", "value": "bob@example.com"},
+          {"id": 5, "title": "Select a six-digit numeric PIN number for door access", "type": "short_answer_field", "value": "12a456"}
+        ]
+      }
+    ]
+  }
+}

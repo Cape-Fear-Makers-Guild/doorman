@@ -1,0 +1,13 @@
+{
+  "id": "sample",
+  "status": "approved",
+  "signed_at": 0,
+  "template_id": "tmpl-1",
+  "data": [
+    {"id": 1, "uid": "uid-name", "title": "Name", "type": "name_field", "first_name": "", "last_name": ""},
+    {"id": 2, "uid": "uid-dob", "title": "DOB", "type": "date_field", "year": "", "month": "", "day": ""},
+    {"id": 3, "uid": "uid-email", "title": "Email", "type": "email_field", "value": ""},
+    {"id": 4, "uid": "uid-address", "title": "Address", "type": "address_field"},
+    {"id": 5, "uid": "uid-pin", "title": "Select a six-digit numeric PIN number for door access", "type": "short_answer_field", "value": ""}
+  ]
+}

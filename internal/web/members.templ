@@ -9,7 +9,7 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-templ (s *Server) MembersPage(members []memberView, canWrite bool) {
+templ (s *Server) MembersPage(members []memberView, canWrite, showWaivers bool) {
 	@s.layout("doorman — members", "members") {
 		<h1>Members ({ strconv.Itoa(len(members)) })</h1>
 		if canWrite {
@@ -28,10 +28,16 @@ templ (s *Server) MembersPage(members []memberView, canWrite bool) {
 		/>
 		<table id="members" class="sortable">
 			<thead>
-				<tr><th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th><th>Problems</th></tr>
+				<tr>
+					<th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th>
+					if showWaivers {
+						<th>Waiver</th>
+					}
+					<th>Problems</th>
+				</tr>
 			</thead>
 			<tbody id="members-body">
-				@MemberRows(members, "no members yet")
+				@MemberRows(members, "no members yet", showWaivers)
 			</tbody>
 		</table>
 	}
@@ -39,8 +45,10 @@ templ (s *Server) MembersPage(members []memberView, canWrite bool) {
 
 // MemberRows is the live-search fragment swapped into #members-body on every
 // keystroke (see the hx-get on the search box in MembersPage above) and used
-// as-is for the initial full-page render.
-templ MemberRows(members []memberView, empty string) {
+// as-is for the initial full-page render. showWaivers adds the Waiver
+// column; the caller decides it from every member, so a search never changes
+// the table's columns.
+templ MemberRows(members []memberView, empty string, showWaivers bool) {
 	for _, v := range members {
 		<tr>
 			<td>
@@ -71,6 +79,9 @@ templ MemberRows(members []memberView, empty string) {
 			<td>@badge(wixBadge(v))</td>
 			<td>@badge(googleBadge(v))</td>
 			<td>@badge(unifiBadge(v))</td>
+			if showWaivers {
+				<td>@badge(waiverListBadge(v.Status.WaiverState))</td>
+			}
 			<td>
 				for _, label := range problemLabels(v.Status.Problems) {
 					@badge("warn", label)
@@ -79,6 +90,6 @@ templ MemberRows(members []memberView, empty string) {
 		</tr>
 	}
 	if len(members) == 0 {
-		<tr><td colspan="7" class="empty">{ empty }</td></tr>
+		<tr><td colspan={ memberColumns(showWaivers) } class="empty">{ empty }</td></tr>
 	}
 }

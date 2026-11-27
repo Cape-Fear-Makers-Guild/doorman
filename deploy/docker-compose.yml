@@ -80,6 +80,15 @@ services:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
       DISCORD_CHANNEL_ID: ${DISCORD_CHANNEL_ID:-}
+      # Optional signed waivers (see README "Signed waivers"): both or neither.
+      WAIVERFOREVER_API_KEY: ${WAIVERFOREVER_API_KEY:-}
+      WAIVERFOREVER_TEMPLATE_ID: ${WAIVERFOREVER_TEMPLATE_ID:-}
+      # Field title overrides; empty means the default title.
+      WAIVERFOREVER_FIELD_NAME: ${WAIVERFOREVER_FIELD_NAME:-}
+      WAIVERFOREVER_FIELD_DOB: ${WAIVERFOREVER_FIELD_DOB:-}
+      WAIVERFOREVER_FIELD_EMAIL: ${WAIVERFOREVER_FIELD_EMAIL:-}
+      WAIVERFOREVER_FIELD_ADDRESS: ${WAIVERFOREVER_FIELD_ADDRESS:-}
+      WAIVERFOREVER_FIELD_PIN: ${WAIVERFOREVER_FIELD_PIN:-}
       # Optional dead-man's-switch ping URL, e.g. https://hc-ping.com/<uuid>
       # (see README "Heartbeat"). Empty sends no pings.
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}

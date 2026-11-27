@@ -1,0 +1,371 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package reconcile
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/fakes"
+	"github.com/cfmakers/doorman/internal/store"
+	"github.com/cfmakers/doorman/internal/waiverforever"
+	"github.com/cfmakers/doorman/internal/wix"
+)
+
+func TestMatchWaivers(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	adult := func(id, first, last, email string, days int, minors ...string) domain.Waiver {
+		w := domain.Waiver{ID: id, FirstName: first, LastName: last, Email: email,
+			SignedAt: t0.AddDate(0, 0, days), Age: domain.WaiverAgeAdult}
+		for _, m := range minors {
+			w.Minors = append(w.Minors, domain.WaiverMinor{Name: m})
+		}
+		return w
+	}
+	row := func(id, first, last string, emails ...string) *domain.Member {
+		return &domain.Member{ID: id, FirstName: first, LastName: last, PersonalEmail: strings.Join(emails, ",")}
+	}
+	dep := func(id, first, last, sponsor string, emails ...string) *domain.Member {
+		r := row(id, first, last, emails...)
+		r.SponsorID = sponsor
+		return r
+	}
+	// PersonalEmail carries the ordered email list for the test.
+	emailsFor := func(r *domain.Member) []string {
+		if r.PersonalEmail == "" {
+			return nil
+		}
+		return strings.Split(r.PersonalEmail, ",")
+	}
+
+	type want struct{ state, waiver string }
+	for _, tc := range []struct {
+		name    string
+		rows    []*domain.Member
+		waivers []domain.Waiver
+		want    map[string]want
+	}{
+		{
+			name:    "first email with any waiver wins",
+			rows:    []*domain.Member{row("a", "Ann", "Lee", "login@x", "contact@x")},
+			waivers: []domain.Waiver{adult("w1", "Ann", "Lee", "contact@x", 0), adult("w2", "Ann", "Lee", "login@x", -5)},
+			want:    map[string]want{"a": {domain.WaiverStateValid, "w2"}},
+		},
+		{
+			name:    "falls through to a contact email",
+			rows:    []*domain.Member{row("a", "Ann", "Lee", "login@x", "contact@x")},
+			waivers: []domain.Waiver{adult("w1", "Ann", "Lee", "contact@x", 0)},
+			want:    map[string]want{"a": {domain.WaiverStateValid, "w1"}},
+		},
+		{
+			name: "newest valid waiver is the one shown",
+			rows: []*domain.Member{row("a", "Ann", "Lee", "ann@x")},
+			waivers: []domain.Waiver{adult("old", "Ann", "Lee", "ann@x", 0), adult("new", "Ann", "Lee", "ann@x", 30),
+				{ID: "newer-underage", Email: "ann@x", SignedAt: t0.AddDate(0, 0, 60), Age: domain.WaiverAgeMinor}},
+			want: map[string]want{"a": {domain.WaiverStateValid, "new"}},
+		},
+		{
+			name: "only underage or unreadable DOB waivers",
+			rows: []*domain.Member{row("a", "Ann", "Lee", "ann@x"), row("b", "Bo", "Kim", "bo@x")},
+			waivers: []domain.Waiver{
+				{ID: "w1", Email: "ann@x", Age: domain.WaiverAgeMinor},
+				{ID: "w2", Email: "bo@x", Age: domain.WaiverAgeUnknown},
+			},
+			want: map[string]want{"a": {domain.WaiverStateUnderage, "w1"}, "b": {domain.WaiverStateUnderage, "w2"}},
+		},
+		{
+			name:    "no waiver",
+			rows:    []*domain.Member{row("a", "Ann", "Lee", "ann@x"), row("b", "Bo", "Kim")},
+			waivers: []domain.Waiver{adult("w1", "Zed", "Q", "zed@x", 0)},
+			want:    map[string]want{"a": {domain.WaiverStateNone, ""}, "b": {domain.WaiverStateNone, ""}},
+		},
+		{
+			name: "shared email goes to the member whose name matches",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "fam@x"), dep("p", "Pat", "Fox", "s", "fam@x")},
+			waivers: []domain.Waiver{
+				adult("ws", "Sam", "Fox", "fam@x", 0),
+				adult("wp", "pat", "FOX", "fam@x", 1),
+			},
+			want: map[string]want{"s": {domain.WaiverStateValid, "ws"}, "p": {domain.WaiverStateValid, "wp"}},
+		},
+		{
+			name:    "shared email with no name match goes to no one",
+			rows:    []*domain.Member{row("s", "Sam", "Fox", "fam@x"), dep("p", "Pat", "Fox", "s", "fam@x")},
+			waivers: []domain.Waiver{adult("w", "Alex", "Fox", "fam@x", 0)},
+			want:    map[string]want{"s": {domain.WaiverStateNone, ""}, "p": {domain.WaiverStateNone, ""}},
+		},
+		{
+			name: "minor on the sponsor's waiver",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("k", "Kid", "Fox", "s")},
+			waivers: []domain.Waiver{
+				adult("ws", "Sam", "Fox", "sam@x", 0, "Other Child", "kid  fox"),
+			},
+			want: map[string]want{"s": {domain.WaiverStateValid, "ws"}, "k": {domain.WaiverStateMinor, "ws"}},
+		},
+		{
+			name: "minor on another family adult's waiver",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("p", "Pat", "Fox", "s", "pat@x"), dep("k", "Kid", "Fox", "s")},
+			waivers: []domain.Waiver{
+				adult("ws", "Sam", "Fox", "sam@x", 0),
+				adult("wp", "Pat", "Fox", "pat@x", 0, "Kid Fox"),
+			},
+			want: map[string]want{"k": {domain.WaiverStateMinor, "wp"}},
+		},
+		{
+			name: "a near-miss minor name doesn't count",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("k", "Kidd", "Fox", "s")},
+			waivers: []domain.Waiver{
+				adult("ws", "Sam", "Fox", "sam@x", 0, "Kid Fox"),
+			},
+			want: map[string]want{"k": {domain.WaiverStateNone, ""}},
+		},
+		{
+			name: "a minor on an outsider's waiver doesn't count",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("k", "Kid", "Fox", "s"), row("o", "Oz", "Oak", "oz@x")},
+			waivers: []domain.Waiver{
+				adult("wo", "Oz", "Oak", "oz@x", 0, "Kid Fox"),
+			},
+			want: map[string]want{"k": {domain.WaiverStateNone, ""}},
+		},
+		{
+			name: "a minor on an underage signer's waiver doesn't count",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("k", "Kid", "Fox", "s")},
+			waivers: []domain.Waiver{
+				{ID: "ws", FirstName: "Sam", LastName: "Fox", Email: "sam@x", Age: domain.WaiverAgeUnknown,
+					Minors: []domain.WaiverMinor{{Name: "Kid Fox"}}},
+			},
+			want: map[string]want{"s": {domain.WaiverStateUnderage, "ws"}, "k": {domain.WaiverStateNone, ""}},
+		},
+		{
+			name: "an underage dependent listed on a parent's waiver is covered as a minor",
+			rows: []*domain.Member{row("s", "Sam", "Fox", "sam@x"), dep("k", "Kid", "Fox", "s", "kid@x")},
+			waivers: []domain.Waiver{
+				adult("ws", "Sam", "Fox", "sam@x", 0, "Kid Fox"),
+				{ID: "wk", FirstName: "Kid", LastName: "Fox", Email: "kid@x", Age: domain.WaiverAgeMinor},
+			},
+			want: map[string]want{"k": {domain.WaiverStateMinor, "ws"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := matchWaivers(tc.rows, emailsFor, tc.waivers)
+			for id, w := range tc.want {
+				g := got[id]
+				var gotID string
+				if g.Waiver != nil {
+					gotID = g.Waiver.ID
+				}
+				if g.State != w.state || gotID != w.waiver {
+					t.Errorf("member %s = %s/%s (%s), want %s/%s", id, g.State, gotID, g.Via, w.state, w.waiver)
+				}
+			}
+		})
+	}
+}
+
+func TestMemberEmailsOrder(t *testing.T) {
+	got := memberEmails([]string{"login@x", "c1@x", "LOGIN@x"}, " Personal@X ", "door@x")
+	want := []string{"login@x", "c1@x", "personal@x", "door@x"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("memberEmails = %v, want %v", got, want)
+	}
+}
+
+func TestStoredWaiverDropsSensitiveFields(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	w := waiverforever.Waiver{
+		ID: "w1", SignedAt: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC),
+		First: "Ann", Last: "Lee", Email: " Ann@X.com ",
+		DOB:     waiverforever.Date{Year: 2008, Month: time.November, Day: 27, OK: true}, // 18 today
+		Address: waiverforever.Address{Line1: "1 Main St"},
+		PIN:     "4821",
+		Minors: []waiverforever.Minor{
+			{First: "Kid", Last: "Lee", DOB: waiverforever.Date{Year: 2015, Month: 1, Day: 1, OK: true}},
+			{First: "Big", Last: "Lee", DOB: waiverforever.Date{Year: 2008, Month: 10, Day: 1, OK: true}},
+		},
+	}
+	got := storedWaiver(w, now)
+	if got.Email != "ann@x.com" || got.Age != domain.WaiverAgeAdult || !got.PINOK {
+		t.Errorf("stored = %+v", got)
+	}
+	if len(got.Minors) != 2 || got.Minors[0].Adult || !got.Minors[1].Adult {
+		t.Errorf("minors = %+v", got.Minors)
+	}
+
+	w.DOB.Day = 28 // 18 tomorrow
+	w.PIN = "12a456"
+	if got := storedWaiver(w, now); got.Age != domain.WaiverAgeMinor || got.PINOK {
+		t.Errorf("signed the day before turning 18 = %+v", got)
+	}
+	w.DOB = waiverforever.Date{}
+	if got := storedWaiver(w, now); got.Age != domain.WaiverAgeUnknown {
+		t.Errorf("unreadable DOB = %+v", got)
+	}
+}
+
+// waiverEngine builds an engine with one Wix member, Jane, and a fake
+// WaiverForever, logging into buf.
+func waiverEngine(t *testing.T, buf *bytes.Buffer) (*Engine, *fakes.Waivers, store.Store) {
+	t.Helper()
+	w := &fakeWix{
+		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
+		Members: map[string]wix.Member{
+			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@login.com",
+				Contacts: []string{"jane@contact.com"}},
+		},
+	}
+	st := store.NewMemory()
+	seedBystander(st)
+	eng := New(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st,
+		slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), Options{
+			WorkspaceDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
+			Now: func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
+		})
+	wf := &fakes.Waivers{}
+	eng.SetWaivers(wf)
+	return eng, wf, st
+}
+
+// forbidden is a non-retryable pull failure, so tests don't sit through
+// backoff.
+var forbidden = &waiverforever.APIError{Op: "search", Status: 403, Body: "invalid api key"}
+
+func janeStatus(t *testing.T, st store.Store) domain.MemberStatus {
+	t.Helper()
+	ctx := context.Background()
+	row, err := st.GetByWixID(ctx, "wix-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := st.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all[row.ID]
+}
+
+func TestReconcile_WaiverMatchedOnContactEmail(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	wf.Waivers = []waiverforever.Waiver{
+		{ID: "w-jane", Status: "approved", SignedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
+			First: "Jane", Last: "Smith", Email: "Jane@Contact.com",
+			DOB: waiverforever.Date{Year: 1990, Month: 2, Day: 3, OK: true},
+			PIN: "918273", Address: waiverforever.Address{Line1: "77 Sunset Strip"}},
+		{ID: "w-pending", Status: "pending", Email: "jane@login.com"},
+	}
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	js := janeStatus(t, st)
+	if js.WaiverState != domain.WaiverStateValid || js.WaiverID != "w-jane" || js.WaiverVia != "matched on jane@contact.com" {
+		t.Fatalf("jane = %+v", js)
+	}
+	snap, _ := st.LoadWaivers(ctx)
+	if len(snap.Waivers) != 1 || snap.PulledAt.IsZero() {
+		t.Fatalf("stored waivers = %+v (pending ones never count)", snap)
+	}
+	for _, secret := range []string{"918273", "1990", "Sunset"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("logs contain %q", secret)
+		}
+	}
+}
+
+func TestReconcile_WaiverPullFailureKeepsLastGood(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	wf.Waivers = []waiverforever.Waiver{{ID: "w-jane", SignedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
+		First: "Jane", Last: "Smith", Email: "jane@login.com", DOB: waiverforever.Date{Year: 1990, Month: 2, Day: 3, OK: true}}}
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := st.LoadWaivers(ctx)
+
+	wf.Hook = func(string) error { return forbidden }
+	sum, err := eng.ReconcileOnce(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "waiverforever pull failed") {
+		t.Errorf("errors = %v", sum.ErrorMessages)
+	}
+	if js := janeStatus(t, st); js.WaiverState != domain.WaiverStateValid {
+		t.Errorf("jane after failed pull = %+v, want still valid from the last good pull", js)
+	}
+	after, _ := st.LoadWaivers(ctx)
+	if !after.PulledAt.Equal(first.PulledAt) {
+		t.Errorf("a failed pull replaced the stored one")
+	}
+}
+
+func TestReconcile_WaiverNeverPulled(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	wf.Hook = func(string) error { return forbidden }
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if js := janeStatus(t, st); js.WaiverState != "" {
+		t.Errorf("jane = %+v, want no waiver state without any good pull", js)
+	}
+}
+
+func TestReconcile_WaiverShrinkWithheld(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	for i := range waiverShrinkFloor {
+		wf.Waivers = append(wf.Waivers, waiverforever.Waiver{ID: string(rune('a' + i)), Email: "x" + string(rune('a'+i)) + "@x"})
+	}
+	wf.Waivers[len(wf.Waivers)-1].Email = "jane@login.com"
+	wf.Waivers[len(wf.Waivers)-1].DOB = waiverforever.Date{Year: 1990, Month: 1, Day: 1, OK: true}
+	wf.Waivers[len(wf.Waivers)-1].SignedAt = time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+
+	wf.Shrink = true
+	sum, err := eng.ReconcileOnce(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "withheld") {
+		t.Errorf("errors = %v, want the pull withheld", sum.ErrorMessages)
+	}
+	if snap, _ := st.LoadWaivers(ctx); len(snap.Waivers) != waiverShrinkFloor {
+		t.Errorf("stored %d waivers, want the last good %d", len(snap.Waivers), waiverShrinkFloor)
+	}
+	if js := janeStatus(t, st); js.WaiverState != domain.WaiverStateValid {
+		t.Errorf("jane = %+v", js)
+	}
+}
+
+func TestDiagnose_WaiverForever(t *testing.T) {
+	var logs bytes.Buffer
+	eng, wf, _ := waiverEngine(t, &logs)
+	find := func() *domain.Check {
+		for _, c := range eng.Diagnose(context.Background()) {
+			if c.Name == "WaiverForever" {
+				return &c
+			}
+		}
+		return nil
+	}
+	if c := find(); c == nil || !c.OK {
+		t.Fatalf("check = %+v", c)
+	}
+	wf.Hook = func(string) error { return errors.New("template has no field titled \"DOB\"") }
+	if c := find(); c == nil || c.OK || !strings.Contains(c.Detail, "DOB") {
+		t.Fatalf("check = %+v", c)
+	}
+}

@@ -106,6 +106,10 @@ func (sandboxOn) Build(ctx context.Context, a *app, st store.Store) (*sandboxEnv
 		GoogleRoles:          a.cfg.UnifiGoogleRoles,
 		Now:                  world.Clock.Now,
 	})
+	if world.WaiversOn() {
+		eng.SetWaivers(world.Waivers)
+		a.log.Info("sandbox: pulling waivers from the fake WaiverForever", "waivers", len(world.Waivers.Waivers))
+	}
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 	return &sandboxEnv{
 		deps: &deps{store: st, engine: eng, runner: runner},

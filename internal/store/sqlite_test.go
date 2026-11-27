@@ -721,3 +721,75 @@ func TestClearStaleUnifiID(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLite_WaiversRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+
+	snap, err := s.LoadWaivers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.PulledAt.IsZero() || len(snap.Waivers) != 0 {
+		t.Fatalf("fresh store snapshot = %+v, want never pulled", snap)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	want := domain.WaiverSnapshot{PulledAt: now, Waivers: []domain.Waiver{
+		{ID: "w1", TrackingID: "t1", SignedAt: now.Add(-48 * time.Hour), FirstName: "Ana", LastName: "Diaz",
+			Email: "ana@example.com", Age: domain.WaiverAgeAdult, PINOK: true,
+			Minors: []domain.WaiverMinor{{Name: "Leo Diaz"}, {Name: "Mia Diaz", Adult: true}}},
+		{ID: "w2", SignedAt: now.Add(-24 * time.Hour), FirstName: "Ben", Email: "ben@example.com", Age: domain.WaiverAgeUnknown},
+	}}
+	if err := s.SaveWaivers(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadWaivers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An empty minors list reads back as nil-or-empty; compare loosely.
+	if len(got.Waivers[1].Minors) == 0 {
+		got.Waivers[1].Minors = nil
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got, want)
+	}
+
+	// A later pull replaces the whole set, even with nothing in it.
+	later := domain.WaiverSnapshot{PulledAt: now.Add(time.Hour)}
+	if err := s.SaveWaivers(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.LoadWaivers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.PulledAt.Equal(later.PulledAt) || len(got.Waivers) != 0 {
+		t.Fatalf("after empty pull = %+v", got)
+	}
+}
+
+func TestSQLite_MemberStatusWaiverFields(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	m := &domain.Member{FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByManual}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	signed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	st := domain.MemberStatus{MemberID: m.ID, SnapshotAt: signed, WaiverState: domain.WaiverStateValid,
+		WaiverID: "w1", WaiverSignedAt: &signed, WaiverVia: "jane@example.com"}
+	if err := s.SaveSnapshot(ctx, []domain.MemberStatus{st}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListMemberStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := got[m.ID]
+	if g.WaiverState != st.WaiverState || g.WaiverID != "w1" || g.WaiverVia != st.WaiverVia ||
+		g.WaiverSignedAt == nil || !g.WaiverSignedAt.Equal(signed) {
+		t.Fatalf("waiver fields = %+v", g)
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/cfmakers/doorman/internal/fakes"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	"google.golang.org/api/googleapi"
 )
@@ -47,6 +48,9 @@ type World struct {
 	Google *fakes.Directory
 	Mail   *fakes.Mailer
 	Door   *fakes.Door
+	// Waivers is the fake WaiverForever. The engine is wired to it only
+	// when WaiversOn.
+	Waivers *fakes.Waivers
 
 	log *slog.Logger
 
@@ -80,6 +84,7 @@ func New(name string, sc *Scenario, log *slog.Logger) (*World, error) {
 	w.Google = &fakes.Directory{Strict: true, Hook: w.hook, Log: w.Calls}
 	w.Mail = &fakes.Mailer{Now: w.Clock.Now, Hook: w.hook, Log: w.Calls}
 	w.Door = &fakes.Door{Strict: true, Hook: w.hook, Log: w.Calls, NewID: w.newDoorID}
+	w.Waivers = &fakes.Waivers{Hook: w.hook, Log: w.Calls}
 	if err := w.load(); err != nil {
 		return nil, err
 	}
@@ -111,6 +116,10 @@ func (w *World) load() error {
 	w.Door.Created, w.Door.Policies, w.Door.Deactivated, w.Door.Reactivated = nil, nil, nil, nil
 	w.Door.EmailUpdates, w.Door.Ensured, w.Door.PolicyChecks = nil, nil, 0
 	w.Door.Mu.Unlock()
+
+	w.Waivers.Mu.Lock()
+	w.Waivers.Waivers, w.Waivers.Shrink = st.waivers, false
+	w.Waivers.Mu.Unlock()
 
 	w.mu.Lock()
 	w.members = st.members
@@ -148,6 +157,21 @@ func (w *World) Preload(ctx context.Context, st store.Store) (int, error) {
 	return len(rows), nil
 }
 
+// WaiversOn reports whether the engine should pull waivers from the fake
+// WaiverForever: the scenario's waivers setting, or else whether any person
+// has a waiver.
+func (w *World) WaiversOn() bool {
+	if w.Settings.Waivers != nil {
+		return *w.Settings.Waivers
+	}
+	for _, p := range w.Scenario.People {
+		if p.Waiver != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) newDoorID(string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -174,6 +198,7 @@ var faultModes = []struct {
 	{"google", "Google", [][2]string{{"ok", "working"}, {"conflict", "409 on every create"}, {"error", "503 on every call"}}},
 	{"unifi", "UniFi", [][2]string{{"ok", "working"}, {"down", "unreachable"}, {"error", "500 on every call"}}},
 	{"mail", "Welcome email", [][2]string{{"ok", "working"}, {"error", "every send fails"}}},
+	{"waiverforever", "WaiverForever", [][2]string{{"ok", "working"}, {"shrink", "returns one waiver"}, {"error", "500 on every call"}}},
 }
 
 // SetFault sets a system's failure mode.
@@ -195,6 +220,11 @@ func (w *World) SetFault(system, mode string) error {
 					w.Wix.Mu.Lock()
 					w.Wix.ZeroOrders = mode == "zero_orders"
 					w.Wix.Mu.Unlock()
+				}
+				if system == "waiverforever" {
+					w.Waivers.Mu.Lock()
+					w.Waivers.Shrink = mode == "shrink"
+					w.Waivers.Mu.Unlock()
 				}
 				return nil
 			}
@@ -226,6 +256,8 @@ func (w *World) hook(op string) error {
 			return &googleapi.Error{Code: http.StatusServiceUnavailable, Message: "sandbox: injected failure"}
 		case "unifi":
 			return &unifi.APIError{Op: method, Status: http.StatusInternalServerError, Code: "CODE_SYSTEM_ERROR", Body: "sandbox: injected failure"}
+		case "waiverforever":
+			return &waiverforever.APIError{Op: method, Status: http.StatusInternalServerError, Body: "sandbox: injected failure"}
 		}
 	case "conflict":
 		if method == "CreateUser" {

@@ -98,6 +98,13 @@ type Store interface {
 	// capped at limit.
 	ListAuditEntries(ctx context.Context, limit int) ([]domain.AuditEntry, error)
 
+	// SaveWaivers replaces the stored waivers with a new good pull, recording
+	// when it was taken.
+	SaveWaivers(ctx context.Context, snap domain.WaiverSnapshot) error
+	// LoadWaivers returns the last good pull. Its PulledAt is zero when there
+	// has never been one.
+	LoadWaivers(ctx context.Context) (domain.WaiverSnapshot, error)
+
 	// Close releases any underlying resources.
 	Close() error
 }

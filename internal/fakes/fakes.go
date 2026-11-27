@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package fakes holds stateful, in-memory stand-ins for Wix, Google Workspace
-// (directory + welcome mailer), and UniFi Access. They satisfy the reconcile
+// (directory + welcome mailer), UniFi Access, and WaiverForever. They satisfy the reconcile
 // engine's consumer-defined interfaces (reconcile.WixClient, Directory,
 // Mailer, DoorAccess) and are shared by the engine's unit tests and by
 // sandbox mode (internal/sandbox), so both exercise one implementation.
@@ -34,6 +34,7 @@ import (
 
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	admin "google.golang.org/api/admin/directory/v1"
 	"google.golang.org/api/googleapi"
@@ -42,7 +43,7 @@ import (
 // Call is one recorded call to a fake.
 type Call struct {
 	At     time.Time
-	System string // "wix" | "google" | "mail" | "unifi"
+	System string // "wix" | "google" | "mail" | "unifi" | "waiverforever"
 	Op     string // method name, e.g. "CreateUser"
 	Arg    string // the call's main argument (an id or email), "" for listings
 	Err    string // "" on success
@@ -640,4 +641,52 @@ func (f *Door) GetUser(_ context.Context, id string) (unifi.User, error) {
 		return unifi.User{}, done(nil)
 	}
 	return unifi.User{}, done(unifiNotFound("get user"))
+}
+
+// ------------------------------------------------------- WaiverForever ----
+
+// Waivers is a fake WaiverForever API: a list of signed waivers for one
+// template.
+type Waivers struct {
+	Mu      sync.Mutex
+	Waivers []waiverforever.Waiver
+	// Shrink makes ListApproved succeed with only the first waiver (or
+	// none), the outage shape the waiver shrink guard exists for.
+	Shrink bool
+	Hook   Hook
+	Log    *CallLog
+}
+
+// ListApproved returns the approved waivers, like waiver/search with
+// status=approved.
+func (f *Waivers) ListApproved(context.Context) ([]waiverforever.Waiver, error) {
+	if err := runHook(f.Hook, "waiverforever", "ListApproved"); err != nil {
+		f.Log.record("waiverforever", "ListApproved", "", err)
+		return nil, err
+	}
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	f.Log.record("waiverforever", "ListApproved", "", nil)
+	var out []waiverforever.Waiver
+	for _, w := range f.Waivers {
+		if w.Status == "" || w.Status == waiverforever.StatusApproved {
+			w.Status = waiverforever.StatusApproved
+			w.Minors = append([]waiverforever.Minor(nil), w.Minors...)
+			out = append(out, w)
+		}
+	}
+	if f.Shrink && len(out) > 1 {
+		out = out[:1]
+	}
+	return out, nil
+}
+
+// Ping always succeeds unless the hook fails it.
+func (f *Waivers) Ping(context.Context) (string, error) {
+	if err := runHook(f.Hook, "waiverforever", "Ping"); err != nil {
+		f.Log.record("waiverforever", "Ping", "", err)
+		return "", err
+	}
+	f.Log.record("waiverforever", "Ping", "", nil)
+	return "fake WaiverForever; template has every field doorman reads", nil
 }

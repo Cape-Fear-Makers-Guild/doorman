@@ -1,0 +1,57 @@
+{
+  "description": "Signed waivers from a fake WaiverForever (docs/plans/waivers.md, first step: matching only, nothing changes in UniFi). Run a pass, then open each member's page and read the Waiver row. Alice matches on her Wix login email and Bob only on a Wix contact email. Carol has no waiver. Dana signed at 17 and Evan's date of birth is unreadable, so neither waiver is valid. Sam and Pat Fox share an email and each signed their own waiver: the name decides whose is whose. Kid and Max Fox are minors on Sam's waiver (Max turned 18 last month). Jo Grant's other parent signed but Jo didn't. Oscar is a role member who signed with his UniFi email, and Rita is one who didn't. Uma's waiver was revoked. 'Jon Smith' signed a waiver that matches no one (member John Smith has none). On /sandbox, set WaiverForever to 'returns one waiver' or '500 on every call' and run a pass: the pass reports the error and members keep the last good pull.",
+  "unifi": {
+    "groups": [
+      {"name": "Wired Wizards Mentor", "role": true}
+    ]
+  },
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"pin": "4821", "signed_days_ago": 200}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com",
+     "wix": {"contacts": ["bob.work@example.com"]}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"email": "bob.work@example.com", "pin": "12a456"}},
+    {"first": "Carol", "last": "Petrov", "email": "carol.petrov@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Dana", "last": "Reyes", "email": "dana.reyes@example.com",
+     "wix": {"plan": "Student Membership"}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"age": 17, "signed_days_ago": 400}},
+    {"first": "Evan", "last": "Cole", "email": "evan.cole@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"dob": "unreadable"}},
+
+    {"first": "Sam", "last": "Fox", "email": "fox.family@example.com",
+     "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"address": "12 Oak Lane, Wilmington NC",
+                "minors": [{"first": "Kid", "last": "Fox", "age": 10}, {"first": "Max", "last": "Fox", "age": 18}]}},
+    {"first": "Pat", "last": "Fox", "email": "fox.family@example.com",
+     "unifi": {}, "member": {"managed_by": "family", "sponsor": "sam-fox"},
+     "waiver": {"signed_days_ago": 25}},
+    {"first": "Kid", "last": "Fox", "email": "kid.fox@example.com",
+     "unifi": {}, "member": {"managed_by": "family", "sponsor": "sam-fox"}},
+    {"first": "Max", "last": "Fox", "email": "max.fox@example.com",
+     "unifi": {}, "member": {"managed_by": "family", "sponsor": "sam-fox"}},
+
+    {"first": "Lee", "last": "Grant", "email": "lee.grant@example.com",
+     "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {}},
+    {"first": "Jo", "last": "Grant", "email": "jo.grant@example.com",
+     "unifi": {}, "member": {"managed_by": "family", "sponsor": "lee-grant"}},
+
+    {"first": "Oscar", "last": "Reyes", "email": "oscar.reyes@example.com",
+     "unifi": {"groups": ["Wired Wizards Mentor"]}, "member": {"managed_by": "unifi"},
+     "waiver": {}},
+    {"first": "Rita", "last": "Moss", "email": "rita.moss@example.com",
+     "unifi": {"groups": ["Wired Wizards Mentor"]}, "member": {"managed_by": "unifi"}},
+
+    {"first": "Uma", "last": "Lin", "email": "uma.lin@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {},
+     "waiver": {"status": "revoked"}},
+
+    {"first": "John", "last": "Smith", "email": "john.smith@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"key": "jon-smith-waiver", "first": "Jon", "last": "Smith", "email": "jsmith1987@example.com",
+     "waiver": {}}
+  ]
+}

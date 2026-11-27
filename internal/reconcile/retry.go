@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	"google.golang.org/api/googleapi"
 )
@@ -80,7 +81,8 @@ func retryErr(ctx context.Context, log *slog.Logger, op string, fn func() error)
 	return err
 }
 
-// httpStatus extracts the HTTP status from a client APIError (wix, unifi) or a
+// httpStatus extracts the HTTP status from a client APIError (wix, unifi,
+// waiverforever) or a
 // googleapi.Error. ok is false for transport/network errors that carry no status.
 func httpStatus(err error) (status int, ok bool) {
 	var we *wix.APIError
@@ -90,6 +92,10 @@ func httpStatus(err error) (status int, ok bool) {
 	var ue *unifi.APIError
 	if errors.As(err, &ue) {
 		return ue.Status, true
+	}
+	var wfe *waiverforever.APIError
+	if errors.As(err, &wfe) {
+		return wfe.Status, true
 	}
 	var ge *googleapi.Error
 	if errors.As(err, &ge) {

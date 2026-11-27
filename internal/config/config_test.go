@@ -22,7 +22,9 @@ func clearEnv(t *testing.T) {
 		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "UNIFI_TLS_PIN_CERT_PATH", "UNIFI_TLS_INSECURE_SKIP_VERIFY",
 		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL",
 		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
-		"GOOGLE_PROVISIONING", "WELCOME_EMAIL", "HEARTBEAT_URL") {
+		"GOOGLE_PROVISIONING", "WELCOME_EMAIL", "HEARTBEAT_URL",
+		"WAIVERFOREVER_API_KEY", "WAIVERFOREVER_TEMPLATE_ID", "WAIVERFOREVER_FIELD_NAME", "WAIVERFOREVER_FIELD_DOB",
+		"WAIVERFOREVER_FIELD_EMAIL", "WAIVERFOREVER_FIELD_ADDRESS", "WAIVERFOREVER_FIELD_PIN") {
 		t.Setenv(k, "")
 	}
 }
@@ -421,5 +423,45 @@ func TestGuardAndDashboardURL(t *testing.T) {
 	t.Setenv("MAX_PROVISION_PER_PASS", "many")
 	if _, err := LoadForServe(ServeFlags{}); err == nil || !strings.Contains(err.Error(), "MAX_PROVISION_PER_PASS") {
 		t.Errorf("bad MAX_PROVISION_PER_PASS: err = %v", err)
+	}
+}
+
+func TestLoad_Waivers(t *testing.T) {
+	clearEnv(t)
+	setAllIntegrationVars(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WaiversOn() {
+		t.Error("waivers on with nothing set")
+	}
+
+	t.Setenv("WAIVERFOREVER_API_KEY", "key")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "WAIVERFOREVER_TEMPLATE_ID") {
+		t.Errorf("key without template: err = %v", err)
+	}
+
+	t.Setenv("WAIVERFOREVER_TEMPLATE_ID", "tmpl")
+	t.Setenv("WAIVERFOREVER_FIELD_PIN", "  Door PIN ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.WaiversOn() || cfg.WaiverFields.PIN != "Door PIN" || cfg.WaiverFields.Name != "" {
+		t.Errorf("cfg = on:%v fields:%+v", cfg.WaiversOn(), cfg.WaiverFields)
+	}
+	for _, st := range cfg.Describe() {
+		switch st.Name {
+		case "WAIVERFOREVER_API_KEY":
+			if st.Value != "set" || !st.Secret {
+				t.Errorf("api key described as %+v", st)
+			}
+		case "WAIVERFOREVER_FIELD_NAME":
+			if st.Value != "Name" || st.Source != "default" {
+				t.Errorf("default field title described as %+v", st)
+			}
+		}
 	}
 }

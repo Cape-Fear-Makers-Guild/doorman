@@ -6,6 +6,8 @@ package config
 import (
 	"strconv"
 	"strings"
+
+	"github.com/cfmakers/doorman/internal/waiverforever"
 )
 
 // Setting is one resolved configuration value, as the dashboard's Config page
@@ -53,8 +55,26 @@ var describeOrder = []struct {
 	{"DISCORD_BOT_TOKEN", true, func(c *Config) string { return c.DiscordBotToken }},
 	{"DISCORD_GUILD_ID", false, func(c *Config) string { return c.DiscordGuildID }},
 	{"DISCORD_CHANNEL_ID", false, func(c *Config) string { return c.DiscordChannelID }},
+	{"WAIVERFOREVER_API_KEY", true, func(c *Config) string { return c.WaiverForeverAPIKey }},
+	{"WAIVERFOREVER_TEMPLATE_ID", false, func(c *Config) string { return c.WaiverForeverTemplateID }},
+	{"WAIVERFOREVER_FIELD_NAME", false, func(c *Config) string { return waiverField(c.WaiverFields.Name, waiverforever.DefaultFields().Name) }},
+	{"WAIVERFOREVER_FIELD_DOB", false, func(c *Config) string { return waiverField(c.WaiverFields.DOB, waiverforever.DefaultFields().DOB) }},
+	{"WAIVERFOREVER_FIELD_EMAIL", false, func(c *Config) string { return waiverField(c.WaiverFields.Email, waiverforever.DefaultFields().Email) }},
+	{"WAIVERFOREVER_FIELD_ADDRESS", false, func(c *Config) string {
+		return waiverField(c.WaiverFields.Address, waiverforever.DefaultFields().Address)
+	}},
+	{"WAIVERFOREVER_FIELD_PIN", false, func(c *Config) string { return waiverField(c.WaiverFields.PIN, waiverforever.DefaultFields().PIN) }},
 	// The heartbeat URL embeds the check's secret.
 	{"HEARTBEAT_URL", true, func(c *Config) string { return c.HeartbeatURL }},
+}
+
+// waiverField shows a field title override, or the default title it falls
+// back to.
+func waiverField(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 func onOff(b bool) string {

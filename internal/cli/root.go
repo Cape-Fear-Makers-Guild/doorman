@@ -15,6 +15,7 @@ import (
 	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	"github.com/spf13/cobra"
 )
@@ -134,6 +135,12 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
 		GoogleRoles:          a.cfg.UnifiGoogleRoles,
 	})
+	if a.cfg.WaiversOn() {
+		wf := waiverforever.New(a.cfg.WaiverForeverAPIKey, a.cfg.WaiverForeverTemplateID, a.cfg.WaiverFields)
+		wf.Log = a.log
+		eng.SetWaivers(wf)
+		a.log.Info("waivers: pulling signed waivers from WaiverForever", "template_id", a.cfg.WaiverForeverTemplateID)
+	}
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 
 	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng, runner: runner}, nil

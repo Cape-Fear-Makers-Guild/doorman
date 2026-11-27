@@ -67,6 +67,23 @@ templ (s *Server) MemberPage(v memberView) {
 					}
 				</td>
 			</tr>
+			if v.Status.WaiverState != "" {
+				<tr>
+					<th>Waiver</th>
+					<td>
+						@badge(waiverBadge(v.Status.WaiverState))
+						if v.Status.WaiverSignedAt != nil {
+							<span class="muted">signed { v.Status.WaiverSignedAt.Local().Format("2006-01-02") }</span>
+						}
+						if v.Status.WaiverVia != "" {
+							<span class="muted">— { v.Status.WaiverVia }</span>
+						}
+						if v.Status.WaiverID != "" {
+							<span class="muted">(waiver { v.Status.WaiverID })</span>
+						}
+					</td>
+				</tr>
+			}
 			<tr><th>Welcome sent</th><td>{ strconv.FormatBool(v.Member.WelcomeSent) }</td></tr>
 			<tr>
 				<th>Last snapshot</th>

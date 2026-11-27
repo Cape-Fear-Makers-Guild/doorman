@@ -132,8 +132,68 @@ type MemberStatus struct {
 	UnifiHasNFC       bool
 	UnifiHasTouchPass bool
 	UnifiHasPolicy    bool
-	Problems          []string // problem codes, e.g. "no_access_method"
-	SnapshotAt        time.Time
+	// WaiverState is how the member's signed waiver stands (WaiverState*):
+	// "" when waivers aren't configured or have never been pulled.
+	WaiverState string
+	// WaiverID is the matched waiver: their own, or for WaiverStateMinor the
+	// parent's waiver that lists them. "" for WaiverStateNone.
+	WaiverID       string
+	WaiverSignedAt *time.Time
+	// WaiverVia says how the waiver matched, for the member page: the email
+	// it matched on, or whose waiver lists them as a minor.
+	WaiverVia  string
+	Problems   []string // problem codes, e.g. "no_access_method"
+	SnapshotAt time.Time
+}
+
+// A member's waiver states (MemberStatus.WaiverState).
+const (
+	// WaiverStateValid: their own waiver, signed at 18 or older.
+	WaiverStateValid = "valid"
+	// WaiverStateMinor: listed as a minor on a family adult's valid waiver.
+	WaiverStateMinor = "minor"
+	// WaiverStateUnderage: they have waivers of their own, but none signed at
+	// 18 or older (or none with a readable date of birth).
+	WaiverStateUnderage = "underage"
+	// WaiverStateNone: no waiver matched.
+	WaiverStateNone = "none"
+)
+
+// Waiver ages, decided from the date of birth when a waiver is pulled.
+const (
+	WaiverAgeAdult   = "adult"
+	WaiverAgeMinor   = "minor"
+	WaiverAgeUnknown = "unknown"
+)
+
+// Waiver is the stored copy of one approved WaiverForever waiver. It holds
+// only what matching and the dashboard need: the PIN, date of birth, and
+// address are never stored.
+type Waiver struct {
+	ID         string
+	TrackingID string
+	SignedAt   time.Time
+	FirstName  string
+	LastName   string
+	Email      string // trimmed, lowercased
+	// Age is WaiverAge*: the signer's age when they signed.
+	Age    string
+	PINOK  bool // the waiver's PIN normalizes to six digits
+	Minors []WaiverMinor
+}
+
+// WaiverMinor is a minor listed on a waiver.
+type WaiverMinor struct {
+	Name string `json:"name"` // "First Last" as written on the waiver
+	// Adult is set when the minor has turned 18 since (as of the pull).
+	Adult bool `json:"adult"`
+}
+
+// WaiverSnapshot is the last good pull of waivers. PulledAt is zero when
+// there has never been one.
+type WaiverSnapshot struct {
+	PulledAt time.Time
+	Waivers  []Waiver
 }
 
 // UnmatchedEntry is a Wix/Google/UniFi record found during the snapshot pass that

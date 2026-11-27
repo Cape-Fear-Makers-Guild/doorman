@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 )
 
 // Config is the fully-resolved runtime configuration. Secret fields hold values,
@@ -132,11 +133,27 @@ type Config struct {
 	fromEnv map[string]bool
 	sources map[string]string
 
+	// WaiverForever (signed waivers; docs/plans/waivers.md). Optional: with
+	// both the key and the template id set, each pass pulls approved waivers
+	// for the template and matches them to members. Either one unset turns
+	// waivers off. WaiverFields override the template's field titles (env
+	// WAIVERFOREVER_FIELD_{NAME,DOB,EMAIL,ADDRESS,PIN}); empty means the
+	// default title.
+	WaiverForeverAPIKey     string
+	WaiverForeverTemplateID string
+	WaiverFields            waiverforever.Fields
+
 	// HeartbeatURL is an optional dead-man's-switch URL (e.g. a healthchecks.io
 	// check's ping URL). After each scheduled pass in check/sync mode, serve
 	// GETs it on a clean pass and <url>/fail on a pass with errors. Empty
 	// disables it. Env HEARTBEAT_URL. It embeds the check's secret: never log it.
 	HeartbeatURL string
+}
+
+// WaiversOn reports whether the waiver step runs: both the API key and the
+// template id are set.
+func (c *Config) WaiversOn() bool {
+	return strings.TrimSpace(c.WaiverForeverAPIKey) != "" && strings.TrimSpace(c.WaiverForeverTemplateID) != ""
 }
 
 // WelcomeEmailLive reports whether welcome emails will actually be sent: the
@@ -203,6 +220,7 @@ type ServeFlags struct {
 // sandbox run can never be half real, half fake.
 var sandboxRefusedVars = []string{
 	"WIX_API_KEY", "GOOGLE_SA_JSON_PATH", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "DISCORD_BOT_TOKEN",
+	"WAIVERFOREVER_API_KEY",
 }
 
 // LoadForServe reads configuration for `doorman serve`. Unlike Load, the
@@ -319,6 +337,15 @@ func loadRaw() (*Config, []string) {
 		DiscordChannelID:        os.Getenv("DISCORD_CHANNEL_ID"),
 		HeartbeatURL:            strings.TrimSpace(os.Getenv("HEARTBEAT_URL")),
 		DashboardURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("DASHBOARD_URL")), "/"),
+		WaiverForeverAPIKey:     strings.TrimSpace(os.Getenv("WAIVERFOREVER_API_KEY")),
+		WaiverForeverTemplateID: strings.TrimSpace(os.Getenv("WAIVERFOREVER_TEMPLATE_ID")),
+		WaiverFields: waiverforever.Fields{
+			Name:    strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_NAME")),
+			DOB:     strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_DOB")),
+			Email:   strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_EMAIL")),
+			Address: strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_ADDRESS")),
+			PIN:     strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_PIN")),
+		},
 	}
 
 	c.fromEnv = map[string]bool{}
@@ -369,6 +396,9 @@ func loadRaw() (*Config, []string) {
 	}
 	if c.MaxProvisionPerPass, err = parseIntOr("MAX_PROVISION_PER_PASS", 5); err != nil {
 		problems = append(problems, err.Error())
+	}
+	if (c.WaiverForeverAPIKey == "") != (c.WaiverForeverTemplateID == "") {
+		problems = append(problems, "WAIVERFOREVER_API_KEY and WAIVERFOREVER_TEMPLATE_ID go together: set both to turn waivers on, or neither")
 	}
 	if c.DashboardURL != "" {
 		if u, perr := url.Parse(c.DashboardURL); perr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

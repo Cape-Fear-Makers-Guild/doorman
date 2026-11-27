@@ -22,6 +22,13 @@ type nameFix struct {
 	firstName, lastName string
 }
 
+// waiverInput is the waivers a pass matches against. ok is false when
+// waivers are off or have never been pulled, so no member gets a state.
+type waiverInput struct {
+	ok      bool
+	waivers []domain.Waiver
+}
+
 // policyFix is an active, door-entitled member whose live UniFi user lacks the
 // base access policy. The user is carried so the repair can add the policy
 // without dropping any the user already has.
@@ -44,8 +51,10 @@ type policyFix struct {
 // unifiUsers is a successful listing of the controller; only then is a stored
 // UnifiUserID missing from it flagged stale_unifi_id (a failed listing leaves
 // unifiUsers empty, which would otherwise flag every member). roles is this
-// pass's UniFi user groups (see LoadRoles).
-func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, roles Roles, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
+// pass's UniFi user groups (see LoadRoles), and waivers this pass's signed
+// waivers, matched to members for the dashboard's Waiver card.
+func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, roles Roles,
+	waivers waiverInput, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
@@ -126,9 +135,28 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		byID[row.ID] = row
 	}
 
+	var waiverMatches map[string]waiverMatch
+	if waivers.ok {
+		waiverMatches = matchWaivers(members, func(row *domain.Member) []string {
+			var unifiEmail string
+			if uu, ok := byUnifiID[row.UnifiUserID]; ok && row.UnifiUserID != "" {
+				unifiEmail = uu.Email
+			}
+			return memberEmails(byWixID[row.WixMemberID].Emails, row.PersonalEmail, unifiEmail)
+		}, waivers.waivers)
+		e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches))
+	}
+
 	look := LookupIn(byID)
 	for _, row := range members {
 		st := domain.MemberStatus{MemberID: row.ID, SnapshotAt: now}
+		if m, ok := waiverMatches[row.ID]; ok {
+			st.WaiverState, st.WaiverVia = m.State, m.Via
+			if m.Waiver != nil {
+				signed := m.Waiver.SignedAt
+				st.WaiverID, st.WaiverSignedAt = m.Waiver.ID, &signed
+			}
+		}
 		var problems []string
 
 		if row.ManagedBy == domain.ManagedByFamily {

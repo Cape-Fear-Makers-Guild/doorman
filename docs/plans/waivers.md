@@ -90,10 +90,14 @@ incremental pull would miss.
 | `internal/audit` + `internal/web` | New Problems groups, a Waiver card on the member page, and an "Unmatched waivers" section on the Links page. |
 | `internal/config`, `.env.example`, README | `WAIVERFOREVER_API_KEY`, `WAIVERFOREVER_TEMPLATE_ID`, optional `WAIVERFOREVER_FIELD_{NAME,DOB,EMAIL,ADDRESS,PIN}` title overrides, and two switches: `WAIVER_PIN_SYNC` (on/off) and `WAIVER_ENFORCE` (on/off). |
 
-The migration's four tables:
+The migration's tables:
 
 - `waivers` is the last good snapshot: waiver id, signed_at, name, normalized email, the
-  minors' names, an `adult` flag, and a `pin_ok` flag.
+  minors' names (each with whether they've turned 18 since), an `age` (`adult`, `minor`,
+  or `unknown` for an unreadable DOB, so the two cases can be told apart), and a `pin_ok`
+  flag.
+- `waiver_pull` is one row recording when the last good pull happened, so "no waivers"
+  and "never pulled" can be told apart.
 - `waiver_links` holds manual links from a waiver to a member.
 - `waiver_exemptions` holds people excused from the waiver requirement.
 - `waiver_suggestions` holds the name and address matches from the last pass, for the
@@ -201,7 +205,8 @@ manual waiver link.
 Because a missing waiver turns off a door, this guard matters. If the fetch fails, the
 pass goes on with the **last good snapshot**. The error is recorded on the run, nothing
 new is flagged, and no PINs are set or waiver-based suspensions made. If a pull returns
-far fewer waivers than the snapshot holds (say under half), the new data is withheld the
+far fewer waivers than the snapshot holds (under half, once the snapshot holds at least
+five), the new data is withheld the
 same way #117 withholds unrecognized Wix data. With no good snapshot at all (first boot,
 bad key), enforcement doesn't run.
 

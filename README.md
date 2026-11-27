@@ -192,8 +192,8 @@ engine's snapshot step, refreshed every pass. Two consequences:
 The **Config** page lists the configuration the running process resolved at
 startup: every setting's value and where it came from (an env var, the
 default, a `--mode` flag, or a sandbox scenario). Secrets (`WIX_API_KEY`,
-`UNIFI_BEARER_TOKEN`, `WEB_PASSWORD`, `DISCORD_BOT_TOKEN`, `HEARTBEAT_URL`)
-only say whether they are set, never their value.
+`UNIFI_BEARER_TOKEN`, `WEB_PASSWORD`, `DISCORD_BOT_TOKEN`, `HEARTBEAT_URL`,
+`WAIVERFOREVER_API_KEY`) only say whether they are set, never their value.
 
 ### Plan page
 
@@ -221,7 +221,8 @@ out here (and on the page itself) so it isn't a surprise.
 ### Diagnostics page
 
 The **Diagnostics** page runs read-only connectivity probes against Wix,
-Google Directory, and UniFi Access on demand — useful for confirming
+Google Directory, UniFi Access, and (when [waivers](#signed-waivers) are on)
+WaiverForever on demand — useful for confirming
 credentials and network access are working without waiting for a full
 sync pass. In viewer mode (no sync credentials) the page still
 renders but has no "Run checks" button, since there's nothing local to probe
@@ -396,6 +397,41 @@ members whose access rides on them, flagging sponsors that aren't entitled (or
 can't sponsor at all) and listing orphaned dependents whose sponsor row is
 gone. It's read-only; filter it with `?q=` (name or email) and `?problems=1`.
 
+### Signed waivers
+
+With `WAIVERFOREVER_API_KEY` and `WAIVERFOREVER_TEMPLATE_ID` set, each sync
+pass pulls every approved waiver for that WaiverForever template and matches
+it to a member. This is the first step of
+[the waiver plan](docs/plans/waivers.md): it only reports. Nothing in UniFi
+changes because of a waiver yet.
+
+- **Matching.** A member's waiver is found by email: their Wix login email,
+  then each Wix contact email in order, then the member row's personal email,
+  then their UniFi user's email. The first email with any waivers is the one
+  used. When several members share that email (often a family), the waiver
+  goes to the one whose name matches the name signed on it, or to no one.
+- **Age.** A waiver counts only if its date of birth shows the signer was 18
+  or older on the day they signed. A date of birth doorman can't read counts
+  as not valid.
+- **Family minors.** A family dependent with no valid waiver of their own is
+  covered when a valid waiver from someone in their family lists them, by
+  exact name, as a minor.
+- **Member page.** The **Waiver** row shows *signed*, *covered as a minor*,
+  *not valid* (signed under 18, or no readable date of birth), or *no waiver*,
+  with the signing date, the email it matched on, and the waiver id.
+- **Outages.** A failed pull, or one that returns fewer than half the waivers
+  the last good pull held, is recorded as an error on the pass, and members
+  keep the last good pull's results.
+- **What's stored.** The waiver's id, signing date, signer's name and email,
+  the names of the minors listed on it, and whether it's valid. The PIN, date
+  of birth, and address are read during the pass and never stored or logged.
+
+The Diagnostics page checks the API key and that the template still has a
+field with each title doorman reads (`Name`, `DOB`, `Email`, `Address`, and
+`Select a six-digit numeric PIN number for door access`). If a field is
+renamed in WaiverForever, set the matching `WAIVERFOREVER_FIELD_*` variable to
+the new title.
+
 ### Trying the dashboard without credentials
 
 `cmd/seed-testdb` populates a local SQLite file with realistic dashboard data
@@ -434,7 +470,8 @@ the port.
 - A persistent **SANDBOX** banner tops every page, and the startup logs say so.
 - It refuses to start if any real credential or endpoint is set
   (`WIX_API_KEY`, `GOOGLE_SA_JSON_PATH`, `UNIFI_BASE_URL`,
-  `UNIFI_BEARER_TOKEN`, `DISCORD_BOT_TOKEN`), so a run is never half real.
+  `UNIFI_BEARER_TOKEN`, `DISCORD_BOT_TOKEN`, `WAIVERFOREVER_API_KEY`), so a
+  run is never half real.
   `HEARTBEAT_URL` is ignored.
 - It defaults to `check` mode (`viewer` is refused: it would run no passes).
 - Without `STATE_DB_PATH` it uses a fresh, empty database in a temp
@@ -448,12 +485,13 @@ the port.
 | `default` | A small makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active (and their family dependent), role members, a new sign-up, orphan accounts, and a Links candidate. |
 | `first-deploy` | Wix, Google, and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
 | `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
+| `waivers` | Signed waivers from a fake WaiverForever: matches by login and contact email, an underage signer, an unreadable date of birth, shared family emails, minors on a parent's waiver, role members with and without a waiver, a revoked waiver, and a waiver that matches no one. |
 | `mirror` | The fake world built from the database itself: point `STATE_DB_PATH` at a **copy** of a real or seeded database, and the first pass plans (roughly) nothing. |
 
 The built-in scenarios live in
 [`internal/sandbox/scenarios/`](internal/sandbox/scenarios); a scenario file
-mostly lists `people`, each with optional `wix`, `google`, `unifi`, and
-`member` blocks (see `internal/sandbox/scenario.go` for every field). Dates
+mostly lists `people`, each with optional `wix`, `google`, `unifi`,
+`member`, and `waiver` blocks (see `internal/sandbox/scenario.go` for every field). Dates
 are relative (`"ends_in_days": 5`), so a scenario means the same thing
 whenever it's loaded. Scenario settings (`workspace_domain`,
 `google_roles`, `max_provision_per_pass`, …) fill in whatever env leaves
@@ -479,7 +517,8 @@ The dashboard's **Sandbox** page changes the fake world between passes:
   deactivate them, move door users in and out of user groups (roles).
 - **Failures**: Wix returns zero orders (trips the mass-suspension guard),
   Wix/Google/UniFi return errors or are unreachable, Google answers 409 to
-  every create, welcome emails fail.
+  every create, welcome emails fail, WaiverForever errors or returns a single
+  waiver (trips the waiver pull guard).
 - **Discord**: run `/doorman status`, `check`, and `sync` as the bot; replies
   and pass reports show up in the Discord outbox.
 - **Outboxes**: the welcome emails the fake mailer captured (with the
@@ -682,6 +721,9 @@ All config comes from the environment; required values are validated at startup.
 | `DISCORD_BOT_TOKEN` | – | bot token from the Discord developer portal. See [Discord bot](#discord-bot). |
 | `DISCORD_GUILD_ID` | – | the guild the bot serves: commands register there instantly (rather than globally, which takes up to an hour) and interactions from other guilds are refused. |
 | `DISCORD_CHANNEL_ID` | – | the one channel the bot answers in; it refuses every other channel. |
+| `WAIVERFOREVER_API_KEY` | – | WaiverForever API key (Settings → API in WaiverForever). With `WAIVERFOREVER_TEMPLATE_ID`, turns on [signed waivers](#signed-waivers); set both or neither. Treat it as a secret. |
+| `WAIVERFOREVER_TEMPLATE_ID` | – | the WaiverForever template whose approved waivers are pulled. |
+| `WAIVERFOREVER_FIELD_NAME`, `_DOB`, `_EMAIL`, `_ADDRESS`, `_PIN` | – | the waiver template's field titles, if they differ from `Name`, `DOB`, `Email`, `Address`, and `Select a six-digit numeric PIN number for door access`. Matched case-insensitively. |
 | `HEARTBEAT_URL` | – | dead-man's-switch ping URL, e.g. a healthchecks.io check. In `check`/`sync` mode, each scheduled sync pass that finishes with no errors GETs it; failed passes send nothing. A failed ping is logged and ignored. Unset: no pings. Treat it as a secret. See [Heartbeat](#heartbeat). |
 
 The three `DISCORD_*` rows are needed **together** — set all three to get a bot,

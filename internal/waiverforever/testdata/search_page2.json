@@ -1,0 +1,23 @@
+{
+  "result": true,
+  "msg": "success",
+  "data": {
+    "page": 2,
+    "per_page": 2,
+    "total": 3,
+    "waivers": [
+      {
+        "id": "wv-carol",
+        "status": "approved",
+        "signed_at": 1735905600,
+        "template_id": "tmpl-1",
+        "tracking_id": "trk-carol",
+        "data": [
+          {"id": 1, "title": "Name", "type": "name_field", "first_name": "Carol", "last_name": "Petrov"},
+          {"id": 2, "title": "DOB", "type": "short_answer_field", "value": "sometime in the 90s"},
+          {"id": 3, "title": "Email", "type": "email_field", "value": "carol@example.com"}
+        ]
+      }
+    ]
+  }
+}

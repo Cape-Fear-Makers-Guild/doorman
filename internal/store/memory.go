@@ -24,6 +24,7 @@ type Memory struct {
 	nextRunID   int64
 	entries     []domain.AuditEntry // newest last; ID assigned on save
 	nextEntryID int64
+	waivers     domain.WaiverSnapshot
 }
 
 // NewMemory returns an empty in-memory store.
@@ -300,6 +301,28 @@ func (s *Memory) ListAuditEntries(_ context.Context, limit int) ([]domain.AuditE
 		out = append(out, s.entries[i])
 	}
 	return out, nil
+}
+
+func (s *Memory) SaveWaivers(_ context.Context, snap domain.WaiverSnapshot) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waivers = copyWaivers(snap)
+	return nil
+}
+
+func (s *Memory) LoadWaivers(context.Context) (domain.WaiverSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return copyWaivers(s.waivers), nil
+}
+
+func copyWaivers(snap domain.WaiverSnapshot) domain.WaiverSnapshot {
+	out := domain.WaiverSnapshot{PulledAt: snap.PulledAt}
+	for _, w := range snap.Waivers {
+		w.Minors = append([]domain.WaiverMinor(nil), w.Minors...)
+		out.Waivers = append(out.Waivers, w)
+	}
+	return out
 }
 
 func (s *Memory) Close() error { return nil }

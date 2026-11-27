@@ -257,6 +257,9 @@ type Engine struct {
 	policyMu sync.Mutex
 	policy   policyState // last definitive base-policy validation (see policy.go)
 
+	// waivers pulls signed waivers (see waiver.go). Nil leaves waivers out.
+	waivers WaiverSource
+
 	// notifier receives each pass's report (see notify.go). Nil means passes
 	// report nothing. Set by SetNotifier before the first pass.
 	notifier Notifier
@@ -623,7 +626,13 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
 	// nothing about whether stored ids are still on the controller.
 	unifiOK := err == nil
-	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles, &sum)
+	// Signed waivers: the new pull, or the last good one if it failed.
+	waiverSnap, waiversOK := e.pullWaivers(ctx, &sum)
+	if !waiversOK {
+		waiverSnap.Waivers = nil
+	}
+	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
+		waiverInput{ok: waiversOK, waivers: waiverSnap.Waivers}, &sum)
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
