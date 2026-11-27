@@ -3,7 +3,11 @@
 
 package web
 
-import "github.com/cfmakers/doorman/internal/domain"
+import (
+	"net/url"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
 
 // consoleLinks holds the operator-console identifiers the member detail page
 // deep-links into (issue #64). A zero field disables that provider's link
@@ -41,4 +45,17 @@ func (c consoleLinks) unifiURL(m *domain.Member) string {
 		return ""
 	}
 	return c.UnifiConsoleURL + "/access/admins/users?userId=" + m.UnifiUserID
+}
+
+// waiverURL is a signed waiver's page in the WaiverForever web app, from a
+// real example ("https://app.waiverforever.com/get_signed_doc/<id>"). It's
+// keyed on what looks like the API's waiver id (domain.Waiver.ID), the same
+// ten-characters-and-a-timestamp format; the docs use the tracking id only
+// for pending waivers. It opens only for someone logged in to WaiverForever.
+// Empty when there's no waiver.
+func waiverURL(waiverID string) string {
+	if waiverID == "" {
+		return ""
+	}
+	return "https://app.waiverforever.com/get_signed_doc/" + url.PathEscape(waiverID)
 }

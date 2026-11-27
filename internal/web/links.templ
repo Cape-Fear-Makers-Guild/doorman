@@ -20,7 +20,11 @@ templ (s *Server) LinksPage(lv linksView) {
 			existing Google/UniFi accounts against a member row, so the next pass sees them
 			as already provisioned instead of planning duplicates.
 		</p>
+		if lv.Notice != "" {
+			<p class="form-notice">{ lv.Notice }</p>
+		}
 		@LinkList(lv)
+		@linksWaiverSection(lv)
 		@linkSelectionScript()
 	}
 }

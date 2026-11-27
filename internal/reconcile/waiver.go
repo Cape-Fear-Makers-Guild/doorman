@@ -6,6 +6,7 @@ package reconcile
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -104,6 +105,23 @@ func storedWaiver(w waiverforever.Waiver, now time.Time) domain.Waiver {
 	return d
 }
 
+// loadWaiverManual reads the manual waiver links and exemptions.
+func (e *Engine) loadWaiverManual(ctx context.Context) (waiverManual, error) {
+	links, err := e.store.ListWaiverLinks(ctx)
+	if err != nil {
+		return waiverManual{}, err
+	}
+	exemptions, err := e.store.ListWaiverExemptions(ctx)
+	if err != nil {
+		return waiverManual{}, err
+	}
+	man := waiverManual{links: links, exempt: make(map[string]domain.WaiverExemption, len(exemptions))}
+	for _, ex := range exemptions {
+		man.exempt[ex.MemberID] = ex
+	}
+	return man, nil
+}
+
 // waiverMatch is one member's waiver standing.
 type waiverMatch struct {
 	State  string // domain.WaiverState*
@@ -114,30 +132,91 @@ type waiverMatch struct {
 	MinorNowAdult bool
 }
 
-// matchWaivers decides each member's waiver standing. emailsFor gives a
-// member's emails in the order to try them (normalized). The rules, from
-// docs/plans/waivers.md:
+// waiverManual is the hand-made side of matching: manual waiver links and
+// exemptions.
+type waiverManual struct {
+	links  []domain.WaiverLink
+	exempt map[string]domain.WaiverExemption // by member id
+}
+
+// unmatchedWaiver is a waiver entry no member matched: the waiver's signer
+// (MinorName "") or a minor listed on a valid waiver.
+type unmatchedWaiver struct {
+	Waiver    *domain.Waiver
+	MinorName string
+}
+
+// minorKey identifies a minor entry on a waiver.
+func minorKey(waiverID, name string) string { return waiverID + "\x00" + NormName(name) }
+
+// matchWaivers decides each member's waiver standing, and which waiver
+// entries matched no one. emailsFor gives a member's emails in the order to
+// try them (normalized). The rules, from docs/plans/waivers.md:
 //
-//   - A member's own waivers are those under the first of their emails that
-//     has any. A waiver claimed by several members (a shared family email)
-//     goes to the one whose name matches the signer's, or to no one.
+//   - An exempt member is exempt, whatever their waivers say.
+//   - A manual link as signer makes the waiver that member's own, and takes
+//     it away from email matching.
+//   - Otherwise a member's own waivers are those under the first of their
+//     emails that has any. A waiver claimed by several members (a shared
+//     family email) goes to the one whose name matches the signer's, or to
+//     no one.
 //   - Own waivers signed at 18 or older make the member valid.
-//   - Otherwise a family dependent is covered as a minor when a valid waiver
-//     owned by their sponsor, or by another member of the family, lists
-//     their name.
+//   - Otherwise a member is covered as a minor when a valid waiver lists
+//     them: one linked to them by hand as a minor, or (for a family
+//     dependent) one owned by their sponsor or another member of the family
+//     that lists their exact name.
 //   - Otherwise own waivers that aren't valid make them underage, and no
 //     waiver at all leaves them none.
-func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string, waivers []domain.Waiver) map[string]waiverMatch {
+func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string, waivers []domain.Waiver,
+	man waiverManual) (map[string]waiverMatch, []unmatchedWaiver) {
+	byWaiverID := make(map[string]*domain.Waiver, len(waivers))
 	byEmail := map[string][]*domain.Waiver{}
 	for i := range waivers {
 		w := &waivers[i]
+		byWaiverID[w.ID] = w
 		if w.Email != "" {
 			byEmail[w.Email] = append(byEmail[w.Email], w)
 		}
 	}
+	byID := make(map[string]*domain.Member, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
 
-	// Claims: each member claims every waiver under their first email that
-	// has any.
+	// Manual links to waivers in this pull (a link to a revoked waiver
+	// simply doesn't count).
+	own := map[string][]*domain.Waiver{}  // member id -> own waivers
+	via := map[string]map[string]string{} // member id -> waiver id -> how
+	linkedSigner := map[string]bool{}     // waiver id -> linked as someone's own
+	type minorLink struct {
+		w    *domain.Waiver
+		name string
+	}
+	minorLinks := map[string][]minorLink{} // member id -> minor links
+	addOwn := func(memberID string, w *domain.Waiver, how string) {
+		own[memberID] = append(own[memberID], w)
+		if via[memberID] == nil {
+			via[memberID] = map[string]string{}
+		}
+		via[memberID][w.ID] = how
+	}
+	for _, l := range man.links {
+		w, ok := byWaiverID[l.WaiverID]
+		if !ok || byID[l.MemberID] == nil {
+			continue
+		}
+		if l.MinorName != "" {
+			minorLinks[l.MemberID] = append(minorLinks[l.MemberID], minorLink{w, l.MinorName})
+			continue
+		}
+		if !linkedSigner[w.ID] {
+			linkedSigner[w.ID] = true
+			addOwn(l.MemberID, w, "linked by hand")
+		}
+	}
+
+	// Email claims: each member claims every waiver under their first email
+	// that has any. Waivers linked by hand are already taken.
 	claimedVia := map[string]string{}          // member id -> email
 	claimants := map[string][]*domain.Member{} // waiver id -> members
 	for _, row := range rows {
@@ -148,14 +227,19 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 			}
 			claimedVia[row.ID] = email
 			for _, w := range ws {
-				claimants[w.ID] = append(claimants[w.ID], row)
+				if !linkedSigner[w.ID] {
+					claimants[w.ID] = append(claimants[w.ID], row)
+				}
 			}
 			break
 		}
 	}
 
 	// One waiver, one adult.
-	own := map[string][]*domain.Waiver{}
+	usedSigner := map[string]bool{}
+	for id := range linkedSigner {
+		usedSigner[id] = true
+	}
 	for i := range waivers {
 		w := &waivers[i]
 		cs := claimants[w.ID]
@@ -169,7 +253,8 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 			cs = named
 		}
 		if len(cs) == 1 {
-			own[cs[0].ID] = append(own[cs[0].ID], w)
+			addOwn(cs[0].ID, w, "matched on "+claimedVia[cs[0].ID])
+			usedSigner[w.ID] = true
 		}
 	}
 
@@ -189,60 +274,74 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 
 	out := make(map[string]waiverMatch, len(rows))
 	for _, row := range rows {
+		if ex, ok := man.exempt[row.ID]; ok {
+			out[row.ID] = waiverMatch{State: domain.WaiverStateExempt, Via: "exempt: " + ex.Reason}
+			continue
+		}
 		if w := newest(own[row.ID], true); w != nil {
-			out[row.ID] = waiverMatch{State: domain.WaiverStateValid, Waiver: w, Via: "matched on " + claimedVia[row.ID]}
+			out[row.ID] = waiverMatch{State: domain.WaiverStateValid, Waiver: w, Via: via[row.ID][w.ID]}
 		}
 	}
 
-	// Family minors: a dependent with no valid waiver of their own, listed on
-	// a valid waiver owned by someone in their family.
+	// Minors. A minor entry counts as used once it names a family member or
+	// is linked by hand, even if that member is covered some other way, so
+	// it isn't offered as unmatched.
 	families := map[string][]*domain.Member{} // sponsor id -> sponsor and dependents
-	byID := make(map[string]*domain.Member, len(rows))
 	for _, row := range rows {
-		byID[row.ID] = row
 		if row.SponsorID != "" {
 			families[row.SponsorID] = append(families[row.SponsorID], row)
 		}
 	}
 	for sponsorID, deps := range families {
-		if s, ok := byID[sponsorID]; ok {
-			families[sponsorID] = append(deps, s)
+		if sp, ok := byID[sponsorID]; ok {
+			families[sponsorID] = append(deps, sp)
 		}
 	}
+	usedMinor := map[string]bool{}
 	for _, row := range rows {
-		if row.SponsorID == "" {
-			continue
-		}
-		if _, done := out[row.ID]; done {
-			continue
-		}
 		var best *domain.Waiver
-		var signer *domain.Member
+		var how string
 		var nowAdult bool
-		for _, adult := range families[row.SponsorID] {
-			if adult.ID == row.ID {
-				continue
+		consider := func(w *domain.Waiver, name, by string, grown bool) {
+			usedMinor[minorKey(w.ID, name)] = true
+			if w.Age != domain.WaiverAgeAdult {
+				return
 			}
-			for _, w := range own[adult.ID] {
-				if w.Age != domain.WaiverAgeAdult {
+			if best == nil || w.SignedAt.After(best.SignedAt) {
+				best, how, nowAdult = w, by, grown
+			}
+		}
+		for _, ml := range minorLinks[row.ID] {
+			grown := false
+			for _, m := range ml.w.Minors {
+				if sameName(m.Name, ml.name) {
+					grown = m.Adult
+				}
+			}
+			consider(ml.w, ml.name, "linked by hand as a minor on "+signerName(ml.w)+"'s waiver", grown)
+		}
+		if row.SponsorID != "" {
+			for _, adult := range families[row.SponsorID] {
+				if adult.ID == row.ID {
 					continue
 				}
-				listed, grown := listsMinor(w, row)
-				if !listed {
-					continue
-				}
-				if best == nil || w.SignedAt.After(best.SignedAt) {
-					best, signer, nowAdult = w, adult, grown
+				for _, w := range own[adult.ID] {
+					for _, m := range w.Minors {
+						if sameName(m.Name, row.FirstName+" "+row.LastName) {
+							consider(w, m.Name, "listed as a minor on "+
+								strings.TrimSpace(adult.FirstName+" "+adult.LastName)+"'s waiver", m.Adult)
+						}
+					}
 				}
 			}
 		}
-		if best != nil {
-			via := "listed as a minor on " + strings.TrimSpace(signer.FirstName+" "+signer.LastName) + "'s waiver"
-			if nowAdult {
-				via += "; has turned 18 since"
-			}
-			out[row.ID] = waiverMatch{State: domain.WaiverStateMinor, Waiver: best, Via: via, MinorNowAdult: nowAdult}
+		if _, done := out[row.ID]; done || best == nil {
+			continue
 		}
+		if nowAdult {
+			how += "; has turned 18 since"
+		}
+		out[row.ID] = waiverMatch{State: domain.WaiverStateMinor, Waiver: best, Via: how, MinorNowAdult: nowAdult}
 	}
 
 	for _, row := range rows {
@@ -250,33 +349,121 @@ func matchWaivers(rows []*domain.Member, emailsFor func(*domain.Member) []string
 			continue
 		}
 		if w := newest(own[row.ID], false); w != nil {
-			via := "matched on " + claimedVia[row.ID]
+			how := via[row.ID][w.ID]
 			if w.Age == domain.WaiverAgeUnknown {
-				via += "; date of birth unreadable"
+				how += "; date of birth unreadable"
 			} else {
-				via += "; signed under 18"
+				how += "; signed under 18"
 			}
-			out[row.ID] = waiverMatch{State: domain.WaiverStateUnderage, Waiver: w, Via: via}
+			out[row.ID] = waiverMatch{State: domain.WaiverStateUnderage, Waiver: w, Via: how}
 			continue
 		}
-		via := "no email on file"
+		how := "no email on file"
 		if emails := emailsFor(row); len(emails) > 0 {
-			via = "no waiver under " + strings.Join(emails, ", ")
+			how = "no waiver under " + strings.Join(emails, ", ")
 		}
-		out[row.ID] = waiverMatch{State: domain.WaiverStateNone, Via: via}
+		out[row.ID] = waiverMatch{State: domain.WaiverStateNone, Via: how}
+	}
+
+	var unmatched []unmatchedWaiver
+	for i := range waivers {
+		w := &waivers[i]
+		if !usedSigner[w.ID] {
+			unmatched = append(unmatched, unmatchedWaiver{Waiver: w})
+		}
+		if w.Age != domain.WaiverAgeAdult {
+			continue
+		}
+		for _, m := range w.Minors {
+			if !usedMinor[minorKey(w.ID, m.Name)] {
+				unmatched = append(unmatched, unmatchedWaiver{Waiver: w, MinorName: m.Name})
+			}
+		}
+	}
+	return out, unmatched
+}
+
+// signerName is the name signed on a waiver.
+func signerName(w *domain.Waiver) string {
+	if n := strings.TrimSpace(w.FirstName + " " + w.LastName); n != "" {
+		return n
+	}
+	return "an unnamed signer"
+}
+
+// maxSuggestDistance is how far apart (in edits) two normalized names may be
+// for one to be suggested for the other. maxSuggestions caps the members
+// suggested per entry.
+const (
+	maxSuggestDistance = 2
+	maxSuggestions     = 3
+)
+
+// waiverSuggestions lists each unmatched entry, plus the members it might
+// belong to: those still needing a waiver (no valid waiver of their own and
+// not covered or exempt) whose name is within maxSuggestDistance edits.
+func waiverSuggestions(rows []*domain.Member, matches map[string]waiverMatch, unmatched []unmatchedWaiver) []domain.WaiverSuggestion {
+	var out []domain.WaiverSuggestion
+	for _, u := range unmatched {
+		out = append(out, domain.WaiverSuggestion{WaiverID: u.Waiver.ID, MinorName: u.MinorName, Kind: domain.WaiverSuggestUnmatched})
+		name := u.MinorName
+		if name == "" {
+			name = u.Waiver.FirstName + " " + u.Waiver.LastName
+		}
+		target := NormName(name)
+		if target == "" {
+			continue
+		}
+		type cand struct {
+			id   string
+			dist int
+		}
+		var cands []cand
+		for _, row := range rows {
+			if st := matches[row.ID].State; st != domain.WaiverStateNone && st != domain.WaiverStateUnderage {
+				continue
+			}
+			if d := EditDistance(target, NormName(row.FirstName+" "+row.LastName)); d <= maxSuggestDistance {
+				cands = append(cands, cand{row.ID, d})
+			}
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			if cands[i].dist != cands[j].dist {
+				return cands[i].dist < cands[j].dist
+			}
+			return cands[i].id < cands[j].id
+		})
+		for i, c := range cands {
+			if i == maxSuggestions {
+				break
+			}
+			out = append(out, domain.WaiverSuggestion{WaiverID: u.Waiver.ID, MinorName: u.MinorName,
+				MemberID: c.id, Kind: domain.WaiverSuggestName, Score: float64(c.dist)})
+		}
 	}
 	return out
 }
 
-// listsMinor reports whether w lists row by name in its minors section, and
-// whether that minor has turned 18 since (as of the pull).
-func listsMinor(w *domain.Waiver, row *domain.Member) (listed, nowAdult bool) {
-	for _, m := range w.Minors {
-		if sameName(m.Name, row.FirstName+" "+row.LastName) {
-			return true, m.Adult
-		}
+// EditDistance is the Levenshtein distance between a and b, in runes.
+func EditDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
 	}
-	return false, false
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }
 
 // Waiver problem codes (member_status.problems).
@@ -294,6 +481,8 @@ func waiverProblem(m waiverMatch, row *domain.Member, entitled bool) string {
 		return ""
 	}
 	switch {
+	case m.State == domain.WaiverStateExempt:
+		return ""
 	case m.State == domain.WaiverStateNone:
 		return ProblemMissingWaiver
 	case m.State == domain.WaiverStateUnderage:
@@ -304,15 +493,15 @@ func waiverProblem(m waiverMatch, row *domain.Member, entitled bool) string {
 	return ""
 }
 
-// sameName compares two names after normalizing (normName).
+// sameName compares two names after normalizing (NormName).
 func sameName(a, b string) bool {
-	na, nb := normName(a), normName(b)
+	na, nb := NormName(a), NormName(b)
 	return na != "" && na == nb
 }
 
-// normName lowercases a name, drops punctuation, and collapses whitespace:
+// NormName lowercases a name, drops punctuation, and collapses whitespace:
 // "O'Brien,  Mary-Kate " and "obrien marykate" compare equal.
-func normName(s string) string {
+func NormName(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
 		switch {

@@ -105,6 +105,28 @@ type Store interface {
 	// has never been one.
 	LoadWaivers(ctx context.Context) (domain.WaiverSnapshot, error)
 
+	// ListWaiverLinks returns every manual waiver link.
+	ListWaiverLinks(ctx context.Context) ([]domain.WaiverLink, error)
+	// LinkWaiver records a manual waiver link, replacing any link between the
+	// same member and waiver.
+	LinkWaiver(ctx context.Context, l domain.WaiverLink) error
+	// UnlinkWaiver removes a manual waiver link. Removing one that doesn't
+	// exist is not an error.
+	UnlinkWaiver(ctx context.Context, memberID, waiverID string) error
+	// ListWaiverExemptions returns every waiver exemption.
+	ListWaiverExemptions(ctx context.Context) ([]domain.WaiverExemption, error)
+	// ExemptFromWaiver records (or replaces) a member's waiver exemption.
+	ExemptFromWaiver(ctx context.Context, e domain.WaiverExemption) error
+	// RemoveWaiverExemption removes a member's exemption. Removing one that
+	// doesn't exist is not an error.
+	RemoveWaiverExemption(ctx context.Context, memberID string) error
+	// SaveWaiverSuggestions replaces the unmatched waiver entries and their
+	// suggestions with a pass's.
+	SaveWaiverSuggestions(ctx context.Context, ss []domain.WaiverSuggestion) error
+	// ListWaiverSuggestions returns the last pass's unmatched waiver entries
+	// and suggestions.
+	ListWaiverSuggestions(ctx context.Context) ([]domain.WaiverSuggestion, error)
+
 	// Close releases any underlying resources.
 	Close() error
 }

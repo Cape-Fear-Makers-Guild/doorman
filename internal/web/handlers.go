@@ -218,6 +218,13 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 	for _, v := range views {
 		if v.Member.ID == id {
 			v.Notice = clearNotice(r)
+			if v.Notice == "" {
+				v.Notice = waiverNotice(r)
+			}
+			if v.WaiverLinks, v.Exemption, err = s.memberWaiverData(r, id); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			s.render(w, r, s.MemberPage(v))
 			return
 		}
@@ -502,6 +509,11 @@ func (s *Server) handleLinks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if lv.Waivers, err = s.unmatchedWaivers(r); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	lv.Notice = waiverNotice(r)
 	s.render(w, r, s.LinksPage(lv))
 }
 

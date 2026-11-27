@@ -100,8 +100,10 @@ The migration's tables:
   and "never pulled" can be told apart.
 - `waiver_links` holds manual links from a waiver to a member.
 - `waiver_exemptions` holds people excused from the waiver requirement.
-- `waiver_suggestions` holds the name and address matches from the last pass, for the
-  Links page.
+- `waiver_suggestions` holds the last pass's unmatched waiver entries (a signer who
+  matched no one, or a minor on a valid waiver who covers no one), each with the name
+  matches (and later address matches) suggested for it, for the Links page. Migration 019
+  reshaped it for that: an entry is a row with an empty `member_id`.
 
 The PIN, DOB, and address are **never stored**. They're used in memory during the pass
 and then dropped.

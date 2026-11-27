@@ -417,8 +417,10 @@ UniFi changes because of a waiver yet.
   covered when a valid waiver from someone in their family lists them, by
   exact name, as a minor.
 - **Member page.** The **Waiver** row shows *signed*, *covered as a minor*,
-  *not valid* (signed under 18, or no readable date of birth), or *no waiver*,
-  with the signing date, the email it matched on, and the waiver id.
+  *not valid* (signed under 18, or no readable date of birth), *exempt*, or
+  *no waiver*, with the signing date, the email it matched on, and a link to
+  the signed waiver in WaiverForever (which opens for anyone logged in there).
+  The Links page's unmatched waivers link to theirs the same way.
 - **Problems page.** Active members who need door access (entitled members,
   family dependents, role members, and manual members) are listed under
   **No signed waiver** when no waiver covers them, and under **Waiver not
@@ -427,7 +429,23 @@ UniFi changes because of a waiver yet.
   listed under **Covered as a minor but has turned 18**. Suspended members
   aren't listed. Each row says which emails were tried, or which waiver
   matched. These can't be dismissed; a manual waiver link or an exemption
-  (coming next) is how one is cleared without a new waiver.
+  is how one is cleared without a new waiver.
+- **Linking by hand.** The Links page's **Unmatched waivers** list shows
+  every waiver whose signer matched no member, and every minor on a valid
+  waiver who covers no member, as of the last pass. Each suggests members
+  still needing a waiver whose name is within two letters of the one on the
+  waiver ("Jon Smith" for John Smith); **Confirm** links it. A member page's
+  **Link a waiver** offers the whole list, closest names first, to link a
+  waiver as the member's own or as a minor listed on it. A manual link wins
+  over email matching (and takes the waiver away from anyone who matched it
+  by email), but the waiver still has to be valid. **Unlink** removes one.
+- **Exemptions.** **Exempt from waiver** on a member page (with a reason)
+  excuses them: they show *exempt* and are never flagged. **Remove
+  exemption** undoes it. Links, unlinks, and exemptions are recorded in the
+  audit log and change only doorman's own database. A linked entry leaves the
+  Unmatched waivers list at once, and a linked or exempt member stops being
+  suggested; the member's Waiver status and the Problems page catch up on the
+  next sync pass (run a check from the Plan page to update them now).
 - **Outages.** A failed pull, or one that returns fewer than half the waivers
   the last good pull held, is recorded as an error on the pass, and members
   keep the last good pull's results. Such a pass flags nobody new: members

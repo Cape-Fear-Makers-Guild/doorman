@@ -534,6 +534,7 @@ func TestWaiversScenario_Matches(t *testing.T) {
 		"Uma Lin":      "none ",
 		"John Smith":   "none ",
 		"Nia Hart":     "none ",
+		"Lia Grant":    "none ",
 		"Ned Park":     "none ",
 	} {
 		if got[name] != want {
@@ -551,7 +552,7 @@ func TestWaiversScenario_Matches(t *testing.T) {
 		}
 	}
 	for code, want := range map[string]string{
-		"missing_waiver":  "Carol Petrov, Jo Grant, John Smith, Nia Hart, Rita Moss, Uma Lin",
+		"missing_waiver":  "Carol Petrov, Jo Grant, John Smith, Lia Grant, Nia Hart, Rita Moss, Uma Lin",
 		"underage_waiver": "Dana Reyes, Evan Cole",
 		"minor_now_adult": "Max Fox",
 	} {
@@ -571,6 +572,50 @@ func TestWaiversScenario_Matches(t *testing.T) {
 		}
 		if w.ID == "waiver-sam-fox" && (len(w.Minors) != 2 || w.Minors[0].Adult || !w.Minors[1].Adult) {
 			t.Errorf("sam's minors = %+v, want Max (only) now adult", w.Minors)
+		}
+	}
+
+	// Unmatched entries and suggestions: Jon's waiver for John, Leah for Lia.
+	ss, err := h.st.ListWaiverSuggestions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]string{}
+	for _, r := range rows {
+		byName[r.ID] = r.FirstName + " " + r.LastName
+	}
+	suggested := map[string]string{}
+	for _, s := range ss {
+		if s.Kind == domain.WaiverSuggestName {
+			suggested[s.WaiverID+"/"+s.MinorName] = byName[s.MemberID]
+		}
+	}
+	if suggested["waiver-jon-smith-waiver/"] != "John Smith" || suggested["waiver-lee-grant/Leah Grant"] != "Lia Grant" {
+		t.Errorf("suggestions = %v", suggested)
+	}
+
+	// Linking both and exempting Nia clears their problems.
+	idOf := map[string]string{}
+	for id, n := range byName {
+		idOf[n] = id
+	}
+	for _, l := range []domain.WaiverLink{
+		{MemberID: idOf["John Smith"], WaiverID: "waiver-jon-smith-waiver"},
+		{MemberID: idOf["Lia Grant"], WaiverID: "waiver-lee-grant", MinorName: "Leah Grant"},
+	} {
+		if err := h.st.LinkWaiver(ctx, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.st.ExemptFromWaiver(ctx, domain.WaiverExemption{MemberID: idOf["Nia Hart"], Reason: "staff"}); err != nil {
+		t.Fatal(err)
+	}
+	h.pass(t, false)
+	statuses, _ = h.st.ListMemberStatus(ctx)
+	for name, want := range map[string]string{"John Smith": "valid", "Lia Grant": "minor", "Nia Hart": "exempt"} {
+		st := statuses[idOf[name]]
+		if st.WaiverState != want || len(st.Problems) > 0 && strings.Contains(strings.Join(st.Problems, ","), "waiver") {
+			t.Errorf("%s after link/exempt = %s %v", name, st.WaiverState, st.Problems)
 		}
 	}
 

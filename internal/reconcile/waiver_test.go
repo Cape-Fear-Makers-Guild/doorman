@@ -154,7 +154,7 @@ func TestMatchWaivers(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := matchWaivers(tc.rows, emailsFor, tc.waivers)
+			got, _ := matchWaivers(tc.rows, emailsFor, tc.waivers, waiverManual{})
 			for id, w := range tc.want {
 				g := got[id]
 				var gotID string
@@ -379,7 +379,7 @@ func TestMatchWaivers_MinorNowAdultAndNoneVia(t *testing.T) {
 	}
 	waivers := []domain.Waiver{{ID: "ws", FirstName: "Sam", LastName: "Fox", Email: "sam@x", Age: domain.WaiverAgeAdult,
 		Minors: []domain.WaiverMinor{{Name: "Kid Fox"}, {Name: "Max Fox", Adult: true}}}}
-	got := matchWaivers(rows, func(r *domain.Member) []string { return memberEmails(nil, r.PersonalEmail, "") }, waivers)
+	got, _ := matchWaivers(rows, func(r *domain.Member) []string { return memberEmails(nil, r.PersonalEmail, "") }, waivers, waiverManual{})
 	if got["k"].MinorNowAdult || !got["m"].MinorNowAdult || !strings.Contains(got["m"].Via, "turned 18") {
 		t.Errorf("kid = %+v, max = %+v", got["k"], got["m"])
 	}
@@ -497,5 +497,151 @@ func TestReconcile_StalePassRaisesNoNewWaiverProblems(t *testing.T) {
 	}
 	if hasProblem(janeStatus(t, st), ProblemMissingWaiver) {
 		t.Error("jane flagged")
+	}
+}
+
+func TestMatchWaivers_LinksExemptionsUnmatched(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	rows := []*domain.Member{
+		{ID: "john", FirstName: "John", LastName: "Smith", PersonalEmail: "john@x"},
+		{ID: "ann", FirstName: "Ann", LastName: "Lee", PersonalEmail: "ann@x"},
+		{ID: "sam", FirstName: "Sam", LastName: "Fox", PersonalEmail: "sam@x"},
+		{ID: "kidd", FirstName: "Kidd", LastName: "Fox", SponsorID: "sam"},
+		{ID: "boss", FirstName: "Pat", LastName: "Boss"},
+	}
+	waivers := []domain.Waiver{
+		{ID: "jon", FirstName: "Jon", LastName: "Smith", Email: "jsmith1987@x", Age: domain.WaiverAgeAdult, SignedAt: t0},
+		// Ann's email waiver, which a link hands to John instead.
+		{ID: "ann-old", FirstName: "Ann", LastName: "Lee", Email: "ann@x", Age: domain.WaiverAgeAdult, SignedAt: t0},
+		{ID: "sam", FirstName: "Sam", LastName: "Fox", Email: "sam@x", Age: domain.WaiverAgeAdult, SignedAt: t0,
+			Minors: []domain.WaiverMinor{{Name: "Kid Fox"}, {Name: "Nobody Fox"}}},
+		{ID: "stray", FirstName: "Zed", LastName: "Quux", Email: "zed@x", Age: domain.WaiverAgeAdult, SignedAt: t0},
+	}
+	emailsFor := func(r *domain.Member) []string { return memberEmails(nil, r.PersonalEmail, "") }
+	idOf := func(m waiverMatch) string {
+		if m.Waiver == nil {
+			return ""
+		}
+		return m.Waiver.ID
+	}
+
+	// No manual data: Jon's waiver is unmatched and suggested for John;
+	// Kid Fox on Sam's waiver is a near miss for Kidd.
+	got, unmatched := matchWaivers(rows, emailsFor, waivers, waiverManual{})
+	if got["john"].State != domain.WaiverStateNone || got["kidd"].State != domain.WaiverStateNone {
+		t.Fatalf("john = %+v, kidd = %+v", got["john"], got["kidd"])
+	}
+	var entries []string
+	for _, u := range unmatched {
+		entries = append(entries, u.Waiver.ID+"/"+u.MinorName)
+	}
+	if want := "jon/ sam/Kid Fox sam/Nobody Fox stray/"; strings.Join(entries, " ") != want {
+		t.Errorf("unmatched = %v, want %s", entries, want)
+	}
+	sugg := map[string]string{}
+	for _, s := range waiverSuggestions(rows, got, unmatched) {
+		if s.Kind == domain.WaiverSuggestName {
+			sugg[s.WaiverID+"/"+s.MinorName] += s.MemberID
+		}
+	}
+	if sugg["jon/"] != "john" || sugg["sam/Kid Fox"] != "kidd" || sugg["stray/"] != "" {
+		t.Errorf("suggestions = %v", sugg)
+	}
+
+	// Links: Jon's waiver to John as signer, Ann's to John too (taking it
+	// from Ann), Kid Fox to Kidd as a minor. Pat is exempt.
+	man := waiverManual{
+		links: []domain.WaiverLink{
+			{MemberID: "john", WaiverID: "jon"},
+			{MemberID: "kidd", WaiverID: "sam", MinorName: "Kid Fox"},
+			{MemberID: "john", WaiverID: "ann-old"},
+			{MemberID: "john", WaiverID: "revoked-since"},
+		},
+		exempt: map[string]domain.WaiverExemption{"boss": {MemberID: "boss", Reason: "staff"}},
+	}
+	got, unmatched = matchWaivers(rows, emailsFor, waivers, man)
+	for id, want := range map[string]string{
+		"john": domain.WaiverStateValid, "ann": domain.WaiverStateNone,
+		"kidd": domain.WaiverStateMinor, "boss": domain.WaiverStateExempt,
+	} {
+		if got[id].State != want {
+			t.Errorf("%s = %+v, want %s", id, got[id], want)
+		}
+	}
+	if !strings.Contains(got["john"].Via, "linked by hand") || idOf(got["kidd"]) != "sam" ||
+		!strings.Contains(got["kidd"].Via, "linked by hand as a minor on Sam Fox's waiver") || got["boss"].Via != "exempt: staff" {
+		t.Errorf("via: john %q, kidd %q, boss %q", got["john"].Via, got["kidd"].Via, got["boss"].Via)
+	}
+	entries = nil
+	for _, u := range unmatched {
+		entries = append(entries, u.Waiver.ID+"/"+u.MinorName)
+	}
+	if want := "sam/Nobody Fox stray/"; strings.Join(entries, " ") != want {
+		t.Errorf("unmatched after links = %v, want %s", entries, want)
+	}
+	if waiverProblem(got["boss"], &domain.Member{ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}, false) != "" {
+		t.Error("an exempt member was flagged")
+	}
+}
+
+func TestEditDistance(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+	}{
+		{"jon smith", "john smith", 1}, {"", "abc", 3}, {"kitten", "sitting", 3}, {"same", "same", 0}, {"zoë", "zoe", 1},
+	} {
+		if got := EditDistance(tc.a, tc.b); got != tc.want {
+			t.Errorf("EditDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestReconcile_WaiverLinkAndExemption(t *testing.T) {
+	ctx := context.Background()
+	var logs bytes.Buffer
+	eng, wf, st := waiverEngine(t, &logs)
+	wf.Waivers = []waiverforever.Waiver{{ID: "w-typo", First: "Jane", Last: "Smyth", Email: "jane@typo.com",
+		SignedAt: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), DOB: waiverforever.Date{Year: 1990, Month: 1, Day: 1, OK: true}}}
+	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	js := janeStatus(t, st)
+	if !hasProblem(js, ProblemMissingWaiver) {
+		t.Fatalf("jane = %+v", js)
+	}
+	ss, _ := st.ListWaiverSuggestions(ctx)
+	var suggested bool
+	for _, s := range ss {
+		suggested = suggested || (s.WaiverID == "w-typo" && s.MemberID == js.MemberID)
+	}
+	if !suggested {
+		t.Fatalf("suggestions = %+v, want w-typo suggested for jane", ss)
+	}
+
+	if err := st.LinkWaiver(ctx, domain.WaiverLink{MemberID: js.MemberID, WaiverID: "w-typo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if js := janeStatus(t, st); js.WaiverState != domain.WaiverStateValid || hasProblem(js, ProblemMissingWaiver) {
+		t.Fatalf("jane after link = %+v", js)
+	}
+	if ss, _ := st.ListWaiverSuggestions(ctx); len(ss) != 0 {
+		t.Errorf("suggestions after link = %+v", ss)
+	}
+
+	if err := st.UnlinkWaiver(ctx, js.MemberID, "w-typo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ExemptFromWaiver(ctx, domain.WaiverExemption{MemberID: js.MemberID, Reason: "board member"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if js := janeStatus(t, st); js.WaiverState != domain.WaiverStateExempt || len(js.Problems) > 0 && hasProblem(js, ProblemMissingWaiver) {
+		t.Fatalf("jane exempt = %+v", js)
 	}
 }

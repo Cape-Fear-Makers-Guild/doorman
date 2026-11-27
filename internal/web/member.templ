@@ -78,8 +78,8 @@ templ (s *Server) MemberPage(v memberView) {
 						if v.Status.WaiverVia != "" {
 							<span class="muted">— { v.Status.WaiverVia }</span>
 						}
-						if v.Status.WaiverID != "" {
-							<span class="muted">(waiver { v.Status.WaiverID })</span>
+						if href := waiverURL(v.Status.WaiverID); href != "" {
+							<a class="rowlink" href={ templ.URL(href) } target="_blank" rel="noopener noreferrer">open in WaiverForever ↗</a>
 						}
 					</td>
 				</tr>
@@ -96,6 +96,8 @@ templ (s *Server) MemberPage(v memberView) {
 				</td>
 			</tr>
 		</table>
+
+		@memberWaiverSection(v)
 
 		if len(v.Status.Problems) > 0 {
 			<h2>Problems</h2>

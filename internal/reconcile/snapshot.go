@@ -141,14 +141,27 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 
 	var waiverMatches map[string]waiverMatch
 	if waivers.ok {
-		waiverMatches = matchWaivers(members, func(row *domain.Member) []string {
-			var unifiEmail string
-			if uu, ok := byUnifiID[row.UnifiUserID]; ok && row.UnifiUserID != "" {
-				unifiEmail = uu.Email
+		man, err := e.loadWaiverManual(ctx)
+		if err != nil {
+			// Without the links and exemptions, matching would flag members
+			// a person has already sorted out: skip waivers this pass.
+			e.recordErr(sum, "snapshot: load waiver links and exemptions failed", err)
+			waivers.ok = false
+		} else {
+			var unmatched []unmatchedWaiver
+			waiverMatches, unmatched = matchWaivers(members, func(row *domain.Member) []string {
+				var unifiEmail string
+				if uu, ok := byUnifiID[row.UnifiUserID]; ok && row.UnifiUserID != "" {
+					unifiEmail = uu.Email
+				}
+				return memberEmails(byWixID[row.WixMemberID].Emails, row.PersonalEmail, unifiEmail)
+			}, waivers.waivers, man)
+			if err := e.store.SaveWaiverSuggestions(ctx, waiverSuggestions(members, waiverMatches, unmatched)); err != nil {
+				e.recordErr(sum, "snapshot: save waiver suggestions failed", err)
 			}
-			return memberEmails(byWixID[row.WixMemberID].Emails, row.PersonalEmail, unifiEmail)
-		}, waivers.waivers)
-		e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches))
+			e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches),
+				"links", len(man.links), "exemptions", len(man.exempt), "unmatched", len(unmatched))
+		}
 	}
 	// On a stale pass a waiver problem is kept only where last pass had it.
 	var hadWaiverProblem map[string]map[string]bool

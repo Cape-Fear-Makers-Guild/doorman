@@ -1,0 +1,207 @@
+// Copyright (C) 2026 Cape Fear Makers Guild
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package web
+
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+)
+
+// memberWaiverSection is the member page's Waiver section: manual links and
+// an exemption, with their write actions when this process can write. It's
+// shown once waivers are on (the member has a waiver state) or the member
+// has a link or exemption from before.
+templ memberWaiverSection(v memberView) {
+	if v.Status.WaiverState != "" || len(v.WaiverLinks) > 0 || v.Exemption != nil {
+		<h2>Waiver</h2>
+		if v.Exemption != nil {
+			<p>
+				@badge("accent", "exempt")
+				{ v.Exemption.Reason }
+				<span class="muted">
+					— by { v.Exemption.ExemptedBy } on { v.Exemption.ExemptedAt.Local().Format("2006-01-02") }
+				</span>
+			</p>
+		}
+		if len(v.WaiverLinks) > 0 {
+			<table>
+				<thead>
+					<tr>
+						<th>Linked by hand</th><th>Linked</th>
+						if v.CanWrite {
+							<th></th>
+						}
+					</tr>
+				</thead>
+				<tbody>
+					for _, l := range v.WaiverLinks {
+						<tr>
+							<td>
+								{ waiverLinkText(l) }
+								<a class="rowlink" href={ templ.URL(waiverURL(l.WaiverID)) } target="_blank" rel="noopener noreferrer">open ↗</a>
+							</td>
+							<td class="muted">{ l.LinkedAt.Local().Format("2006-01-02") } by { l.LinkedBy }</td>
+							if v.CanWrite {
+								<td class="row-action">
+									<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/waiver-unlink") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), "Remove this waiver link? The next check shows whether another waiver still covers "+memberName(v)+".") }>
+										<input type="hidden" name="waiver_id" value={ l.WaiverID }/>
+										<button type="submit" class="small">Unlink</button>
+									</form>
+								</td>
+							}
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+		if v.CanWrite {
+			<div class="actions-bar">
+				<a href={ templ.URL("/members/" + v.Member.ID + "/waiver-link") }>
+					<button type="button">Link a waiver</button>
+				</a>
+				if v.Exemption != nil {
+					<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/waiver-unexempt") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), "Remove "+memberName(v)+"'s waiver exemption? They'll need a signed waiver again.") }>
+						<button type="submit">Remove exemption</button>
+					</form>
+				} else {
+					<form class="waiver-exempt" method="post" action={ templ.URL("/members/" + v.Member.ID + "/waiver-exempt") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), "Exempt "+memberName(v)+" from the waiver requirement? They won't be flagged for a missing waiver, and won't get a door PIN from one.") }>
+						<input type="text" name="reason" placeholder="reason for the exemption" aria-label="reason for the exemption" required/>
+						<button type="submit">Exempt from waiver</button>
+					</form>
+				}
+			</div>
+		}
+	}
+}
+
+// waiverLinkText describes a manual link: whose waiver, and as what.
+func waiverLinkText(l waiverLinkView) string {
+	signer := l.Signer
+	if signer == "" {
+		return "a waiver no longer in WaiverForever's approved list"
+	}
+	if l.MinorName != "" {
+		return "as minor " + l.MinorName + " on " + signer + "'s waiver"
+	}
+	return signer + "'s waiver"
+}
+
+// WaiverLinkPage lists the unmatched waiver entries a member could be linked
+// to.
+templ (s *Server) WaiverLinkPage(v waiverLinkPageView) {
+	@s.layout("doorman — link a waiver", "members") {
+		<h1>Link a waiver</h1>
+		<p class="muted">
+			For <a href={ templ.URL("/members/" + v.Member.ID) }>{ v.Member.FirstName } { v.Member.LastName }</a>.
+			These are the waivers whose signer matched no member, and the minors listed on waivers who
+			cover no member, as of the last sync pass. Suggested ones and the closest names come first.
+		</p>
+		if len(v.Entries) == 0 {
+			<p class="empty">No unmatched waivers.</p>
+		} else {
+			@waiverEntryTable(v.Entries, v.Member.ID, "", true)
+		}
+		<script>
+			function confirmManualAction(event, message) {
+				if (!confirm(message)) event.preventDefault();
+			}
+		</script>
+	}
+}
+
+// waiverEntryTable lists unmatched entries. With memberID set, each row gets
+// a Link button for that member; otherwise (the Links page) each suggestion
+// gets one. ret is the form's return value ("links" or ""). canWrite hides
+// the buttons in a process that can't write.
+templ waiverEntryTable(entries []waiverEntryView, memberID, ret string, canWrite bool) {
+	<table class="sortable">
+		<thead>
+			<tr>
+				<th>Who</th><th>Signed by</th><th>Email on waiver</th><th>Signed</th>
+				if memberID != "" {
+					<th></th>
+				} else {
+					<th>Suggested member</th>
+				}
+			</tr>
+		</thead>
+		<tbody>
+			for _, e := range entries {
+				<tr>
+					<td>
+						{ e.Who() }
+						if e.MinorName != "" {
+							@badge("muted", "minor")
+						}
+						if e.MinorName == "" && e.Age != domain.WaiverAgeAdult {
+							@badge("bad", "not valid")
+						}
+					</td>
+					<td>
+						{ e.Signer }
+						<a class="rowlink" href={ templ.URL(waiverURL(e.WaiverID)) } target="_blank" rel="noopener noreferrer">open ↗</a>
+					</td>
+					<td>{ e.Email }</td>
+					<td class="muted">{ e.SignedAt.Local().Format("2006-01-02") }</td>
+					if memberID != "" {
+						<td class="row-action">
+							@waiverLinkForm(memberID, e, ret, "Link")
+						</td>
+					} else {
+						<td>
+							for _, sg := range e.Suggestions {
+								<div class="waiver-suggestion">
+									<a class="rowlink" href={ templ.URL("/members/" + sg.MemberID) }>{ sg.Name }</a>
+									if canWrite {
+										@waiverLinkForm(sg.MemberID, e, ret, "Confirm")
+									}
+								</div>
+							}
+							if len(e.Suggestions) == 0 {
+								<span class="muted">none — link one from a member's page</span>
+							}
+						</td>
+					}
+				</tr>
+			}
+		</tbody>
+	</table>
+}
+
+templ waiverLinkForm(memberID string, e waiverEntryView, ret, label string) {
+	<form class="inline" method="post" action={ templ.URL("/members/" + memberID + "/waiver-link") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), waiverLinkConfirm(e)) }>
+		<input type="hidden" name="waiver_id" value={ e.WaiverID }/>
+		<input type="hidden" name="minor_name" value={ e.MinorName }/>
+		if ret != "" {
+			<input type="hidden" name="return" value={ ret }/>
+		}
+		<button type="submit" class="small">{ label }</button>
+	</form>
+}
+
+func waiverLinkConfirm(e waiverEntryView) string {
+	if e.MinorName != "" {
+		return "Link this member as minor " + e.MinorName + " on " + e.Signer + "'s waiver? It counts once the waiver is valid."
+	}
+	return "Link " + e.Signer + "'s waiver (signed " + e.SignedAt.Local().Format("2006-01-02") + ") to this member as their own?"
+}
+
+// linksWaiverSection is the Links page's "Unmatched waivers" list.
+templ linksWaiverSection(lv linksView) {
+	if len(lv.Waivers) > 0 {
+		<h2>Unmatched waivers ({ strconv.Itoa(len(lv.Waivers)) })</h2>
+		<p class="muted">
+			Signed waivers whose signer matched no member, and minors on waivers who cover no member. A
+			suggested member's name is within two letters of the name on the waiver. Confirming links the
+			waiver to them by hand; a check pass then updates their Waiver status.
+		</p>
+		@waiverEntryTable(lv.Waivers, "", "links", lv.HasRunner)
+		<script>
+			function confirmManualAction(event, message) {
+				if (!confirm(message)) event.preventDefault();
+			}
+		</script>
+	}
+}

@@ -42,8 +42,12 @@ type memberView struct {
 	// reactivate/delete), so the detail page can show or hide those actions.
 	CanWrite bool
 	// Notice is a one-off confirmation shown above the page, read from the
-	// redirect's query (see clearNotice).
+	// redirect's query (see clearNotice, waiverNotice).
 	Notice string
+	// WaiverLinks and Exemption are the member's manual waiver links and
+	// waiver exemption (see waivers.go). Set only on the member page.
+	WaiverLinks []waiverLinkView
+	Exemption   *domain.WaiverExemption
 }
 
 // dependentView is one row under a sponsor's Dependents section: a
@@ -214,6 +218,8 @@ type linksView struct {
 	HasRunner     bool                   // this process owns the state database → links can be applied
 	ApplyEnabled  bool                   // …and may mutate UniFi, which the name-match tier needs
 	Bulk          *linkBulkResult        // set only right after a bulk apply, to report the outcome
+	Waivers       []waiverEntryView      // unmatched waivers, with suggested members
+	Notice        string                 // a waiver action's confirmation (see waiverNotice)
 }
 
 // Total is the number of proposals on offer, for the page's summary line.
@@ -648,6 +654,8 @@ func waiverBadge(state string) (class, text string) {
 		return "ok", "covered as a minor"
 	case domain.WaiverStateUnderage:
 		return "bad", "not valid"
+	case domain.WaiverStateExempt:
+		return "accent", "exempt"
 	default:
 		return "warn", "no waiver"
 	}

@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -25,6 +26,9 @@ type Memory struct {
 	entries     []domain.AuditEntry // newest last; ID assigned on save
 	nextEntryID int64
 	waivers     domain.WaiverSnapshot
+	waiverLinks []domain.WaiverLink
+	exemptions  map[string]domain.WaiverExemption
+	suggestions []domain.WaiverSuggestion
 }
 
 // NewMemory returns an empty in-memory store.
@@ -323,6 +327,79 @@ func copyWaivers(snap domain.WaiverSnapshot) domain.WaiverSnapshot {
 		out.Waivers = append(out.Waivers, w)
 	}
 	return out
+}
+
+func (s *Memory) ListWaiverLinks(context.Context) ([]domain.WaiverLink, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.WaiverLink(nil), s.waiverLinks...), nil
+}
+
+func (s *Memory) LinkWaiver(_ context.Context, l domain.WaiverLink) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, have := range s.waiverLinks {
+		if have.MemberID == l.MemberID && have.WaiverID == l.WaiverID {
+			s.waiverLinks[i] = l
+			return nil
+		}
+	}
+	s.waiverLinks = append(s.waiverLinks, l)
+	return nil
+}
+
+func (s *Memory) UnlinkWaiver(_ context.Context, memberID, waiverID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.waiverLinks[:0]
+	for _, l := range s.waiverLinks {
+		if l.MemberID != memberID || l.WaiverID != waiverID {
+			out = append(out, l)
+		}
+	}
+	s.waiverLinks = out
+	return nil
+}
+
+func (s *Memory) ListWaiverExemptions(context.Context) ([]domain.WaiverExemption, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]domain.WaiverExemption, 0, len(s.exemptions))
+	for _, e := range s.exemptions {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].MemberID < out[j].MemberID })
+	return out, nil
+}
+
+func (s *Memory) ExemptFromWaiver(_ context.Context, e domain.WaiverExemption) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exemptions == nil {
+		s.exemptions = map[string]domain.WaiverExemption{}
+	}
+	s.exemptions[e.MemberID] = e
+	return nil
+}
+
+func (s *Memory) RemoveWaiverExemption(_ context.Context, memberID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.exemptions, memberID)
+	return nil
+}
+
+func (s *Memory) SaveWaiverSuggestions(_ context.Context, ss []domain.WaiverSuggestion) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.suggestions = append([]domain.WaiverSuggestion(nil), ss...)
+	return nil
+}
+
+func (s *Memory) ListWaiverSuggestions(context.Context) ([]domain.WaiverSuggestion, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.WaiverSuggestion(nil), s.suggestions...), nil
 }
 
 func (s *Memory) Close() error { return nil }

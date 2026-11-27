@@ -761,3 +761,111 @@ func nonNilMinors(m []domain.WaiverMinor) []domain.WaiverMinor {
 	}
 	return m
 }
+
+// --- waiver links, exemptions, suggestions ---
+
+func (s *SQLite) ListWaiverLinks(ctx context.Context) ([]domain.WaiverLink, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT member_id, waiver_id, minor_name, linked_by, linked_at FROM waiver_links ORDER BY linked_at, member_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.WaiverLink
+	for rows.Next() {
+		var l domain.WaiverLink
+		var at string
+		if err := rows.Scan(&l.MemberID, &l.WaiverID, &l.MinorName, &l.LinkedBy, &at); err != nil {
+			return nil, err
+		}
+		l.LinkedAt, _ = time.Parse(time.RFC3339, at)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) LinkWaiver(ctx context.Context, l domain.WaiverLink) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO waiver_links (member_id, waiver_id, minor_name, linked_by, linked_at) VALUES (?,?,?,?,?)
+		ON CONFLICT (member_id, waiver_id) DO UPDATE SET
+			minor_name = excluded.minor_name, linked_by = excluded.linked_by, linked_at = excluded.linked_at`,
+		l.MemberID, l.WaiverID, l.MinorName, l.LinkedBy, l.LinkedAt.UTC().Format(time.RFC3339))
+	return err
+}
+
+func (s *SQLite) UnlinkWaiver(ctx context.Context, memberID, waiverID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM waiver_links WHERE member_id = ? AND waiver_id = ?`, memberID, waiverID)
+	return err
+}
+
+func (s *SQLite) ListWaiverExemptions(ctx context.Context) ([]domain.WaiverExemption, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT member_id, reason, exempted_by, exempted_at FROM waiver_exemptions ORDER BY exempted_at, member_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.WaiverExemption
+	for rows.Next() {
+		var e domain.WaiverExemption
+		var at string
+		if err := rows.Scan(&e.MemberID, &e.Reason, &e.ExemptedBy, &at); err != nil {
+			return nil, err
+		}
+		e.ExemptedAt, _ = time.Parse(time.RFC3339, at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) ExemptFromWaiver(ctx context.Context, e domain.WaiverExemption) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO waiver_exemptions (member_id, reason, exempted_by, exempted_at) VALUES (?,?,?,?)
+		ON CONFLICT (member_id) DO UPDATE SET
+			reason = excluded.reason, exempted_by = excluded.exempted_by, exempted_at = excluded.exempted_at`,
+		e.MemberID, e.Reason, e.ExemptedBy, e.ExemptedAt.UTC().Format(time.RFC3339))
+	return err
+}
+
+func (s *SQLite) RemoveWaiverExemption(ctx context.Context, memberID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM waiver_exemptions WHERE member_id = ?`, memberID)
+	return err
+}
+
+func (s *SQLite) SaveWaiverSuggestions(ctx context.Context, ss []domain.WaiverSuggestion) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM waiver_suggestions`); err != nil {
+		return fmt.Errorf("clear waiver_suggestions: %w", err)
+	}
+	for _, g := range ss {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR REPLACE INTO waiver_suggestions (waiver_id, minor_name, member_id, kind, score) VALUES (?,?,?,?,?)`,
+			g.WaiverID, g.MinorName, g.MemberID, g.Kind, g.Score); err != nil {
+			return fmt.Errorf("insert waiver suggestion: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *SQLite) ListWaiverSuggestions(ctx context.Context) ([]domain.WaiverSuggestion, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT waiver_id, minor_name, member_id, kind, score FROM waiver_suggestions
+		ORDER BY waiver_id, minor_name, score, member_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.WaiverSuggestion
+	for rows.Next() {
+		var g domain.WaiverSuggestion
+		if err := rows.Scan(&g.WaiverID, &g.MinorName, &g.MemberID, &g.Kind, &g.Score); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

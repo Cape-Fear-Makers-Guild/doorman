@@ -157,7 +157,48 @@ const (
 	WaiverStateUnderage = "underage"
 	// WaiverStateNone: no waiver matched.
 	WaiverStateNone = "none"
+	// WaiverStateExempt: excused from the waiver requirement by hand.
+	WaiverStateExempt = "exempt"
 )
+
+// WaiverLink ties a member to a waiver by hand: as its signer (MinorName
+// ""), or as the minor of that name listed on it. A link wins over email
+// matching.
+type WaiverLink struct {
+	MemberID  string
+	WaiverID  string
+	MinorName string
+	LinkedBy  string
+	LinkedAt  time.Time
+}
+
+// WaiverExemption excuses a member from the waiver requirement.
+type WaiverExemption struct {
+	MemberID   string
+	Reason     string
+	ExemptedBy string
+	ExemptedAt time.Time
+}
+
+// Waiver suggestion kinds (WaiverSuggestion.Kind).
+const (
+	// WaiverSuggestUnmatched marks an unmatched entry itself (MemberID "").
+	WaiverSuggestUnmatched = "unmatched"
+	// WaiverSuggestName suggests a member whose name nearly matches.
+	WaiverSuggestName = "name"
+)
+
+// WaiverSuggestion is one row of the last pass's unmatched waiver entries:
+// either the entry itself (Kind WaiverSuggestUnmatched, MemberID "") or a
+// member suggested for it. An entry is a waiver's signer (MinorName "") or a
+// minor listed on it.
+type WaiverSuggestion struct {
+	WaiverID  string
+	MinorName string
+	MemberID  string
+	Kind      string
+	Score     float64 // for a name suggestion, the edit distance
+}
 
 // Waiver ages, decided from the date of birth when a waiver is pulled.
 const (

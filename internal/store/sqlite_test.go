@@ -793,3 +793,65 @@ func TestSQLite_MemberStatusWaiverFields(t *testing.T) {
 		t.Fatalf("waiver fields = %+v", g)
 	}
 }
+
+func TestSQLite_WaiverLinksExemptionsSuggestions(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	m := &domain.Member{FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByManual}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 27, 1, 2, 3, 0, time.UTC)
+
+	l := domain.WaiverLink{MemberID: m.ID, WaiverID: "w1", LinkedBy: "admin", LinkedAt: at}
+	if err := s.LinkWaiver(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	l.MinorName = "Kid Smith" // relinking replaces
+	if err := s.LinkWaiver(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	links, err := s.ListWaiverLinks(ctx)
+	if err != nil || len(links) != 1 || !reflect.DeepEqual(links[0], l) {
+		t.Fatalf("links = %+v, %v", links, err)
+	}
+
+	e := domain.WaiverExemption{MemberID: m.ID, Reason: "staff", ExemptedBy: "admin", ExemptedAt: at}
+	if err := s.ExemptFromWaiver(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := s.ListWaiverExemptions(ctx)
+	if err != nil || len(ex) != 1 || !reflect.DeepEqual(ex[0], e) {
+		t.Fatalf("exemptions = %+v, %v", ex, err)
+	}
+
+	ss := []domain.WaiverSuggestion{
+		{WaiverID: "w2", Kind: domain.WaiverSuggestUnmatched},
+		{WaiverID: "w2", MemberID: m.ID, Kind: domain.WaiverSuggestName, Score: 1},
+	}
+	if err := s.SaveWaiverSuggestions(ctx, ss); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListWaiverSuggestions(ctx)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("suggestions = %+v, %v", got, err)
+	}
+
+	// Deleting the member drops its link and exemption.
+	if err := s.Delete(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if links, _ := s.ListWaiverLinks(ctx); len(links) != 0 {
+		t.Errorf("links after delete = %+v", links)
+	}
+	if ex, _ := s.ListWaiverExemptions(ctx); len(ex) != 0 {
+		t.Errorf("exemptions after delete = %+v", ex)
+	}
+
+	if err := s.UnlinkWaiver(ctx, "nobody", "w1"); err != nil {
+		t.Error(err)
+	}
+	if err := s.RemoveWaiverExemption(ctx, "nobody"); err != nil {
+		t.Error(err)
+	}
+}

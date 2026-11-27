@@ -1,5 +1,5 @@
 {
-  "description": "Signed waivers from a fake WaiverForever (docs/plans/waivers.md; nothing changes in UniFi because of a waiver yet). Run a pass, then open the Problems page: 'No signed waiver' lists the active members who need one (Carol, Jo, Rita, Uma, John, and Nia, a manual member), 'Waiver not valid' lists Dana and Evan, and 'Covered as a minor but has turned 18' lists Max. Ned is suspended, so he isn't listed. The Members page's Waiver column and each member's Waiver row say how they matched. Alice matches on her Wix login email and Bob only on a Wix contact email. Carol has no waiver. Dana signed at 17 and Evan's date of birth is unreadable, so neither waiver is valid. Sam and Pat Fox share an email and each signed their own waiver: the name decides whose is whose. Kid and Max Fox are minors on Sam's waiver (Max turned 18 last month). Jo Grant's other parent signed but Jo didn't. Oscar is a role member who signed with his UniFi email, and Rita is one who didn't. Uma's waiver was revoked. 'Jon Smith' signed a waiver that matches no one (member John Smith has none). On /sandbox, set WaiverForever to 'returns one waiver' or '500 on every call', add a sign-up, and run a pass: the pass reports the error, members keep the last good pull, and the new member isn't flagged until a good pull.",
+  "description": "Signed waivers from a fake WaiverForever (docs/plans/waivers.md; nothing changes in UniFi because of a waiver yet). Run a pass, then open the Problems page: 'No signed waiver' lists the active members who need one (Carol, Jo, Rita, Uma, John, and Nia, a manual member), 'Waiver not valid' lists Dana and Evan, and 'Covered as a minor but has turned 18' lists Max. Ned is suspended, so he isn't listed. The Members page's Waiver column and each member's Waiver row say how they matched. Alice matches on her Wix login email and Bob only on a Wix contact email. Carol has no waiver. Dana signed at 17 and Evan's date of birth is unreadable, so neither waiver is valid. Sam and Pat Fox share an email and each signed their own waiver: the name decides whose is whose. Kid and Max Fox are minors on Sam's waiver (Max turned 18 last month). Jo Grant's other parent signed but Jo didn't. Oscar is a role member who signed with his UniFi email, and Rita is one who didn't. Uma's waiver was revoked. 'Jon Smith' signed a waiver that matches no one (member John Smith has none). The Links page's Unmatched waivers list suggests Jon's waiver for John Smith and 'Leah Grant' (a minor on Lee's waiver) for Lia Grant: confirm them, and the check that follows clears both from the Problems page. On Nia's member page, exempt her with a reason, or use Link a waiver to pick any unmatched waiver by hand. On /sandbox, set WaiverForever to 'returns one waiver' or '500 on every call', add a sign-up, and run a pass: the pass reports the error, members keep the last good pull, and the new member isn't flagged until a good pull.",
   "unifi": {
     "groups": [
       {"name": "Wired Wizards Mentor", "role": true}
@@ -35,8 +35,10 @@
 
     {"first": "Lee", "last": "Grant", "email": "lee.grant@example.com",
      "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {}, "member": {},
-     "waiver": {}},
+     "waiver": {"minors": [{"first": "Leah", "last": "Grant", "age": 9}]}},
     {"first": "Jo", "last": "Grant", "email": "jo.grant@example.com",
+     "unifi": {}, "member": {"managed_by": "family", "sponsor": "lee-grant"}},
+    {"first": "Lia", "last": "Grant", "email": "lia.grant@example.com",
      "unifi": {}, "member": {"managed_by": "family", "sponsor": "lee-grant"}},
 
     {"first": "Oscar", "last": "Reyes", "email": "oscar.reyes@example.com",
