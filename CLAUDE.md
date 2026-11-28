@@ -71,5 +71,4 @@ and a discovered member/plan detail page). For pages whose write actions or
 trigger buttons viewer mode hides, serve a sandbox instead (see above) and
 pass `-prefix sandbox-`; it also captures the /sandbox page. If a page needs richer data to be
 meaningful, extend the fixture in `cmd/seed-testdb` rather than hand-editing the
-database. CI runs this same flow on PRs and posts the results
-(`.github/workflows/screenshots.yml`).
+database.
