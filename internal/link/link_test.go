@@ -113,7 +113,7 @@ func TestPropose_GoogleOrgAddressDoesNotDowngradeTier(t *testing.T) {
 	got := Propose([]domain.UnmatchedEntry{
 		wix("w1", "Andrew", "Harlow", "andrew@harlow.example", "Monthly"),
 		google("g1", "Andrew", "Harlow", "aharlow@cfmakers.com"), // org address; expected to differ
-		door("u1", "Andrew", "Harlow", "andrew@harlow.example"),     // agrees with Wix exactly
+		door("u1", "Andrew", "Harlow", "andrew@harlow.example"),  // agrees with Wix exactly
 	})
 	if len(got) != 1 {
 		t.Fatalf("want 1 candidate, got %d", len(got))
