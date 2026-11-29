@@ -1,0 +1,19 @@
+{
+  "description": "UniFi goes down mid-run. Run a sync: the plan is empty except Pat, who left the Intern group and is planned for suspension. On /sandbox set UniFi to 'unreachable' and run a full sync: the pass fails with 'unifi read failed', nobody is suspended (not Mason or Nadia, whose access comes only from a role), and the Plan page keeps the last plan. Before this fix, every role member became a planned suspension. Set UniFi back to 'working' and run a sync: the pass recovers with the same plan as before.",
+  "unifi": {
+    "groups": [
+      {"name": "Wired Wizards Mentor", "role": true},
+      {"name": "Intern", "role": true}
+    ]
+  },
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Mason", "last": "Reyes", "email": "mason.reyes@example.com",
+     "unifi": {"groups": ["Wired Wizards Mentor"]}, "member": {"managed_by": "unifi"}},
+    {"first": "Nadia", "last": "Fischer", "email": "nadia.fischer@example.com",
+     "unifi": {"groups": ["Intern"]}, "member": {"managed_by": "unifi"}},
+    {"first": "Pat", "last": "Lindqvist", "email": "pat.lindqvist@example.com",
+     "unifi": {}, "member": {"managed_by": "unifi"}}
+  ]
+}

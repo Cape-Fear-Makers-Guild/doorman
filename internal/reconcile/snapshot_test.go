@@ -322,14 +322,13 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 
 // TestSnapshot_StaleUnifiID covers a stored UnifiUserID the controller doesn't
 // know (e.g. after moving to a new controller, which assigns new ids): it's
-// flagged stale_unifi_id for every status and ManagedBy, but never when the
-// UniFi listing itself failed — an outage leaves the list empty, which would
-// otherwise flag everyone.
+// flagged stale_unifi_id for every status and ManagedBy. (A failed listing
+// aborts the pass — see TestReconcile_UnifiReadFailureAborts — so an outage's
+// empty list never reaches the snapshot.)
 func TestSnapshot_StaleUnifiID(t *testing.T) {
 	tests := []struct {
 		name      string
 		users     []unifi.User
-		listErr   error
 		wantStale map[string]bool // google email -> stale_unifi_id expected
 	}{
 		{
@@ -346,14 +345,6 @@ func TestSnapshot_StaleUnifiID(t *testing.T) {
 			wantStale: map[string]bool{
 				"stale@cfmakers.com": true, "suspended@cfmakers.com": true,
 				"present@cfmakers.com": true, "empty@cfmakers.com": false,
-			},
-		},
-		{
-			name:    "failed listing flags nothing",
-			listErr: &unifi.APIError{Op: "ListUsers", Status: 403},
-			wantStale: map[string]bool{
-				"stale@cfmakers.com": false, "suspended@cfmakers.com": false,
-				"present@cfmakers.com": false, "empty@cfmakers.com": false,
 			},
 		},
 	}
@@ -374,7 +365,7 @@ func TestSnapshot_StaleUnifiID(t *testing.T) {
 				st.Upsert(ctx, m)
 			}
 			dir := newFakeDir()
-			door := &fakeDoor{Users: tc.users, ListErr: tc.listErr}
+			door := &fakeDoor{Users: tc.users}
 			w := &fakeWix{
 				Orders:  []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
 				Members: map[string]wix.Member{"wix-1": {ID: "wix-1", LoginEmail: "stale@personal.com"}},
@@ -586,15 +577,13 @@ func TestSnapshot_RoleFromUnifiGroups(t *testing.T) {
 		t.Errorf("roles = %v, want %v", got, want)
 	}
 
+	// A failed group listing aborts the pass, so the dashboard keeps the last
+	// good roles rather than blanking them.
 	door.GroupsErr = &unifi.APIError{Op: "ListUserGroups", Status: 403} // non-transient: no retry backoff
-	sum, err := eng.ReconcileOnce(ctx, false)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := eng.ReconcileOnce(ctx, false); err == nil {
+		t.Fatal("pass succeeded despite a failed group listing")
 	}
-	if sum.Errors == 0 {
-		t.Error("a failed group listing should be counted as an error")
-	}
-	if got := roles(); !maps.Equal(got, map[string]string{"uid-mentor": "", "uid-both": "", "uid-none": ""}) {
-		t.Errorf("roles after failed group listing = %v, want all blank", got)
+	if got := roles(); !maps.Equal(got, want) {
+		t.Errorf("roles after failed group listing = %v, want %v", got, want)
 	}
 }

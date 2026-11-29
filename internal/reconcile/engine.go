@@ -392,6 +392,18 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	planByBuyer := planNameByBuyer(orders)
 
+	// UniFi is read up front too, and a failed read aborts the pass just as a
+	// failed Wix read does. Without the door users and the role groups the
+	// pass can't tell who a role still entitles, and an unreachable controller
+	// would otherwise turn every role member into a planned suspension.
+	unifiUsers, roles, err := e.readUnifi(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			e.recordFailedPass(ctx, start, apply, "unifi read failed: "+err.Error())
+		}
+		return sum, err
+	}
+
 	// Validate the base policy once per pass (ignoring the cache) before any
 	// mutation that depends on it. An invalid id withholds only the actions that
 	// create or repair door users; suspend/reactivate/drift/name/welcome don't
@@ -401,12 +413,6 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		e.recordErr(&sum, "unifi base access policy invalid; UniFi-dependent actions withheld", policyErr,
 			"policy_id", e.opt.BaseAccessPolicyID)
 	}
-
-	// Roles (UniFi user groups carrying the base policy) entitle their members
-	// alongside Wix, so they're read before any entitlement decision. A
-	// failed read leaves roles.OK false: role members aren't created or
-	// converted, and no suspension that a role might have prevented is applied.
-	roles := e.LoadRoles(ctx, &sum)
 
 	// Mass-creation guard: count what this pass would create, Wix members and
 	// role members alike, before creating any of it. A lost, empty, or
@@ -549,6 +555,9 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				reason += googleSkipped
 			}
 			withheld := blockReason
+			// A pass that can't read the role groups aborts before this walk,
+			// so roles are known here; this stays so that no later change can
+			// suspend someone a role might still entitle.
 			if ent.RoleUnknown {
 				withheld = "UniFi user groups couldn't be read, so a role may still entitle them"
 			}
@@ -615,17 +624,21 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	// Entirely read-only against Wix/Google/UniFi. Returns the resolved Wix
 	// members so provision-action labels can be enriched with real names, plus
 	// the entitled active rows whose UniFi door user has drifted inactive.
-	unifiUsers, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
-		return e.door.ListUsers(ctx)
-	})
-	if err != nil {
-		e.recordErr(&sum, "list unifi users failed", err)
+	// An applied pass may have just created or changed door users, so it reads
+	// them again; a read-only pass changed nothing since the read above.
+	unifiOK := true
+	if apply {
+		unifiUsers, err = retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+			return e.door.ListUsers(ctx)
+		})
+		if err != nil {
+			e.recordErr(&sum, "list unifi users failed", err)
+		}
+		e.log.Debug("unifi users refetched", "ok", err == nil, "users", len(unifiUsers))
+		// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
+		// nothing about whether stored ids are still on the controller.
+		unifiOK = err == nil
 	}
-	e.log.Debug("unifi users fetched", "ok", err == nil, "users", len(unifiUsers),
-		"by_status", countBy(unifiUsers, func(u unifi.User) string { return u.Status }))
-	// unifiOK gates stale_unifi_id: an empty list after a failed fetch says
-	// nothing about whether stored ids are still on the controller.
-	unifiOK := err == nil
 	// Signed waivers: the new pull, or the last good one if it failed.
 	waiverSnap, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
 	if !waiversOK {
@@ -735,6 +748,24 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
 	}, plan)
 	return sum, nil
+}
+
+// readUnifi reads every door user and the role groups (see LoadRoles): what a
+// pass needs from UniFi before it can decide anyone's entitlement.
+func (e *Engine) readUnifi(ctx context.Context) ([]unifi.User, Roles, error) {
+	users, err := retry(ctx, e.log, "unifi.ListUsers", func() ([]unifi.User, error) {
+		return e.door.ListUsers(ctx)
+	})
+	if err != nil {
+		return nil, Roles{}, fmt.Errorf("list unifi users failed: %w", err)
+	}
+	e.log.Debug("unifi users fetched", "users", len(users),
+		"by_status", countBy(users, func(u unifi.User) string { return u.Status }))
+	roles, err := e.LoadRoles(ctx)
+	if err != nil {
+		return nil, Roles{}, err
+	}
+	return users, roles, nil
 }
 
 // planAction builds a PlannedAction for an existing member row.

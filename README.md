@@ -65,6 +65,12 @@ and the pass records an error (posted to Discord, if the bot is set up).
   `MAX_SUSPEND_PER_PASS` (default 5) or 10% of active members, whichever is
   more, or Wix returned no orders at all, it suspends none of them.
 
+Before either guard, a pass has to read its sources. If Wix's orders, UniFi's
+door users, or UniFi's user groups can't be read, the pass stops before
+planning anything: it changes nothing, records a failed run (posted to Discord,
+if the bot is set up), and leaves the last plan in place. A partial read would
+make every role member, or every subscriber, look like they'd left.
+
 When a guard fires, the Plan page says why and offers **Apply N withheld
 creations anyway** (or suspensions), behind a confirmation. It runs a full sync
 pass allowed to make up to that many: if the count has grown since (say Wix
@@ -106,8 +112,8 @@ an active Wix subscription does:
   who drops out of every listed role has the Google account suspended but
   keeps door access. A member converted from manual keeps any Google account
   they already had.
-- If the user groups can't be read, no role member is created or converted
-  and no suspension a role might have prevented is applied that pass.
+- If the user groups can't be read, the sync pass doesn't run (see
+  [Safety guards](#safety-guards)): nobody is created, converted, or suspended.
 
 The dashboard shows a member's groups (roles and any plain groups) in the
 members table's Plan column and on their detail page, and role members carry a
@@ -517,6 +523,7 @@ the port.
 |---|---|
 | `default` | A small makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active (and their family dependent), role members, a new sign-up, orphan accounts, and a Links candidate. |
 | `first-deploy` | Wix, Google, and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
+| `unifi-outage` | Wix members and role members. Set UniFi to unreachable on the Sandbox page and run a sync: the pass fails and changes nothing, instead of planning to suspend every role member. |
 | `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
 | `waivers` | Signed waivers from a fake WaiverForever: matches by login and contact email, an underage signer, an unreadable date of birth, shared family emails, minors on a parent's waiver, role members with and without a waiver, a revoked waiver, and a waiver that matches no one. |
 | `mirror` | The fake world built from the database itself: point `STATE_DB_PATH` at a **copy** of a real or seeded database, and the first pass plans (roughly) nothing. |

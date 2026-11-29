@@ -5,7 +5,9 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,40 +177,58 @@ func TestRoles_LeavingRoleSuspends(t *testing.T) {
 	}
 }
 
-// TestRoles_UnreadableGroupsWithholdSuspension: if the groups can't be read,
-// role members aren't suspended (nor anyone a role might cover), and no role
-// member is created.
-func TestRoles_UnreadableGroupsWithholdSuspension(t *testing.T) {
-	ctx := context.Background()
-	st := store.NewMemory()
-	row := &domain.Member{UnifiUserID: "u-mason", FirstName: "Mason", ManagedBy: domain.ManagedByUnifi,
-		Status: domain.StatusMemberActive, WelcomeSent: true}
-	if err := st.Upsert(ctx, row); err != nil {
-		t.Fatal(err)
-	}
-	door := &fakeDoor{
-		Users:     []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}, {ID: "u-new", Status: unifi.StatusActive}},
-		Groups:    roleGroups([]string{"u-mason", "u-new"}, nil, nil),
-		GroupsErr: &unifi.APIError{Op: "ListUserGroups", Status: 403},
-	}
-	eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
+// TestReconcile_UnifiReadFailureAborts: if the door users or the role groups
+// can't be read, the pass aborts like a failed Wix read. Nobody is suspended
+// or created, no plan is recorded (so the last one stands), and the run is
+// saved as failed. Before, an unreachable controller made every role member a
+// planned suspension.
+func TestReconcile_UnifiReadFailureAborts(t *testing.T) {
+	down := &unifi.APIError{Op: "List", Status: 403} // non-transient: no retry backoff
+	for _, tc := range []struct {
+		name string
+		door func(*fakeDoor)
+		want string
+	}{
+		{"groups", func(d *fakeDoor) { d.GroupsErr = down }, "unifi read failed: list unifi user groups failed"},
+		{"users", func(d *fakeDoor) { d.ListErr = down }, "unifi read failed: list unifi users failed"},
+	} {
+		for _, apply := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/apply=%v", tc.name, apply), func(t *testing.T) {
+				ctx := context.Background()
+				st := store.NewMemory()
+				row := &domain.Member{UnifiUserID: "u-mason", FirstName: "Mason", ManagedBy: domain.ManagedByUnifi,
+					Status: domain.StatusMemberActive, WelcomeSent: true}
+				if err := st.Upsert(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+				door := &fakeDoor{
+					Users:  []unifi.User{{ID: "u-mason", Status: unifi.StatusActive}, {ID: "u-new", Status: unifi.StatusActive}},
+					Groups: roleGroups([]string{"u-mason", "u-new"}, nil, nil),
+				}
+				tc.door(door)
+				eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
 
-	sum, err := eng.ReconcileOnce(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum.Errors == 0 {
-		t.Error("an unreadable group listing should be counted as an error")
-	}
-	if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.Deactivated) != 0 {
-		t.Errorf("status = %q, deactivated %v; want no suspension while roles are unknown", got.Status, door.Deactivated)
-	}
-	if memberByUnifi(t, st, "u-new") != nil {
-		t.Error("created a role member while the groups were unreadable")
-	}
-	statuses, _ := st.ListMemberStatus(ctx)
-	if p := statuses[row.ID].Problems; slices.Contains(p, "unentitled_still_active") {
-		t.Errorf("problems = %v; shouldn't flag a role member as unentitled when roles are unknown", p)
+				if _, err := eng.ReconcileOnce(ctx, apply); err == nil {
+					t.Fatal("pass succeeded despite a failed UniFi read")
+				}
+				if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.Deactivated) != 0 {
+					t.Errorf("status = %q, deactivated %v; want no suspension", got.Status, door.Deactivated)
+				}
+				if memberByUnifi(t, st, "u-new") != nil {
+					t.Error("created a role member while UniFi was unreadable")
+				}
+				runs, err := st.ListReconcileRuns(ctx, 1)
+				if err != nil || len(runs) != 1 {
+					t.Fatalf("runs = %v, %v; want the failed pass recorded", runs, err)
+				}
+				if run := runs[0]; !run.Failed || len(run.ErrorMessages) != 1 || !strings.HasPrefix(run.ErrorMessages[0], tc.want) {
+					t.Errorf("run = failed %v, errors %q; want a failed run starting %q", run.Failed, run.ErrorMessages, tc.want)
+				}
+				if plan, _ := st.ListPlanActions(ctx, runs[0].ID); len(plan) != 0 {
+					t.Errorf("plan = %v, want none for an aborted pass", plan)
+				}
+			})
+		}
 	}
 }
 
