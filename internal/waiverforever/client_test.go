@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -343,6 +344,40 @@ func TestResultListShapes(t *testing.T) {
 		}
 		if got := New("k", "t", Fields{}).parse(ww).Minors; len(got) != tc.minors {
 			t.Errorf("%s: %d minors, want %d", tc.name, len(got), tc.minors)
+		}
+	}
+}
+
+// Signed waivers have been seen grouping the minors container by question
+// rather than by minor: every name, then every birthdate.
+func TestMinorsGroupedByQuestion(t *testing.T) {
+	name := func(first string) string {
+		return `{"type":"name_field","title":"Name of Minor","first_name":"` + first + `","last_name":"Fox","value":"` + first + ` Fox","id":0}`
+	}
+	dob := func(y string) string {
+		return `{"type":"date_field","title":"Birthdate of Minor","day":"1","month":"2","year":"` + y + `","format":"MM/DD/YYYY","id":1}`
+	}
+	for _, tc := range []struct {
+		name, json string
+		want       []Minor
+	}{
+		{"two minors", `[[` + name("Ada") + `,` + name("Bo") + `],[` + dob("2014") + `,` + dob("2017") + `]]`,
+			[]Minor{{"Ada", "Fox", Date{2014, 2, 1, true}}, {"Bo", "Fox", Date{2017, 2, 1, true}}}},
+		{"one minor", `[[` + name("Ada") + `],[` + dob("2014") + `]]`,
+			[]Minor{{"Ada", "Fox", Date{2014, 2, 1, true}}}},
+		{"birthdate left off the second", `[[` + name("Ada") + `,` + name("Bo") + `],[` + dob("2014") + `]]`,
+			[]Minor{{"Ada", "Fox", Date{2014, 2, 1, true}}, {"Bo", "Fox", Date{}}}},
+		{"grouped by minor (documented) is unchanged", `[[` + name("Ada") + `,` + dob("2014") + `],[` + name("Bo") + `,` + dob("2017") + `]]`,
+			[]Minor{{"Ada", "Fox", Date{2014, 2, 1, true}}, {"Bo", "Fox", Date{2017, 2, 1, true}}}},
+	} {
+		raw := `{"id":"w","status":"approved","signed_at":1,"data":[{"title":"Minors","type":"container_field","result_list":` + tc.json + `}]}`
+		var ww wireWaiver
+		if err := json.Unmarshal([]byte(raw), &ww); err != nil {
+			t.Fatalf("%s: decode: %v", tc.name, err)
+		}
+		got := New("k", "t", Fields{}).parse(ww).Minors
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: minors = %+v, want %+v", tc.name, got, tc.want)
 		}
 	}
 }
