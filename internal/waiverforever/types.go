@@ -229,7 +229,7 @@ func (c *HTTPClient) parse(ww wireWaiver) Waiver {
 			byTitle[t] = f
 		}
 		if f.Type == "container_field" {
-			for _, group := range f.ResultList {
+			for _, group := range byEntry(f.ResultList) {
 				if m, ok := parseMinor(group); ok {
 					w.Minors = append(w.Minors, m)
 				}
@@ -255,6 +255,45 @@ func (c *HTTPClient) parse(ww wireWaiver) Waiver {
 		w.PIN = f.text()
 	}
 	return w
+}
+
+// byEntry returns a container's groups one per entry (per minor). The docs
+// show one group per entry, but signed waivers have been seen grouped by
+// question instead: [[name₁, name₂], [dob₁, dob₂]]. The two are told apart
+// by the question-grouped layout's shape: every group holds one question
+// (all its fields share a title) and no two groups hold the same one. Those
+// are transposed into entries, by position. A per-entry layout with one
+// question per entry repeats the title across groups, so it's left alone.
+func byEntry(groups [][]wireField) [][]wireField {
+	seen := map[string]bool{}
+	width := 0
+	for _, g := range groups {
+		if len(g) == 0 {
+			return groups
+		}
+		t := normTitle(g[0].Title)
+		for _, f := range g[1:] {
+			if normTitle(f.Title) != t {
+				return groups
+			}
+		}
+		if seen[t] {
+			return groups
+		}
+		seen[t] = true
+		width = max(width, len(g))
+	}
+	// One group of one field reads the same either way.
+	if len(groups) == 0 || (len(groups) == 1 && width == 1) {
+		return groups
+	}
+	out := make([][]wireField, width)
+	for _, g := range groups {
+		for i, f := range g {
+			out[i] = append(out[i], f)
+		}
+	}
+	return out
 }
 
 // parseMinor reads one entry of a minors container: its first name field and
