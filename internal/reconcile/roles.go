@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -18,9 +19,10 @@ import (
 // subscription does (see Resolve). Groups without the base policy aren't
 // roles; they're still shown on the dashboard, but grant nothing.
 //
-// LoadRoles builds it once per pass; the zero value (OK false) means the
-// groups couldn't be read, and callers must treat every member's role status
-// as unknown rather than as "in no role".
+// LoadRoles builds it once per pass, and a pass that can't read the groups
+// doesn't run (see Reconcile). The zero value (OK false) is for callers that
+// have no groups in hand: they must treat every member's role status as
+// unknown rather than as "in no role".
 type Roles struct {
 	OK bool
 	// Users are the door users in at least one role, each once, as the group
@@ -54,16 +56,15 @@ func (r Roles) WantsGoogle(id string) bool {
 }
 
 // LoadRoles reads every UniFi user group, its access policies, and its
-// members: one call for the list and two per group. Any failure is recorded
-// and returns Roles{OK: false} — a partial read would make the members of an
+// members: one call for the list and two per group. Any failure returns
+// Roles{OK: false} and the error — a partial read would make the members of an
 // unread group look like they'd left it.
-func (e *Engine) LoadRoles(ctx context.Context, sum *Summary) Roles {
+func (e *Engine) LoadRoles(ctx context.Context) (Roles, error) {
 	groups, err := retry(ctx, e.log, "unifi.ListUserGroups", func() ([]unifi.UserGroup, error) {
 		return e.door.ListUserGroups(ctx)
 	})
 	if err != nil {
-		e.recordErr(sum, "list unifi user groups failed", err)
-		return Roles{}
+		return Roles{}, fmt.Errorf("list unifi user groups failed: %w", err)
 	}
 	r := Roles{
 		OK:      true,
@@ -82,8 +83,7 @@ func (e *Engine) LoadRoles(ctx context.Context, sum *Summary) Roles {
 				return e.door.ListUserGroupPolicies(ctx, g.ID)
 			})
 			if err != nil {
-				e.recordErr(sum, "list unifi user group policies failed", err, "group", g.Name)
-				return Roles{}
+				return Roles{}, fmt.Errorf("list unifi user group policies failed group=%s: %w", g.Name, err)
 			}
 			for _, p := range policies {
 				if p.ID == e.opt.BaseAccessPolicyID {
@@ -95,8 +95,7 @@ func (e *Engine) LoadRoles(ctx context.Context, sum *Summary) Roles {
 			return e.door.ListUserGroupUsers(ctx, g.ID)
 		})
 		if err != nil {
-			e.recordErr(sum, "list unifi user group members failed", err, "group", g.Name)
-			return Roles{}
+			return Roles{}, fmt.Errorf("list unifi user group members failed group=%s: %w", g.Name, err)
 		}
 		for _, u := range users {
 			r.groups[u.ID] = append(r.groups[u.ID], g.Name)
@@ -116,5 +115,5 @@ func (e *Engine) LoadRoles(ctx context.Context, sum *Summary) Roles {
 			sort.Strings(n)
 		}
 	}
-	return r
+	return r, nil
 }

@@ -5,7 +5,6 @@ package reconcile
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -138,8 +137,6 @@ func TestPlan_SaysAdoptOrCreate(t *testing.T) {
 		{"active, create", &fakeDoor{}, domain.StatusMemberActive, domain.ActionCompleteUnifi, "will create a new UniFi user"},
 		{"active, ambiguous", &fakeDoor{Users: []unifi.User{migrated, {ID: "u-dup", Email: "dougbranwell@example.com"}}},
 			domain.StatusMemberActive, domain.ActionCompleteUnifi, "WITHHELD: 2 unlinked UniFi users have dougbranwell@example.com"},
-		{"active, list failed", &fakeDoor{ListErr: errors.New("down")}, domain.StatusMemberActive, domain.ActionCompleteUnifi,
-			"couldn't list UniFi users"},
 		{"reactivate, adopt", &fakeDoor{Users: []unifi.User{migrated}}, domain.StatusMemberSuspended, domain.ActionReactivate,
 			"no UniFi door user, will adopt existing UniFi user Callum Branwell"},
 	} {
