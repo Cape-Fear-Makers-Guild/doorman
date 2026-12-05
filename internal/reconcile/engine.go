@@ -315,7 +315,10 @@ type Summary struct {
 	// the count a person approves to override it (see PassOptions).
 	WithheldCreations   int
 	WithheldSuspensions int
-	Duration            time.Duration
+	// RoleOnly is how many people are entitled only by a UniFi role this pass;
+	// see domain.ReconcileRun.RoleOnly.
+	RoleOnly int
+	Duration time.Duration
 }
 
 // recordErr logs the error (as before) and also appends a display line to sum,
@@ -502,6 +505,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	for _, row := range all {
 		if row.ManagedBy == domain.ManagedByManual {
 			if roles.Has(row.UnifiUserID) {
+				sum.RoleOnly++
 				plan = e.planConvertToRole(ctx, plan, row, roles, apply, &sum)
 				continue
 			}
@@ -511,6 +515,9 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			continue
 		}
 		ent := Resolve(row, look, idx, roles, now, endingSoon)
+		if ent.Source == SourceRole {
+			sum.RoleOnly++
+		}
 		switch {
 		case ent.Entitled && row.Status == domain.StatusMemberSuspended:
 			reason := "entitled again; reactivate"
@@ -590,6 +597,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	// 2b. create a role member for each door user in a role that no row
 	// claims yet.
+	sum.RoleOnly += len(unclaimedRoleUsers(all, roles))
 	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, created, &sum)
 
 	// 3. pending welcome emails (delivery failed or was deferred). With the
@@ -733,6 +741,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
 		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
+		RoleOnly: sum.RoleOnly,
 	}, plan)
 	return sum, nil
 }

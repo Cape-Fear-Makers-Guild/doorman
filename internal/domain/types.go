@@ -350,6 +350,11 @@ type ReconcileRun struct {
 	// The dashboard offers to apply that many anyway.
 	WithheldCreations   int
 	WithheldSuspensions int
+	// RoleOnly is how many people this pass found entitled only by a UniFi
+	// role (no Wix order or sponsor of their own): role members, manual rows
+	// in a role, and door users in a role that no member row claims yet.
+	// Entitled counts Wix buyers, so the two don't overlap.
+	RoleOnly int
 }
 
 // LatestCompleted returns the first run in runs (newest first, as the store

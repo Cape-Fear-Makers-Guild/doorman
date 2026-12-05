@@ -581,7 +581,7 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
-		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12,
+		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12, RoleOnly: 7,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -591,6 +591,9 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	}
 	if runs[0].WithheldCreations != 84 || runs[0].WithheldSuspensions != 12 {
 		t.Errorf("withheld = %d/%d, want 84/12", runs[0].WithheldCreations, runs[0].WithheldSuspensions)
+	}
+	if runs[0].RoleOnly != 7 {
+		t.Errorf("role only = %d, want 7", runs[0].RoleOnly)
 	}
 }
 

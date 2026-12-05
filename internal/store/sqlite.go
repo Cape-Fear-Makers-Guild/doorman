@@ -472,13 +472,13 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
 			suspended, welcome_sent, errors, error_detail, dry_run, failed, withheld_creations,
-			withheld_suspensions)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+			withheld_suspensions, role_only)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
 		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors,
 		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun), boolToInt(run.Failed),
-		run.WithheldCreations, run.WithheldSuspensions,
+		run.WithheldCreations, run.WithheldSuspensions, run.RoleOnly,
 	)
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
@@ -515,7 +515,7 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors,
-			error_detail, dry_run, failed, withheld_creations, withheld_suspensions
+			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -535,7 +535,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
 			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun, &failed,
-			&r.WithheldCreations, &r.WithheldSuspensions); err != nil {
+			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly); err != nil {
 			return nil, err
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
