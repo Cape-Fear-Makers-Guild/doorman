@@ -172,6 +172,16 @@ type WaiverLink struct {
 	LinkedAt  time.Time
 }
 
+// WaiverPINRejection records that UniFi refused the PIN from a member's
+// waiver (most likely another user already has it). The PIN from that
+// waiver isn't tried again; a newer waiver's is.
+type WaiverPINRejection struct {
+	MemberID string
+	WaiverID string
+	At       time.Time
+	Detail   string // the console's error code and message, never the PIN
+}
+
 // WaiverExemption excuses a member from the waiver requirement.
 type WaiverExemption struct {
 	MemberID   string
@@ -350,6 +360,9 @@ type ReconcileRun struct {
 	// The dashboard offers to apply that many anyway.
 	WithheldCreations   int
 	WithheldSuspensions int
+	// WithheldPINs is how many door PINs from waivers the PIN guard withheld
+	// this pass (0 when it didn't fire, or WAIVER_PIN_SYNC is off).
+	WithheldPINs int
 	// RoleOnly is how many people this pass found entitled only by a UniFi
 	// role (no Wix order or sponsor of their own): role members, manual rows
 	// in a role, and door users in a role that no member row claims yet.
@@ -398,6 +411,11 @@ const (
 	ActionCreateGoogle  = "create_google"
 	ActionRestoreGoogle = "restore_google"
 	ActionSuspendGoogle = "suspend_google"
+	// ActionSetPIN gives an adult with a valid waiver, whose UniFi door user
+	// has no PIN, the PIN from that waiver (docs/plans/waivers.md). Applied
+	// only with WAIVER_PIN_SYNC on. The plan and audit log name the waiver,
+	// never the PIN.
+	ActionSetPIN = "set_pin"
 )
 
 // PlannedAction is one intended mutation computed during a reconcile pass. On a

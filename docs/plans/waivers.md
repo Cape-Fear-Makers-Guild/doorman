@@ -84,7 +84,7 @@ incremental pull would miss.
 | Where | Change |
 | --- | --- |
 | `internal/waiverforever` (new) | A dependency-light client in the same style as `internal/wix`. `ListApproved(ctx, templateID)` pages search results into `[]Waiver{ID, SignedAt, First, Last, Email, DOB, Address, PIN, Minors}`. Fields are pulled by **title** (the only identity the docs promise), and the titles are configurable. `Ping` calls `auth/userInfo`, then checks that `getSampleWaiver` contains all five titles, so a renamed field shows up on the diagnostics page instead of silently matching nothing. |
-| `internal/unifi` | A `SetPIN(ctx, userID, pin)` call, likely `PUT /api/v1/developer/users/{id}/pin_codes` (to be checked against our console). This reverses the client's "PIN management is intentionally manual" note, on purpose and narrowly. There's still no update or rotation path. |
+| `internal/unifi` | A `SetPIN(ctx, userID, pin)` call: `PUT /api/v1/developer/users/{id}/pin_codes` with `{"pin_code":"…"}` (confirmed on our console 2026-12-05; see "UniFi PIN behavior" below). This reverses the client's "PIN management is intentionally manual" note, on purpose and narrowly. There's still no update or rotation path. |
 | `internal/store` | Migration `018_waivers.sql` adds four tables (see below). |
 | `internal/reconcile` | A match step after Wix and UniFi are loaded, the waiver requirement in the door entitlement, and a `set_pin` planned action. |
 | `internal/audit` + `internal/web` | New Problems groups, a Waiver card on the member page, and an "Unmatched waivers" section on the Links page. |
@@ -165,6 +165,15 @@ every pass.
 `WAIVER_PIN_SYNC` defaults to off, so the first deploys only *plan* PIN sets. We read the
 Plan page to see how many existing no-PIN users would be backfilled, and then switch it
 on. That count also goes through the existing mass-change guard.
+
+As built (2026-12-05): the "mass-change guard" is a third guard beside the creation
+and suspension ones. It uses the creation guard's limit (`MAX_PROVISION_PER_PASS`, or
+10% of active members) and its own override, **Set N withheld door PINs anyway**
+(`PassOptions.AllowPINs`, `reconcile_runs.withheld_pins`). A refusal is kept in
+`waiver_pin_rejections` (migration 021), by member and waiver, so a newer waiver's PIN
+is still tried. Only a response with UniFi's `CODE_SYSTEM_ERROR` code counts as a
+refusal (whatever its HTTP status, which the probe didn't show); any other failure, such
+as a network error, fails the action and it's tried again next pass.
 
 ### Enforcement: no waiver, no door
 
@@ -248,7 +257,7 @@ first and the writes to UniFi last.
 3. **Links and exemptions.** The "Unmatched waivers" list, name suggestions for signers
    and minors, the Link and Unlink actions, and Exempt and Remove exemption. This ships
    before enforcement so every mismatch can be fixed by hand first.
-4. **PINs.** First, find out why the PIN question doesn't reach doorman (see "Debug: the
+4. **PINs** (shipped 2026-12-05). First, find out why the PIN question doesn't reach doorman (see "Debug: the
    PIN field is missing from the API" below); nothing else in this step works until it
    does. Then `unifi.SetPIN`, normalizing and zero-padding the PIN, the `set_pin` action
    (including the backfill), `waiver_pin_unusable`, and `WAIVER_PIN_SYNC` (default off).
@@ -327,10 +336,34 @@ page, and flip `WAIVER_PIN_SYNC` and `WAIVER_ENFORCE`.
 - [x] Search pages at `per_page` 100 (113 waivers came back in two pages) on
       `api.waiverforever.com`.
 - [ ] Whether signed waivers carry a stable `uid` (safer than titles).
-- [ ] **PIN field: debug before step 4.** See below.
-- [ ] Confirm the UniFi Access endpoint for assigning a PIN on our console version, and
-      what it does with a PIN another user already has. Read-only calls can show how
-      PINs come back on users; the duplicate-PIN behavior needs a test/dummy user.
+- [x] **PIN field** (2026-12-05): WaiverForever fixed their API, and the PIN now
+      comes through as a `number_field` whose `value` is a JSON number (`9725`), so
+      any leading zeros the signer typed are lost. Doorman reads it as its digits and
+      `NormalizePIN` pads it back to six.
+- [x] The UniFi Access endpoint for assigning a PIN, and what it does with a PIN
+      another user already has (2026-12-05, with throwaway users). See "UniFi PIN
+      behavior" below.
+
+## UniFi PIN behavior
+
+Probed 2026-12-05 against our console with throwaway users (created, then deleted):
+
+| What | Result |
+| --- | --- |
+| `PUT /api/v1/developer/users/{id}/pin_codes`, body `{"pin_code":"731942"}` | `SUCCESS`. |
+| How a PIN shows on a user (single read and list) | `pin_code` is `null` with no PIN, `{"token":"<64 hex>"}` with one. `HasPIN()` already handles both. |
+| The token | Not a plain hash of the PIN (not SHA-256/SHA-1/MD5/SHA-512, with or without a newline), so doorman can't check for a duplicate in advance. That's also good: the token isn't a reversible copy of the PIN. |
+| A PIN another user already has | `CODE_SYSTEM_ERROR` "Server system error.", the same code as a real fault, and the user is left with no PIN. |
+| A PIN held by a **deactivated** user | Also refused the same way: suspended users keep their PINs. |
+| Setting a PIN on a user who already has one | `SUCCESS`, and the old PIN is **silently replaced**. `HasPIN()` is the only guard against overwriting. |
+| Leading zeros (`038517`) | Accepted. |
+| 4 digits, 7 digits, letters (`12a456`) | All accepted. UniFi doesn't validate the format; `NormalizePIN` must. |
+| Setting a PIN on a deactivated user | Accepted. |
+
+What this means for `set_pin`: normalize first and never send anything else; only
+call it when `HasPIN()` is false; and treat a `CODE_SYSTEM_ERROR` from it as "PIN
+rejected, probably already in use". Flag `waiver_pin_unusable` and don't retry that
+waiver's PIN every pass, rather than reading it as an outage.
 
 ## Debug: the PIN field is missing from the API
 

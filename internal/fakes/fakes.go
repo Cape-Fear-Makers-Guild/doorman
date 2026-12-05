@@ -26,6 +26,7 @@ package fakes
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -376,6 +377,11 @@ type Door struct {
 	EmailUpdates []string   // "id=email" per UpdateUserEmail call
 	Ensured      [][]string // policy ids sent by each EnsurePolicy call (the union)
 	PolicyChecks int        // number of GetAccessPolicy calls
+	PINsSet      []string   // user id per successful SetPIN call (never the PIN)
+	// PINs is each user's PIN, by user id, as SetPIN set it. A user listed
+	// in Users with a PINCode but not here has a PIN nobody knows. Like the
+	// real console, SetPIN refuses a PIN another user in PINs already has.
+	PINs map[string]string
 
 	// Injected failures.
 	CreateErr error // fails CreateUser without recording a create
@@ -390,6 +396,7 @@ type Door struct {
 	AssignErr          error // fails AssignPolicy without recording
 	EnsureErr          error // fails EnsurePolicy
 	GroupsErr          error // fails ListUserGroups
+	PINErr             error // fails SetPIN
 
 	Strict bool
 	Hook   Hook
@@ -508,6 +515,39 @@ func (f *Door) CreateUser(_ context.Context, first, last, email string) (string,
 	})
 	f.Created = append(f.Created, email)
 	return id, done(nil)
+}
+
+// SetPIN gives a user a PIN. Like our console, it replaces one the user
+// already has, and refuses (CODE_SYSTEM_ERROR, HTTP 200) a PIN another user
+// already has.
+func (f *Door) SetPIN(_ context.Context, userID, pin string) error {
+	done, err := f.call("SetPIN", userID)
+	if err != nil {
+		return err
+	}
+	if f.PINErr != nil {
+		return done(f.PINErr)
+	}
+	for id, have := range f.PINs {
+		if have == pin && id != userID {
+			return done(&unifi.APIError{Op: "SetPIN", Status: http.StatusOK,
+				Code: unifi.ErrCodePINRejected, Body: "Server system error."})
+		}
+	}
+	u := f.find(userID)
+	if u == nil {
+		if f.Strict {
+			return done(unifiNotFound("set pin"))
+		}
+	} else {
+		u.PINCode = json.RawMessage(`{"token":"fake-pin-` + userID + `"}`)
+	}
+	if f.PINs == nil {
+		f.PINs = map[string]string{}
+	}
+	f.PINs[userID] = pin
+	f.PINsSet = append(f.PINsSet, userID)
+	return done(nil)
 }
 
 func (f *Door) AssignPolicy(_ context.Context, userID, policyID string) error {

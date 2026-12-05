@@ -82,6 +82,10 @@ type DoorAccess interface {
 	// GetUser fetches a single door user by id; used only by Diagnose's
 	// connectivity probe.
 	GetUser(ctx context.Context, userID string) (unifi.User, error)
+	// SetPIN gives a door user with no PIN the one from their waiver (see
+	// pin.go). The console replaces an existing PIN without asking, so it's
+	// only called for a user whose HasPIN is false.
+	SetPIN(ctx context.Context, userID, pin string) error
 }
 
 // Options configures an Engine.
@@ -129,6 +133,10 @@ type Options struct {
 	// GoogleRoles are the roles (UNIFI_GOOGLE_ROLES) whose role members get a
 	// Google account; see Roles.WantsGoogle.
 	GoogleRoles []string
+	// WaiverPINSync applies set_pin actions (WAIVER_PIN_SYNC): a door user
+	// with no PIN gets the one from their waiver. Off, they're only planned,
+	// so the Plan page shows who would get one.
+	WaiverPINSync bool
 }
 
 // googleOn reports whether the loop may mutate Google Workspace accounts.
@@ -315,6 +323,8 @@ type Summary struct {
 	// the count a person approves to override it (see PassOptions).
 	WithheldCreations   int
 	WithheldSuspensions int
+	// WithheldPINs is how many door PINs from waivers the PIN guard withheld.
+	WithheldPINs int
 	// RoleOnly is how many people are entitled only by a UniFi role this pass;
 	// see domain.ReconcileRun.RoleOnly.
 	RoleOnly int
@@ -361,6 +371,8 @@ type PassOptions struct {
 	AllowCreations int
 	// AllowSuspensions is the same override for the mass-suspension guard.
 	AllowSuspensions int
+	// AllowPINs is the same override for the PIN guard (see pinGuard).
+	AllowPINs int
 }
 
 // Reconcile is ReconcileOnce with per-pass options.
@@ -648,12 +660,13 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		unifiOK = err == nil
 	}
 	// Signed waivers: the new pull, or the last good one if it failed.
-	waiverSnap, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
+	waiverSnap, waiverPINs, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
 	if !waiversOK {
 		waiverSnap.Waivers = nil
 	}
-	byWixID, driftFixes, nameFixes, policyFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
-		waiverInput{ok: waiversOK, stale: waiversStale, waivers: waiverSnap.Waivers}, &sum)
+	byWixID, driftFixes, nameFixes, policyFixes, pinFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
+		waiverInput{ok: waiversOK, stale: waiversStale, waivers: waiverSnap.Waivers, pins: waiverPINs}, &sum)
+	waiverPINs = nil
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
@@ -725,6 +738,11 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		}
 	}
 
+	// 7. door PINs from waivers, for door users with no PIN (see pin.go).
+	activeMembers := countIf(all, func(m *domain.Member) bool { return m.Status == domain.StatusMemberActive })
+	plan, pinBlock := e.planPINs(ctx, plan, pinFixes, activeMembers, po, &sum)
+	pinFixes = nil
+
 	// On a read-only pass the summary counts describe what a full pass would do
 	// (so the overview "recent runs" row still reads meaningfully). On an applied
 	// pass the counts above already reflect what actually happened.
@@ -747,14 +765,15 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		for i := range plan {
 			plan[i].SetOutcome()
 		}
-		e.auditApplied(ctx, plan, created, guardTrips(createBlock, sum.WithheldCreations, blockReason, sum.WithheldSuspensions))
+		e.auditApplied(ctx, plan, created, guardTrips(createBlock, sum.WithheldCreations, blockReason, sum.WithheldSuspensions,
+			pinBlock, sum.WithheldPINs))
 	}
 	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
 		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
-		RoleOnly: sum.RoleOnly,
+		WithheldPINs: sum.WithheldPINs, RoleOnly: sum.RoleOnly,
 	}, plan)
 	return sum, nil
 }

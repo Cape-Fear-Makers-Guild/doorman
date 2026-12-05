@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -42,6 +43,12 @@ func newHarness(t *testing.T, sc *Scenario) *harness {
 	opt := reconcile.Options{
 		WorkspaceDomain: set.WorkspaceDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
 		WorkspaceAdminEmail: set.GoogleImpersonate, GoogleRoles: set.GoogleRoles, Now: w.Clock.Now,
+	}
+	if set.WaiverPINSync != nil {
+		opt.WaiverPINSync = *set.WaiverPINSync
+	}
+	if set.MaxProvisionPerPass != nil {
+		opt.MaxProvisionPerPass = *set.MaxProvisionPerPass
 	}
 	eng := reconcile.New(w.Wix, w.Google, w.Mail, w.Door, st, quiet(), opt)
 	if w.WaiversOn() {
@@ -629,5 +636,71 @@ func TestWaiversScenario_Matches(t *testing.T) {
 	}
 	if after, _ := h.st.LoadWaivers(ctx); len(after.Waivers) != len(snap.Waivers) {
 		t.Errorf("stored %d waivers after a withheld pull, want %d", len(after.Waivers), len(snap.Waivers))
+	}
+}
+
+// The waiver-pins scenario does what its description promises.
+func TestWaiverPinsScenario(t *testing.T) {
+	h := newHarness(t, load(t, "waiver-pins"))
+	ctx := context.Background()
+
+	_, plan := h.pass(t, false)
+	var pins []string
+	for _, a := range plan {
+		if strings.HasPrefix(a, "set_pin:") {
+			pins = append(pins, strings.TrimPrefix(a, "set_pin:"))
+		}
+	}
+	if got := strings.Join(pins, ", "); got != "Alice Nguyen, Dana Reyes, Sam Fox" {
+		t.Fatalf("check pass plans PINs for %q", got)
+	}
+	unusable := func() string {
+		rows, _ := h.st.ListAll(ctx)
+		statuses, _ := h.st.ListMemberStatus(ctx)
+		var out []string
+		for _, r := range rows {
+			if slices.Contains(statuses[r.ID].Problems, reconcile.ProblemWaiverPINUnusable) {
+				out = append(out, r.FirstName)
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, ", ")
+	}
+	if got := unusable(); got != "Bob" {
+		t.Errorf("waiver_pin_unusable = %q, want Bob", got)
+	}
+
+	// A full sync adds Eve, and four PINs trip the guard (limit 3).
+	sum, _ := h.pass(t, true)
+	if sum.WithheldPINs != 4 || len(h.w.Door.PINsSet) != 0 {
+		t.Fatalf("withheld = %d, set = %v; want 4 withheld", sum.WithheldPINs, h.w.Door.PINsSet)
+	}
+
+	// The override: three set, Dana's refused (Carol has it).
+	sum, err := h.eng.Reconcile(ctx, reconcile.PassOptions{Apply: true, AllowPINs: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinOf := map[string]string{}
+	for _, u := range h.w.Door.Users {
+		if pin, ok := h.w.Door.PINs[u.ID]; ok {
+			pinOf[u.FirstName] = pin
+		}
+	}
+	for name, want := range map[string]string{"Alice": "004821", "Sam": "001357", "Eve": "008642", "Carol": "246810"} {
+		if pinOf[name] != want {
+			t.Errorf("%s's PIN = %q, want %q", name, pinOf[name], want)
+		}
+	}
+	if _, ok := pinOf["Dana"]; ok || !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "most likely already in use") {
+		t.Errorf("Dana = %q, errors = %v; want her PIN refused", pinOf["Dana"], sum.ErrorMessages)
+	}
+
+	_, plan = h.pass(t, true)
+	if has(plan, "set_pin:") {
+		t.Errorf("PINs still planned: %v", plan)
+	}
+	if got := unusable(); got != "Bob, Dana" {
+		t.Errorf("waiver_pin_unusable = %q, want Bob, Dana", got)
 	}
 }

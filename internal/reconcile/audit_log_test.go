@@ -319,7 +319,7 @@ func TestAuditApplied_RecordsAFailureAgainAfterItClears(t *testing.T) {
 	st := store.NewMemory()
 	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
 	failed := []domain.PlannedAction{{Type: domain.ActionDeprovision, MemberID: "m1", Reason: "r", Err: "boom"}}
-	trip := guardTrips("", 0, "too many", 9)
+	trip := guardTrips("", 0, "too many", 9, "", 0)
 	ctx := context.Background()
 
 	withheld := []domain.PlannedAction{{Type: domain.ActionDeprovision, MemberID: "m1", Reason: "r"}}

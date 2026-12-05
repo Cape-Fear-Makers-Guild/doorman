@@ -30,6 +30,7 @@ const AuditFailedSuffix = "_failed"
 const (
 	AuditCreationsWithheld   = "plan.creations_withheld"
 	AuditSuspensionsWithheld = "plan.suspensions_withheld"
+	AuditPINsWithheld        = "plan.pins_withheld"
 )
 
 // auditDetailMax caps a failure row's detail: error text from an API can be
@@ -48,20 +49,24 @@ func (e *Engine) attempt(a *domain.PlannedAction, sum *Summary, do func() bool) 
 
 // guardTrip is a safety guard that withheld changes on a pass.
 type guardTrip struct {
-	action string // AuditCreationsWithheld or AuditSuspensionsWithheld
+	action string // AuditCreationsWithheld, AuditSuspensionsWithheld, or AuditPINsWithheld
 	count  int
 	reason string
 }
 
 // guardTrips lists the guards that fired, from each guard's reason ("" when
 // it didn't) and the number of changes it withheld.
-func guardTrips(createReason string, creations int, suspendReason string, suspensions int) []guardTrip {
+func guardTrips(createReason string, creations int, suspendReason string, suspensions int,
+	pinReason string, pins int) []guardTrip {
 	var out []guardTrip
 	if createReason != "" {
 		out = append(out, guardTrip{AuditCreationsWithheld, creations, createReason})
 	}
 	if suspendReason != "" {
 		out = append(out, guardTrip{AuditSuspensionsWithheld, suspensions, suspendReason})
+	}
+	if pinReason != "" {
+		out = append(out, guardTrip{AuditPINsWithheld, pins, pinReason})
 	}
 	return out
 }

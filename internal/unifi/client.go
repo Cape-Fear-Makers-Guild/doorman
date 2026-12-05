@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package unifi is a REST client for the UniFi Access developer API. It creates
-// and deactivates door users and assigns the base access policy. PIN management is
-// intentionally left manual (PLAN §8): the client has no way to set a PIN.
+// and deactivates door users and assigns the base access policy. The one PIN
+// call is SetPIN, which gives a user with no PIN the one from their signed
+// waiver (docs/plans/waivers.md); there's still no way to read, change, or
+// remove a PIN.
 package unifi
 
 import (
@@ -99,7 +101,11 @@ func (c *HTTPClient) do(ctx context.Context, op, method, path string, reqBody, o
 
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &APIError{Op: op, Status: resp.StatusCode, Body: string(raw)}
+		// Keep the envelope's code when there is one (SetPIN's refusal is
+		// told apart by it, whatever the status).
+		var env envelope
+		_ = json.Unmarshal(raw, &env)
+		return &APIError{Op: op, Status: resp.StatusCode, Code: env.Code, Body: string(raw)}
 	}
 
 	var env envelope
@@ -177,6 +183,24 @@ func (c *HTTPClient) Reactivate(ctx context.Context, userID string) error {
 	return c.do(ctx, "Reactivate", http.MethodPut,
 		"/api/v1/developer/users/"+userID,
 		statusRequest{Status: StatusActive}, nil)
+}
+
+// ErrCodePINRejected is the envelope code SetPIN gets back when the console
+// refuses a PIN. On our console that's what a PIN another user already has
+// gets (that user may be deactivated), and the message says only "Server
+// system error.", so it can't be told apart from a real fault there.
+const ErrCodePINRejected = "CODE_SYSTEM_ERROR"
+
+// SetPIN assigns a door PIN to a user: PUT /users/{id}/pin_codes. The console
+// replaces any PIN the user already has without asking, and doesn't check the
+// format (it took four digits, seven, and letters), so callers send only a
+// normalized six-digit PIN (waiverforever.NormalizePIN), and only to a user
+// with no PIN (User.HasPIN). The PIN is never logged or put in an error: the
+// console doesn't echo it.
+func (c *HTTPClient) SetPIN(ctx context.Context, userID, pin string) error {
+	return c.do(ctx, "SetPIN", http.MethodPut,
+		"/api/v1/developer/users/"+userID+"/pin_codes",
+		pinRequest{PINCode: pin}, nil)
 }
 
 // UpdateUserEmail rewrites a door user's email address, leaving every other field

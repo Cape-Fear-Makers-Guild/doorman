@@ -1,0 +1,30 @@
+{
+  "description": "Door PINs from signed waivers (docs/plans/waivers.md, step 4), with WAIVER_PIN_SYNC on and a PIN safety limit of 3 per pass. Run a check: the Plan page's 'Set door PIN from waiver' lists Alice (her waiver says 4821, so she'd get 004821), Dana, and Sam, but not Carol, who already has a PIN, nor Kid, a minor on Sam's waiver. Bob's waiver PIN has letters, so the Problems page lists him under 'Waiver PIN can't be used'. Now run a full sync: Eve, a new sign-up, is created and needs a PIN too, which makes 4, over the limit, so the safety guard withholds them all. Use 'Set 4 withheld door PINs anyway' on the Plan page. Alice, Sam, and Eve get their PINs (the sandbox page's UniFi list shows PIN as their access), and the audit log says which waiver each came from, never the PIN. Dana's waiver PIN is Carol's, so UniFi refuses it: that action fails, and from the next pass Dana is listed under 'Waiver PIN can't be used' instead of being tried again. To see PINs only planned, as in a first deploy, start the sandbox with WAIVER_PIN_SYNC=off: every set_pin is marked WITHHELD.",
+  "settings": {
+    "waiver_pin_sync": true,
+    "max_provision_per_pass": 3
+  },
+  "people": [
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com",
+     "wix": {}, "google": {}, "unifi": {"access": "nfc"}, "member": {},
+     "waiver": {"pin": "4821", "signed_days_ago": 30}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com",
+     "wix": {}, "google": {}, "unifi": {"access": "none"}, "member": {},
+     "waiver": {"pin": "12a456"}},
+    {"first": "Carol", "last": "Petrov", "email": "carol.petrov@example.com",
+     "wix": {}, "google": {}, "unifi": {"pin": "246810"}, "member": {},
+     "waiver": {"pin": "135790"}},
+    {"first": "Dana", "last": "Reyes", "email": "dana.reyes@example.com",
+     "wix": {}, "google": {}, "unifi": {"access": "touch_pass"}, "member": {},
+     "waiver": {"pin": "246810"}},
+
+    {"first": "Sam", "last": "Fox", "email": "sam.fox@example.com",
+     "wix": {"plan": "Family Membership"}, "google": {}, "unifi": {"access": "nfc"}, "member": {},
+     "waiver": {"pin": "1357", "minors": [{"first": "Kid", "last": "Fox", "age": 10}]}},
+    {"first": "Kid", "last": "Fox", "email": "kid.fox@example.com",
+     "unifi": {"access": "nfc"}, "member": {"managed_by": "family", "sponsor": "sam-fox"}},
+
+    {"first": "Eve", "last": "Ito", "email": "eve.ito@example.com",
+     "wix": {}, "waiver": {"pin": "8642", "signed_days_ago": 1}}
+  ]
+}

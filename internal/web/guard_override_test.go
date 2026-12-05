@@ -110,6 +110,39 @@ func TestPlanOverride_TriggersPassAndAudits(t *testing.T) {
 	if got := fr.passes(); len(got) != 2 || got[1] != (reconcile.PassOptions{Apply: true, AllowSuspensions: 12}) {
 		t.Errorf("passes = %+v, want a second pass allowing 12 suspensions", got)
 	}
+
+	if status, _ := postForm(t, ts.URL, "/plan/override", url.Values{"pins": {"31"}}); status != http.StatusOK {
+		t.Fatalf("pins status = %d", status)
+	}
+	if got := fr.passes(); len(got) != 3 || got[2] != (reconcile.PassOptions{Apply: true, AllowPINs: 31}) {
+		t.Errorf("passes = %+v, want a third pass allowing 31 PINs", got)
+	}
+	entries, _ = st.ListAuditEntries(context.Background(), 10)
+	if len(entries) != 3 || !strings.Contains(entries[0].Detail, "up to 31 door PINs") {
+		t.Errorf("audit = %+v, want the newest naming 31 door PINs", entries)
+	}
+}
+
+func TestPlanPanel_OffersOverrideForWithheldPINs(t *testing.T) {
+	ts, st := newTestServerWith(t, &fakeReconciler{})
+	run := domain.ReconcileRun{
+		StartedAt: time.Now().Add(-time.Minute), DryRun: true, Errors: 1, WithheldPINs: 31,
+		ErrorMessages: []string{reconcile.PINGuardError + ": 31 door PINs planned exceeds the safety limit of 5 (of 40 active members)"},
+	}
+	if err := st.SaveReconcileRun(context.Background(), run, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, body := getBody(t, ts.URL, "/plan")
+	for _, want := range []string{
+		"A safety guard withheld changes",
+		"31 door PINs planned exceeds the safety limit",
+		"Set 31 withheld door PINs anyway",
+		`hx-vals="{&#34;pins&#34;:&#34;31&#34;}"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("plan page missing %q", want)
+		}
+	}
 }
 
 func TestPlanOverride_RejectsBadCounts(t *testing.T) {
@@ -121,6 +154,7 @@ func TestPlanOverride_RejectsBadCounts(t *testing.T) {
 		{"creations": {"-3"}},
 		{"creations": {"lots"}},
 		{"suspensions": {"1.5"}},
+		{"pins": {"-1"}},
 	} {
 		if status, _ := postForm(t, ts.URL, "/plan/override", form); status != http.StatusBadRequest {
 			t.Errorf("form %v: status = %d, want 400", form, status)

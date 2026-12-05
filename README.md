@@ -48,7 +48,7 @@ The plan of each pass is saved so it's visible in the web dashboard (see the
 
 ### Safety guards
 
-Two checks stop a pass from acting on data that looks wrong. Each counts what
+Three checks stop a pass from acting on data that looks wrong. Each counts what
 the pass would do before doing any of it, and if it fires, the pass withholds
 that whole kind of action: the plan marks each one WITHHELD with the reason,
 and the pass records an error (posted to Discord, if the bot is set up).
@@ -64,6 +64,11 @@ and the pass records an error (posted to Discord, if the bot is set up).
   like everyone lapsed. If a pass plans more suspensions than
   `MAX_SUSPEND_PER_PASS` (default 5) or 10% of active members, whichever is
   more, or Wix returned no orders at all, it suspends none of them.
+- **Door PINs from waivers:** with `WAIVER_PIN_SYNC` on, a pass that would set
+  more [door PINs from waivers](#door-pins-from-waivers) than
+  `MAX_PROVISION_PER_PASS` or 10% of active members, whichever is more, sets
+  none of them. A first backfill of existing members usually trips it, on
+  purpose: look at who'd get one before applying them.
 
 Before either guard, a pass has to read its sources. If Wix's orders, UniFi's
 door users, or UniFi's user groups can't be read, the pass stops before
@@ -72,7 +77,8 @@ if the bot is set up), and leaves the last plan in place. A partial read would
 make every role member, or every subscriber, look like they'd left.
 
 When a guard fires, the Plan page says why and offers **Apply N withheld
-creations anyway** (or suspensions), behind a confirmation. It runs a full sync
+creations anyway** (or suspensions, or **Set N withheld door PINs anyway**),
+behind a confirmation. It runs a full sync
 pass allowed to make up to that many: if the count has grown since (say Wix
 added a member in between), the guard withholds them again and the page asks
 again with the new count. The override is recorded in the audit log as
@@ -408,8 +414,10 @@ gone. It's read-only; filter it with `?q=` (name or email) and `?problems=1`.
 With `WAIVERFOREVER_API_KEY` and `WAIVERFOREVER_TEMPLATE_ID` set, each sync
 pass pulls every approved waiver for that WaiverForever template and matches
 it to a member. This is the start of
-[the waiver plan](docs/plans/waivers.md): so far it only reports. Nothing in
-UniFi changes because of a waiver yet.
+[the waiver plan](docs/plans/waivers.md). So far the only change it makes in
+UniFi is [door PINs](#door-pins-from-waivers) for members who have none, and
+only with `WAIVER_PIN_SYNC` on; a missing waiver doesn't turn off anyone's door
+yet.
 
 - **Matching.** A member's waiver is found by email: their Wix login email,
   then each Wix contact email in order, then the member row's personal email,
@@ -461,6 +469,32 @@ UniFi changes because of a waiver yet.
   the names of the minors listed on it, and whether it's valid. The PIN, date
   of birth, and address are read during the pass and never stored or logged.
 
+#### Door PINs from waivers
+
+The waiver form asks for a door PIN. A member whose UniFi door user has **no
+PIN** gets the one from their newest valid waiver, left-padded with zeros to
+six digits (`4821` becomes `004821`): new members right after their door user
+is created, and existing members who never had one. Doorman never changes a
+PIN someone already has (UniFi would replace it without asking), and never
+sets one for a minor covered by a parent's waiver or an exempt member: set
+those by hand in UniFi.
+
+- **`WAIVER_PIN_SYNC`** (default off) applies them. Off, the Plan page still
+  lists each **Set door PIN from waiver** action, marked WITHHELD, so you can
+  see who would get one before turning it on. The
+  [safety guard](#safety-guards) caps how many one pass sets.
+- **Unusable PINs.** A PIN that's empty, has letters, or is longer than six
+  digits isn't sent: the member is listed on the Problems page under **Waiver
+  PIN can't be used**. So is one UniFi refused. Our console refuses a PIN
+  another user already has (even a deactivated one) with only "Server system
+  error.", so doorman takes that as "already in use", remembers it, and
+  doesn't try that waiver's PIN again. A newer waiver's PIN is tried as usual.
+  Either way, set the member's PIN by hand in UniFi and the problem clears.
+- **Outages.** PINs are never stored, so a pass that's using the last good
+  pull (see Outages above) sets none.
+- **What's recorded.** The plan and the audit log (`member.set_pin`) name the
+  waiver a PIN came from, never the PIN.
+
 The Diagnostics page checks the API key and that the template's most recent
 approved waivers (or its sample waiver, before any are signed) have a field
 with each title doorman reads (`Name`, `DOB`, `Email`, `Address`, and
@@ -468,8 +502,8 @@ with each title doorman reads (`Name`, `DOB`, `Email`, `Address`, and
 renamed in WaiverForever, set the matching `WAIVERFOREVER_FIELD_*` variable to
 the new title; a failed check lists the titles it did find. Name, DOB, and
 Email are required, so the check fails without them. A missing PIN or Address
-field is only noted, since those feed features still to come (door PINs from
-waivers, and family suggestions from addresses).
+field is only noted, since only door PINs from waivers (and, later, family
+suggestions from addresses) need them.
 
 ### Trying the dashboard without credentials
 
@@ -526,6 +560,7 @@ the port.
 | `unifi-outage` | Wix members and role members. Set UniFi to unreachable on the Sandbox page and run a sync: the pass fails and changes nothing, instead of planning to suspend every role member. |
 | `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
 | `waivers` | Signed waivers from a fake WaiverForever: matches by login and contact email, an underage signer, an unreadable date of birth, shared family emails, minors on a parent's waiver, role members with and without a waiver, a revoked waiver, and a waiver that matches no one. |
+| `waiver-pins` | Door PINs from waivers with `WAIVER_PIN_SYNC` on: members with and without a PIN, a PIN with letters, a PIN another user already has, a minor, and a new sign-up, enough to trip the PIN safety guard. |
 | `mirror` | The fake world built from the database itself: point `STATE_DB_PATH` at a **copy** of a real or seeded database, and the first pass plans (roughly) nothing. |
 
 The built-in scenarios live in
@@ -668,7 +703,7 @@ report.
   when the set of errors changes, and a **recovered** message is posted once
   when a pass is clean again. An error that persists unchanged isn't
   re-posted every poll interval. When a [safety guard](#safety-guards) fires,
-  the message leads with how many creations or suspensions it withheld and a
+  the message leads with how many creations, suspensions, or door PINs it withheld and a
   link to the Plan page (set `DASHBOARD_URL` for the link to work), where they
   can be applied anyway.
 
@@ -764,6 +799,7 @@ All config comes from the environment; required values are validated at startup.
 | `WAIVERFOREVER_API_KEY` | – | WaiverForever API key (Settings → API in WaiverForever). With `WAIVERFOREVER_TEMPLATE_ID`, turns on [signed waivers](#signed-waivers); set both or neither. Treat it as a secret. |
 | `WAIVERFOREVER_TEMPLATE_ID` | – | the WaiverForever template whose approved waivers are pulled. |
 | `WAIVERFOREVER_FIELD_NAME`, `_DOB`, `_EMAIL`, `_ADDRESS`, `_PIN` | – | the waiver template's field titles, if they differ from `Name`, `DOB`, `Email`, `Address`, and `Select a six-digit numeric PIN number for door access`. Matched case-insensitively. |
+| `WAIVER_PIN_SYNC` | – | `on` sets a door PIN from the member's waiver for UniFi door users with no PIN; default `off`, which only plans them. See [Door PINs from waivers](#door-pins-from-waivers). |
 | `HEARTBEAT_URL` | – | dead-man's-switch ping URL, e.g. a healthchecks.io check. In `check`/`sync` mode, each scheduled sync pass that finishes with no errors GETs it; failed passes send nothing. A failed ping is logged and ignored. Unset: no pings. Treat it as a secret. See [Heartbeat](#heartbeat). |
 
 The three `DISCORD_*` rows are needed **together** — set all three to get a bot,
@@ -842,8 +878,11 @@ deactivates/reactivates users as entitlement changes. Its token needs:
 | everything else (Visitor, Credentials, Locations, Device, System Log, Webhooks, API Server) | None |
 
 Doorman never creates or modifies policies — Access Policy View is only needed to
-resolve policy names and reference the base policy by id. PIN management is
-intentionally manual: a sync pass never touches PINs.
+resolve policy names and reference the base policy by id. The only PIN a sync
+pass ever sets is a door PIN from a member's waiver, for a door user with no PIN,
+and only with `WAIVER_PIN_SYNC` on (see
+[Door PINs from waivers](#door-pins-from-waivers)); it never changes or removes
+one.
 
 `UNIFI_BASE_ACCESS_POLICY_ID` is the policy's opaque id, not its display name. List
 policies (id + name) with:

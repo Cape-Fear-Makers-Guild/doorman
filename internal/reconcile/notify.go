@@ -59,6 +59,7 @@ type PassReport struct {
 	// the same reason is announced once.
 	WithheldCreations   int
 	WithheldSuspensions int
+	WithheldPINs        int
 }
 
 // Empty reports whether r has nothing to say.
@@ -150,6 +151,7 @@ func buildReport(run domain.ReconcileRun, plan []domain.PlannedAction, base base
 		if len(errs) > 0 {
 			r.Errors = errs
 			r.WithheldCreations, r.WithheldSuspensions = run.WithheldCreations, run.WithheldSuspensions
+			r.WithheldPINs = run.WithheldPINs
 		} else {
 			r.Recovered = true
 		}

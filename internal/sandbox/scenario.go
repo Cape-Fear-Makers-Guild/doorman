@@ -59,6 +59,9 @@ type Settings struct {
 	// Waivers turns on the fake WaiverForever. Default: on when any person
 	// has a waiver block.
 	Waivers *bool `json:"waivers,omitempty"`
+	// WaiverPINSync is WAIVER_PIN_SYNC: apply door PINs from waivers.
+	// Default off, as in production.
+	WaiverPINSync *bool `json:"waiver_pin_sync,omitempty"`
 }
 
 // Sandbox defaults for Settings.
@@ -176,6 +179,10 @@ type PersonUnifi struct {
 	// Access is the access method: "pin" (default), "nfc", "touch_pass",
 	// or "none".
 	Access string `json:"access,omitempty"`
+	// PIN is the door PIN the user already has, as six digits (implies
+	// access "pin"). Like the real console, the fake refuses to give
+	// anyone else the same PIN: use it to try a waiver PIN that's taken.
+	PIN string `json:"pin,omitempty"`
 	// Groups names the UniFi user groups the person is in.
 	Groups []string `json:"groups,omitempty"`
 }

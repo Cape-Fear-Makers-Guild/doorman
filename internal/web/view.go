@@ -83,12 +83,13 @@ var problemLabelText = map[string]string{
 	"missing_waiver":           "No signed waiver",
 	"underage_waiver":          "Waiver not valid (signed under 18, or no readable date of birth)",
 	"minor_now_adult":          "Covered as a minor but has turned 18",
+	"waiver_pin_unusable":      "Waiver PIN can't be used (set a PIN by hand in UniFi)",
 }
 
 // waiverProblemCodes are the problems whose Problems-page group shows how the
 // member's waiver matched (MemberStatus.WaiverVia).
 var waiverProblemCodes = map[string]bool{
-	"missing_waiver": true, "underage_waiver": true, "minor_now_adult": true,
+	"missing_waiver": true, "underage_waiver": true, "minor_now_adult": true, "waiver_pin_unusable": true,
 }
 
 // memberFormView is the "add/edit manual member" form's state: the current
@@ -405,6 +406,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionFixUnifiDrift, "Restore UniFi door access (drift)"},
 	{domain.ActionFixUnifiPolicy, "Assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "Update name from Wix"},
+	{domain.ActionSetPIN, "Set door PIN from waiver"},
 	{domain.ActionCreateGoogle, "Create Google account (role)"},
 	{domain.ActionRestoreGoogle, "Reactivate Google account (role)"},
 	{domain.ActionSuspendGoogle, "Suspend Google account, keep door access (role)"},
@@ -722,7 +724,8 @@ func auditOutcome(e domain.AuditEntry) string {
 	switch {
 	case e.Actor == reconcile.AuditActor && strings.HasSuffix(e.Action, reconcile.AuditFailedSuffix):
 		return "failed"
-	case e.Action == reconcile.AuditCreationsWithheld || e.Action == reconcile.AuditSuspensionsWithheld:
+	case e.Action == reconcile.AuditCreationsWithheld || e.Action == reconcile.AuditSuspensionsWithheld ||
+		e.Action == reconcile.AuditPINsWithheld:
 		return "withheld"
 	}
 	return ""
@@ -762,7 +765,8 @@ func statusView(statuses map[string]domain.MemberStatus, memberID string) member
 func guardReasons(messages []string) []string {
 	var out []string
 	for _, m := range messages {
-		if strings.HasPrefix(m, reconcile.CreateGuardError+": ") || strings.HasPrefix(m, reconcile.SuspendGuardError+": ") {
+		if strings.HasPrefix(m, reconcile.CreateGuardError+": ") || strings.HasPrefix(m, reconcile.SuspendGuardError+": ") ||
+			strings.HasPrefix(m, reconcile.PINGuardError+": ") {
 			out = append(out, m)
 		}
 	}
@@ -775,6 +779,14 @@ func createOverrideConfirm(n int) string {
 	return fmt.Sprintf("This creates up to %d %s: Google accounts, UniFi door users, and welcome emails. "+
 		"If the members database was lost or points at the wrong file, cancel and restore it first, "+
 		"or every one of them becomes a duplicate. Continue?", n, plural(n, "member", "members"))
+}
+
+// pinOverrideConfirm is the confirmation shown before overriding the PIN
+// guard.
+func pinOverrideConfirm(n int) string {
+	return fmt.Sprintf("This sets up to %d door %s in UniFi from members' waivers, only for door users with no PIN. "+
+		"If the waivers matched the wrong people, cancel: they'd get someone else's PIN. Continue?",
+		n, plural(n, "PIN", "PINs"))
 }
 
 // suspendOverrideConfirm is the confirmation shown before overriding the

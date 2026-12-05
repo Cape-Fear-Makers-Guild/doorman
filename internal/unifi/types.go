@@ -128,6 +128,10 @@ type emailRequest struct {
 	Email string `json:"user_email"`
 }
 
+type pinRequest struct {
+	PINCode string `json:"pin_code"`
+}
+
 type policyRequest struct {
 	AccessPolicyIDs []string `json:"access_policy_ids"`
 }

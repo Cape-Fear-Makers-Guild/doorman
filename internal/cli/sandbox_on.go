@@ -104,6 +104,7 @@ func (sandboxOn) Build(ctx context.Context, a *app, st store.Store) (*sandboxEnv
 		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
 		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
 		GoogleRoles:          a.cfg.UnifiGoogleRoles,
+		WaiverPINSync:        a.cfg.WaiverPINSync,
 		Now:                  world.Clock.Now,
 	})
 	if world.WaiversOn() {
@@ -147,6 +148,9 @@ func envSettings(a *app) sandbox.Settings {
 	if c.FromEnv("WELCOME_EMAIL") {
 		s.WelcomeEmail = &c.WelcomeEmail
 	}
+	if c.FromEnv("WAIVER_PIN_SYNC") {
+		s.WaiverPINSync = &c.WaiverPINSync
+	}
 	if c.FromEnv("MAX_SUSPEND_PER_PASS") {
 		s.MaxSuspendPerPass = &c.MaxSuspendPerPass
 	}
@@ -182,6 +186,9 @@ func overlay(s *sandbox.Settings, env sandbox.Settings) {
 	if env.WelcomeEmail != nil {
 		s.WelcomeEmail = env.WelcomeEmail
 	}
+	if env.WaiverPINSync != nil {
+		s.WaiverPINSync = env.WaiverPINSync
+	}
 	if env.MaxSuspendPerPass != nil {
 		s.MaxSuspendPerPass = env.MaxSuspendPerPass
 	}
@@ -215,6 +222,9 @@ func applySettings(a *app, s sandbox.Settings) {
 	}
 	if s.WelcomeEmail != nil {
 		set("WELCOME_EMAIL", func() { c.WelcomeEmail = *s.WelcomeEmail })
+	}
+	if s.WaiverPINSync != nil {
+		set("WAIVER_PIN_SYNC", func() { c.WaiverPINSync = *s.WaiverPINSync })
 	}
 	if s.MaxSuspendPerPass != nil {
 		set("MAX_SUSPEND_PER_PASS", func() { c.MaxSuspendPerPass = *s.MaxSuspendPerPass })

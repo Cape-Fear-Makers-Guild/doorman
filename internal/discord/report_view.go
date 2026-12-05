@@ -44,6 +44,7 @@ var actionVerbs = []struct{ typ, done, pending string }{
 	{domain.ActionFixUnifiDrift, "restored UniFi door access", "restore UniFi door access"},
 	{domain.ActionFixUnifiPolicy, "assigned missing UniFi access policy", "assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "updated name from Wix", "update name from Wix"},
+	{domain.ActionSetPIN, "set door PIN from waiver", "set door PIN from waiver"},
 	{domain.ActionCreateGoogle, "created Google account for role", "create Google account for role"},
 	{domain.ActionRestoreGoogle, "reactivated Google account for role", "reactivate Google account for role"},
 	{domain.ActionSuspendGoogle, "suspended Google account (role, door kept)", "suspend Google account (role, door kept)"},
@@ -93,7 +94,7 @@ func reportEmbed(r reconcile.PassReport, wixSiteID, dashboardURL string) *discor
 // reportDescription is the report body with each list capped at limit lines.
 func reportDescription(r reconcile.PassReport, wixSiteID, dashboardURL string, limit int) string {
 	var sections []string
-	if g := guardLine(r.WithheldCreations, r.WithheldSuspensions, dashboardURL); g != "" {
+	if g := guardLine(r.WithheldCreations, r.WithheldSuspensions, r.WithheldPINs, dashboardURL); g != "" {
 		sections = append(sections, g)
 	}
 	if r.Apply {
@@ -123,13 +124,16 @@ func reportDescription(r reconcile.PassReport, wixSiteID, dashboardURL string, l
 // guardLine summarises what the safety guards withheld (issue #114) and where
 // a person can override them. Empty when nothing was withheld. Why the guard
 // fired is in the pass's error list (and the Plan page).
-func guardLine(creations, suspensions int, dashboardURL string) string {
+func guardLine(creations, suspensions, pins int, dashboardURL string) string {
 	var parts []string
 	if creations > 0 {
 		parts = append(parts, plural(creations, "creation"))
 	}
 	if suspensions > 0 {
 		parts = append(parts, plural(suspensions, "suspension"))
+	}
+	if pins > 0 {
+		parts = append(parts, plural(pins, "door PIN"))
 	}
 	if len(parts) == 0 {
 		return ""

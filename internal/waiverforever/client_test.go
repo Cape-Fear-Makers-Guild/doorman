@@ -258,6 +258,30 @@ func TestPingWrappedSample(t *testing.T) {
 	}
 }
 
+// The PIN question is a number_field, so its value arrives as a JSON number
+// (and loses any leading zeros, which NormalizePIN pads back). It must read
+// as its literal digits, never through a float.
+func TestFieldTextReadsNumbers(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{`"4821"`, "4821"},
+		{`" 4821 "`, "4821"},
+		{`9725`, "9725"},
+		{`123456`, "123456"},
+		{`1234567`, "1234567"}, // too long: NormalizePIN rejects it
+		{`12.5`, "12.5"},       // not digits: NormalizePIN rejects it
+		{`null`, ""},
+		{`{}`, ""},
+		{`true`, ""},
+	} {
+		if got := (wireField{Value: json.RawMessage(tc.raw)}).text(); got != tc.want {
+			t.Errorf("text(%s) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	if pin, ok := NormalizePIN((wireField{Value: json.RawMessage(`9725`)}).text()); pin != "009725" || !ok {
+		t.Errorf("number 9725 normalizes to %q, %v; want 009725", pin, ok)
+	}
+}
+
 func TestNormalizePIN(t *testing.T) {
 	for _, tc := range []struct {
 		in   string

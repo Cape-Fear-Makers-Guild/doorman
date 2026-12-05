@@ -37,10 +37,12 @@ const waiverShrinkFloor = 5
 // withheld. ok is false when there's nothing to match against at all
 // (waivers off, or never pulled successfully). stale is true when the pull
 // failed or was withheld and snap is the last good pull: such a pass raises
-// no new waiver problems.
-func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, ok, stale bool) {
+// no new waiver problems. pins holds each usable PIN from a fresh pull,
+// normalized, by waiver id; it's nil on a stale pass, since PINs are never
+// stored. It lives only for the pass: never log or store it.
+func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, pins map[string]string, ok, stale bool) {
 	if e.waivers == nil {
-		return snap, false, false
+		return snap, nil, false, false
 	}
 	prev, err := e.store.LoadWaivers(ctx)
 	if err != nil {
@@ -52,25 +54,29 @@ func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.Wai
 	if err != nil {
 		e.recordErr(sum, "waiverforever pull failed; using the last good pull", err,
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, !prev.PulledAt.IsZero(), true
+		return prev, nil, !prev.PulledAt.IsZero(), true
 	}
 	now := e.opt.Now()
 	next := domain.WaiverSnapshot{PulledAt: now, Waivers: make([]domain.Waiver, 0, len(pulled))}
+	pins = make(map[string]string, len(pulled))
 	for _, w := range pulled {
 		next.Waivers = append(next.Waivers, storedWaiver(w, now))
+		if pin, usable := waiverforever.NormalizePIN(w.PIN); usable {
+			pins[w.ID] = pin
+		}
 	}
 	if n, was := len(next.Waivers), len(prev.Waivers); was >= waiverShrinkFloor && n < was/2 {
 		e.recordErr(sum, "waiverforever pull withheld; using the last good pull",
 			fmt.Errorf("pulled %d approved waivers, fewer than half the %d stored", n, was),
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, true, true
+		return prev, nil, true, true
 	}
 	if err := e.store.SaveWaivers(ctx, next); err != nil {
 		e.recordErr(sum, "save waivers failed", err)
 	}
 	e.log.Debug("waivers pulled", "approved", len(next.Waivers), "previous", len(prev.Waivers),
 		"by_age", countBy(next.Waivers, func(w domain.Waiver) string { return w.Age }))
-	return next, true, false
+	return next, pins, true, false
 }
 
 func fmtPulled(t time.Time) string {

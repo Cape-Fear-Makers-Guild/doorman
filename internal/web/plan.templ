@@ -122,7 +122,8 @@ templ PlanPanel(pv planView) {
 // (issue #114). Each button confirms first: a guard fires when something
 // looks wrong, so the person is asked to rule that out.
 templ guardNotice(pv planView) {
-	if pv.LatestRun != nil && (pv.LatestRun.WithheldCreations > 0 || pv.LatestRun.WithheldSuspensions > 0) {
+	if pv.LatestRun != nil && (pv.LatestRun.WithheldCreations > 0 || pv.LatestRun.WithheldSuspensions > 0 ||
+		pv.LatestRun.WithheldPINs > 0) {
 		<div class="form-warning guard-notice">
 			<strong>A safety guard withheld changes on the last pass.</strong>
 			<ul>
@@ -155,6 +156,16 @@ templ guardNotice(pv planView) {
 							hx-swap="outerHTML"
 							hx-confirm={ suspendOverrideConfirm(n) }
 						>Apply { strconv.Itoa(n) } withheld { plural(n, "suspension", "suspensions") } anyway</button>
+					}
+					if n := pv.LatestRun.WithheldPINs; n > 0 {
+						<button
+							class="danger"
+							hx-post="/plan/override"
+							hx-vals={ `{"pins":"` + strconv.Itoa(n) + `"}` }
+							hx-target="#plan-panel"
+							hx-swap="outerHTML"
+							hx-confirm={ pinOverrideConfirm(n) }
+						>Set { strconv.Itoa(n) } withheld door { plural(n, "PIN", "PINs") } anyway</button>
 					}
 				</div>
 			}
