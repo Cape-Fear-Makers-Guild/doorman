@@ -89,6 +89,9 @@ services:
       WAIVERFOREVER_FIELD_EMAIL: ${WAIVERFOREVER_FIELD_EMAIL:-}
       WAIVERFOREVER_FIELD_ADDRESS: ${WAIVERFOREVER_FIELD_ADDRESS:-}
       WAIVERFOREVER_FIELD_PIN: ${WAIVERFOREVER_FIELD_PIN:-}
+      # Door PINs from waivers (see README "Door PINs from waivers"): on|off,
+      # default off, which only plans them. Set in .env, e.g. WAIVER_PIN_SYNC=on.
+      WAIVER_PIN_SYNC: ${WAIVER_PIN_SYNC:-off}
       # Optional dead-man's-switch ping URL, e.g. https://hc-ping.com/<uuid>
       # (see README "Heartbeat"). Empty sends no pings.
       HEARTBEAT_URL: ${HEARTBEAT_URL:-}
