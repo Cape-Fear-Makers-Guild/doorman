@@ -385,3 +385,49 @@ func TestRoles_MatchingEmailIsNotDuplicated(t *testing.T) {
 		t.Error("planned a new role member for a door user an existing member matches by email")
 	}
 }
+
+// TestRoles_RoleOnlyCount: the run's RoleOnly counts everyone a role alone
+// entitles (a role member, a manual row in a role, a lapsed Wix member in a
+// role, a door user in a role with no row yet) but not a paying member who is
+// also in a role, since the Wix-entitled count already has them.
+func TestRoles_RoleOnlyCount(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	for _, m := range []*domain.Member{
+		{WixMemberID: "wix-paid", GoogleEmail: "ppaid@cfmakers.com", UnifiUserID: "u-paid", FirstName: "Paid",
+			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true},
+		{WixMemberID: "wix-lapsed", GoogleEmail: "llapsed@cfmakers.com", UnifiUserID: "u-lapsed", FirstName: "Lapsed",
+			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true},
+		{UnifiUserID: "u-role", FirstName: "Role", ManagedBy: domain.ManagedByUnifi, Status: domain.StatusMemberActive, WelcomeSent: true},
+		{UnifiUserID: "u-manual", FirstName: "Manual", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive, WelcomeSent: true},
+	} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := someOrders()
+	w.Orders = append(w.Orders,
+		domain.Order{ID: "o-paid", Status: domain.StatusActive, BuyerMemberID: "wix-paid", PlanName: "Maker"},
+		domain.Order{ID: "o-lapsed", Status: domain.StatusEnded, BuyerMemberID: "wix-lapsed", PlanName: "Maker"})
+	var users []unifi.User
+	for _, id := range []string{"u-paid", "u-lapsed", "u-role", "u-manual", "u-new"} {
+		users = append(users, unifi.User{ID: id, FirstName: id, Email: id + "@example.invalid", Status: unifi.StatusActive})
+	}
+	door := &fakeDoor{Users: users, Groups: roleGroups([]string{"u-paid", "u-lapsed", "u-role", "u-manual", "u-new"}, nil, nil)}
+	eng := newRoleEngine(w, newFakeDir(), &fakeMail{}, door, st)
+
+	sum, err := eng.ReconcileOnce(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.RoleOnly != 4 || sum.Entitled != 1 {
+		t.Errorf("role only = %d, entitled = %d; want 4 and 1", sum.RoleOnly, sum.Entitled)
+	}
+	runs, err := st.ListReconcileRuns(ctx, 1)
+	if err != nil || len(runs) == 0 {
+		t.Fatalf("no run recorded: %v", err)
+	}
+	if runs[0].RoleOnly != 4 {
+		t.Errorf("recorded role only = %d, want 4", runs[0].RoleOnly)
+	}
+}

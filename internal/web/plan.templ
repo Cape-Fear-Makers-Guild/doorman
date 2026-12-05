@@ -87,7 +87,7 @@ templ PlanPanel(pv planView) {
 		<h2>Recent passes</h2>
 		<table class="sortable">
 			<thead>
-				<tr><th>Started</th><th>Mode</th><th>Entitled</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
+				<tr><th>Started</th><th>Mode</th><th>Entitled</th><th title="Entitled only by a UniFi role (interns, mentors, …), with no Wix order or sponsor">Role only</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
 			</thead>
 			<tbody>
 				for _, run := range pv.Recent {
@@ -95,6 +95,7 @@ templ PlanPanel(pv planView) {
 					<td><a class="rowlink" href={ templ.URL("/plan/" + strconv.FormatInt(run.ID, 10)) }>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</a></td>
 					<td>@badge(runModeBadge(run))</td>
 					<td>{ strconv.Itoa(run.Entitled) }</td>
+					<td>{ strconv.Itoa(run.RoleOnly) }</td>
 					<td>{ strconv.Itoa(run.Provisioned) }</td>
 					<td>{ strconv.Itoa(run.Reactivated) }</td>
 					<td>{ strconv.Itoa(run.Suspended) }</td>
@@ -109,7 +110,7 @@ templ PlanPanel(pv planView) {
 				</tr>
 			}
 			if len(pv.Recent) == 0 {
-				<tr><td colspan="8" class="empty">none yet</td></tr>
+				<tr><td colspan="9" class="empty">none yet</td></tr>
 			}
 			</tbody>
 		</table>

@@ -39,13 +39,14 @@ templ OverviewPanel(ov overviewView) {
 		<h2>Recent runs</h2>
 		<table class="sortable">
 			<thead>
-				<tr><th>Started</th><th>Entitled</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
+				<tr><th>Started</th><th>Entitled</th><th title="Entitled only by a UniFi role (interns, mentors, …), with no Wix order or sponsor">Role only</th><th>Provisioned</th><th>Reactivated</th><th>Suspended</th><th>Welcomed</th><th>Errors</th><th></th></tr>
 			</thead>
 			<tbody>
 				for _, run := range runs {
 					<tr>
 					<td><a class="rowlink" href={ templ.URL("/plan/" + strconv.FormatInt(run.ID, 10)) }>{ run.StartedAt.Local().Format("2006-01-02 15:04:05") }</a></td>
 					<td>{ strconv.Itoa(run.Entitled) }</td>
+					<td>{ strconv.Itoa(run.RoleOnly) }</td>
 					<td>{ strconv.Itoa(run.Provisioned) }</td>
 					<td>{ strconv.Itoa(run.Reactivated) }</td>
 					<td>{ strconv.Itoa(run.Suspended) }</td>
@@ -67,7 +68,7 @@ templ OverviewPanel(ov overviewView) {
 				</tr>
 			}
 			if len(runs) == 0 {
-				<tr><td colspan="8" class="empty">none yet</td></tr>
+				<tr><td colspan="9" class="empty">none yet</td></tr>
 			}
 			</tbody>
 		</table>
