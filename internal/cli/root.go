@@ -134,12 +134,14 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
 		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
 		GoogleRoles:          a.cfg.UnifiGoogleRoles,
+		WaiverPINSync:        a.cfg.WaiverPINSync,
 	})
 	if a.cfg.WaiversOn() {
 		wf := waiverforever.New(a.cfg.WaiverForeverAPIKey, a.cfg.WaiverForeverTemplateID, a.cfg.WaiverFields)
 		wf.Log = a.log
 		eng.SetWaivers(wf)
-		a.log.Info("waivers: pulling signed waivers from WaiverForever", "template_id", a.cfg.WaiverForeverTemplateID)
+		a.log.Info("waivers: pulling signed waivers from WaiverForever", "template_id", a.cfg.WaiverForeverTemplateID,
+			"pin_sync", a.cfg.WaiverPINSync)
 	}
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 

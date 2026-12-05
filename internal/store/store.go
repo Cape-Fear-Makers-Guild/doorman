@@ -120,6 +120,11 @@ type Store interface {
 	// RemoveWaiverExemption removes a member's exemption. Removing one that
 	// doesn't exist is not an error.
 	RemoveWaiverExemption(ctx context.Context, memberID string) error
+	// ListWaiverPINRejections returns every waiver PIN UniFi refused.
+	ListWaiverPINRejections(ctx context.Context) ([]domain.WaiverPINRejection, error)
+	// RecordWaiverPINRejection records (or refreshes) that UniFi refused the
+	// PIN from a member's waiver.
+	RecordWaiverPINRejection(ctx context.Context, r domain.WaiverPINRejection) error
 	// SaveWaiverSuggestions replaces the unmatched waiver entries and their
 	// suggestions with a pass's.
 	SaveWaiverSuggestions(ctx context.Context, ss []domain.WaiverSuggestion) error

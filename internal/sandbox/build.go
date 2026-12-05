@@ -30,6 +30,7 @@ type state struct {
 	policies    map[string]string
 	members     []domain.Member
 	waivers     []waiverforever.Waiver
+	doorPINs    map[string]string // user id -> PIN, for PersonUnifi.PIN
 }
 
 // expand turns a scenario into state, resolving relative dates against now
@@ -39,6 +40,7 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 	st := &state{
 		wixMembers: map[string]wix.Member{},
 		policies:   map[string]string{set.BaseAccessPolicyID: DefaultPolicyName},
+		doorPINs:   map[string]string{},
 	}
 	for _, p := range sc.Unifi.Policies {
 		st.policies[p.ID] = p.Name
@@ -207,7 +209,22 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 			if !u.NoPolicy {
 				pol = []string{set.BaseAccessPolicyID}
 			}
-			du, err := doorUser(unifiID, p.First, p.Last, doorEmail, u.Status, u.Access, pol)
+			access := u.Access
+			if u.PIN != "" {
+				if pin, ok := waiverforever.NormalizePIN(u.PIN); !ok || pin != u.PIN {
+					return nil, fmt.Errorf("%s: unifi pin %q: want six digits", who, u.PIN)
+				}
+				if access != "" && access != "pin" {
+					return nil, fmt.Errorf("%s: unifi pin with access %q: a pin means access \"pin\"", who, access)
+				}
+				for id, have := range st.doorPINs {
+					if have == u.PIN {
+						return nil, fmt.Errorf("%s: unifi pin %s is already %s's", who, u.PIN, id)
+					}
+				}
+				st.doorPINs[unifiID] = u.PIN
+			}
+			du, err := doorUser(unifiID, p.First, p.Last, doorEmail, u.Status, access, pol)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", who, err)
 			}

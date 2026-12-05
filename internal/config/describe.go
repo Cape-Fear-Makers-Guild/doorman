@@ -64,6 +64,7 @@ var describeOrder = []struct {
 		return waiverField(c.WaiverFields.Address, waiverforever.DefaultFields().Address)
 	}},
 	{"WAIVERFOREVER_FIELD_PIN", false, func(c *Config) string { return waiverField(c.WaiverFields.PIN, waiverforever.DefaultFields().PIN) }},
+	{"WAIVER_PIN_SYNC", false, func(c *Config) string { return onOff(c.WaiverPINSync) }},
 	// The heartbeat URL embeds the check's secret.
 	{"HEARTBEAT_URL", true, func(c *Config) string { return c.HeartbeatURL }},
 }

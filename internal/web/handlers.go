@@ -370,18 +370,20 @@ func (s *Server) handlePlanReconcile(w http.ResponseWriter, r *http.Request) {
 
 // handlePlanOverride triggers a full pass that overrides the safety guards
 // (issue #114) for up to the given number of creations and suspensions: the
-// counts the last pass withheld, which the person just confirmed. If the pass
+// counts the last pass withheld (door PINs from waivers too), which the
+// person just confirmed. If the pass
 // plans more than they approved, the guard withholds them again and the Plan
 // panel asks again with the new count.
 func (s *Server) handlePlanOverride(w http.ResponseWriter, r *http.Request) {
 	creations, errC := nonNegativeInt(r.FormValue("creations"))
 	suspensions, errS := nonNegativeInt(r.FormValue("suspensions"))
-	if errC != nil || errS != nil || creations+suspensions == 0 {
-		http.Error(w, "override needs a count of creations and/or suspensions to allow", http.StatusBadRequest)
+	pins, errP := nonNegativeInt(r.FormValue("pins"))
+	if errC != nil || errS != nil || errP != nil || creations+suspensions+pins == 0 {
+		http.Error(w, "override needs a count of creations, suspensions, and/or PINs to allow", http.StatusBadRequest)
 		return
 	}
 	s.triggerAndRenderPanel(w, r, reconcile.PassOptions{
-		Apply: true, AllowCreations: creations, AllowSuspensions: suspensions,
+		Apply: true, AllowCreations: creations, AllowSuspensions: suspensions, AllowPINs: pins,
 	})
 }
 
@@ -409,7 +411,7 @@ func (s *Server) triggerAndRenderPanel(w http.ResponseWriter, r *http.Request, p
 	// already captured separately in reconcile_runs/planned_actions.
 	switch {
 	case !started || !po.Apply:
-	case po.AllowCreations > 0 || po.AllowSuspensions > 0:
+	case po.AllowCreations > 0 || po.AllowSuspensions > 0 || po.AllowPINs > 0:
 		s.recordAudit(r, "plan.override", "", overrideDetail(po))
 	default:
 		s.recordAudit(r, "plan.reconcile", "", "triggered a full sync pass")
@@ -425,6 +427,9 @@ func overrideDetail(po reconcile.PassOptions) string {
 	}
 	if po.AllowSuspensions > 0 {
 		parts = append(parts, fmt.Sprintf("up to %d suspensions", po.AllowSuspensions))
+	}
+	if po.AllowPINs > 0 {
+		parts = append(parts, fmt.Sprintf("up to %d door PINs", po.AllowPINs))
 	}
 	return "triggered a full sync pass overriding the safety guards: " + strings.Join(parts, " and ")
 }

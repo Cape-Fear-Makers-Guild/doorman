@@ -31,6 +31,9 @@ type waiverInput struct {
 	// had, and nobody gains a new one on old data.
 	stale   bool
 	waivers []domain.Waiver
+	// pins is the fresh pull's usable PINs by waiver id (nil on a stale
+	// pass): see pullWaivers. Never logged or stored.
+	pins map[string]string
 }
 
 // policyFix is an active, door-entitled member whose live UniFi user lacks the
@@ -58,18 +61,19 @@ type policyFix struct {
 // pass's UniFi user groups (see LoadRoles), and waivers this pass's signed
 // waivers, matched to members for the dashboard's Waiver card.
 func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, roles Roles,
-	waivers waiverInput, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix) {
+	waivers waiverInput, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix, []pinFix) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
 	var policyFixes []policyFix
+	var pinFixes []pinFix
 
 	wixMembers, err := audit.ResolveWixMembers(ctx, e.wix, orders, func(o domain.Order) bool {
 		return IsEntitled(o, now)
 	})
 	if err != nil {
 		e.recordErr(sum, "snapshot: resolve wix members failed", err)
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -85,7 +89,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	})
 	if err != nil {
 		e.recordErr(sum, "snapshot: list google users failed", err)
-		return byWixID, nil, nil, nil
+		return byWixID, nil, nil, nil, nil
 	}
 	// googleIdentity carries what an orphan entry needs to be linkable: the
 	// immutable Directory id and the split name.
@@ -126,7 +130,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	members, err := e.store.ListAll(ctx)
 	if err != nil {
 		e.recordErr(sum, "snapshot: list members failed", err)
-		return byWixID, nil, nil, nil
+		return byWixID, nil, nil, nil, nil
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -162,6 +166,17 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches),
 				"links", len(man.links), "exemptions", len(man.exempt), "unmatched", len(unmatched))
 		}
+	}
+	// PINs UniFi has refused. Without them, a refused PIN would be tried
+	// again and not flagged: plan no PINs this pass.
+	var pinRejected map[string]map[string]bool
+	if waivers.ok {
+		rs, err := e.store.ListWaiverPINRejections(ctx)
+		if err != nil {
+			e.recordErr(sum, "snapshot: list refused waiver pins failed", err)
+			waivers.pins = nil
+		}
+		pinRejected = pinRejections(rs)
 	}
 	// On a stale pass a waiver problem is kept only where last pass had it.
 	var hadWaiverProblem map[string]map[string]bool
@@ -332,6 +347,21 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				(!waivers.stale || hadWaiverProblem[row.ID][p]) {
 				problems = append(problems, p)
 			}
+			var door *unifi.User
+			if uu, ok := byUnifiID[row.UnifiUserID]; ok && row.UnifiUserID != "" {
+				door = &uu
+			}
+			doorAccess := row.Status == domain.StatusMemberActive &&
+				(st.WixEntitled || row.ManagedBy == domain.ManagedByManual)
+			switch state, out := pinDecision(m, doorAccess, door, waivers.pins, pinRejected[row.ID]); state {
+			case pinSet:
+				pinFixes = append(pinFixes, pinFix{row: row, waiver: m.Waiver, pin: out})
+			case pinUnusable:
+				if !waivers.stale || hadWaiverProblem[row.ID][ProblemWaiverPINUnusable] {
+					problems = append(problems, ProblemWaiverPINUnusable)
+					st.WaiverVia += "; " + out
+				}
+			}
 		}
 
 		st.Problems = problems
@@ -399,10 +429,11 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	e.log.Debug("snapshot built", "members", len(statuses), "members_with_problems",
 		countIf(statuses, func(st domain.MemberStatus) bool { return len(st.Problems) > 0 }),
 		"problems", probCounts, "drift_fixes", len(driftFixes), "name_fixes", len(nameFixes), "policy_fixes", len(policyFixes),
+		"pin_fixes", len(pinFixes),
 		"unmatched", countBy(unmatched, func(u domain.UnmatchedEntry) string { return u.Source + "/" + u.Problem }))
 
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		e.recordErr(sum, "snapshot: save failed", err)
 	}
-	return byWixID, driftFixes, nameFixes, policyFixes
+	return byWixID, driftFixes, nameFixes, policyFixes, pinFixes
 }

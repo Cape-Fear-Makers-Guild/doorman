@@ -205,11 +205,17 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// text returns a field's value as a string ("" for a non-string value).
+// text returns a field's value as a string. A number (a number_field, such as
+// the door PIN) comes back as its literal digits, never through a float, so
+// 123456 stays "123456". Anything else (an object, a list, a bool) is "".
 func (f wireField) text() string {
 	var s string
 	if json.Unmarshal(f.Value, &s) == nil {
 		return strings.TrimSpace(s)
+	}
+	var n json.Number
+	if json.Unmarshal(f.Value, &n) == nil {
+		return n.String()
 	}
 	return ""
 }

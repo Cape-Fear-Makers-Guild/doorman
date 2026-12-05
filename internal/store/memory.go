@@ -29,6 +29,7 @@ type Memory struct {
 	waiverLinks []domain.WaiverLink
 	exemptions  map[string]domain.WaiverExemption
 	suggestions []domain.WaiverSuggestion
+	pinRejects  []domain.WaiverPINRejection
 }
 
 // NewMemory returns an empty in-memory store.
@@ -386,6 +387,25 @@ func (s *Memory) RemoveWaiverExemption(_ context.Context, memberID string) error
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.exemptions, memberID)
+	return nil
+}
+
+func (s *Memory) ListWaiverPINRejections(context.Context) ([]domain.WaiverPINRejection, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]domain.WaiverPINRejection(nil), s.pinRejects...), nil
+}
+
+func (s *Memory) RecordWaiverPINRejection(_ context.Context, r domain.WaiverPINRejection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, have := range s.pinRejects {
+		if have.MemberID == r.MemberID && have.WaiverID == r.WaiverID {
+			s.pinRejects[i] = r
+			return nil
+		}
+	}
+	s.pinRejects = append(s.pinRejects, r)
 	return nil
 }
 

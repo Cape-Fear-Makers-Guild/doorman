@@ -581,7 +581,7 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
-		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12, RoleOnly: 7,
+		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12, RoleOnly: 7, WithheldPINs: 31,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -594,6 +594,41 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	}
 	if runs[0].RoleOnly != 7 {
 		t.Errorf("role only = %d, want 7", runs[0].RoleOnly)
+	}
+	if runs[0].WithheldPINs != 31 {
+		t.Errorf("withheld pins = %d, want 31", runs[0].WithheldPINs)
+	}
+}
+
+func TestSQLite_WaiverPINRejections(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	m := &domain.Member{FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByManual}
+	if err := s.Upsert(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 5, 1, 2, 3, 0, time.UTC)
+	r := domain.WaiverPINRejection{MemberID: m.ID, WaiverID: "w1", At: at, Detail: "first"}
+	if err := s.RecordWaiverPINRejection(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r.Detail = "again" // recording it again replaces it
+	if err := s.RecordWaiverPINRejection(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListWaiverPINRejections(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != r {
+		t.Fatalf("rejections = %+v, want [%+v]", got, r)
+	}
+	// Deleting the member drops their rejections.
+	if err := s.Delete(ctx, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ListWaiverPINRejections(ctx); len(got) != 0 {
+		t.Errorf("rejections after delete = %+v", got)
 	}
 }
 

@@ -142,6 +142,10 @@ type Config struct {
 	WaiverForeverAPIKey     string
 	WaiverForeverTemplateID string
 	WaiverFields            waiverforever.Fields
+	// WaiverPINSync applies set_pin actions: a member with a valid waiver
+	// whose UniFi door user has no PIN gets the waiver's PIN. Off (the
+	// default), they're only planned. Env WAIVER_PIN_SYNC (on|off).
+	WaiverPINSync bool
 
 	// HeartbeatURL is an optional dead-man's-switch URL (e.g. a healthchecks.io
 	// check's ping URL). After each scheduled pass in check/sync mode, serve
@@ -385,6 +389,9 @@ func loadRaw() (*Config, []string) {
 		problems = append(problems, err.Error())
 	}
 	if c.WelcomeEmail, err = parseSwitchOr("WELCOME_EMAIL", true); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if c.WaiverPINSync, err = parseSwitchOr("WAIVER_PIN_SYNC", false); err != nil {
 		problems = append(problems, err.Error())
 	}
 	if c.WebEndingSoonDays, err = parseIntOr("WEB_ENDING_SOON_DAYS", 14); err != nil {

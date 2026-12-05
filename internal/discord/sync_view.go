@@ -66,7 +66,7 @@ func outcomeEmbed(apply bool, out reconcile.Outcome, dashboardURL string) *disco
 		color = badColor
 		lines = append(lines, plural(s.Errors, "error")+". See "+planPageLink(dashboardURL)+".")
 	}
-	if g := guardLine(s.WithheldCreations, s.WithheldSuspensions, dashboardURL); g != "" {
+	if g := guardLine(s.WithheldCreations, s.WithheldSuspensions, s.WithheldPINs, dashboardURL); g != "" {
 		lines = append(lines, g)
 	}
 	return &discordgo.MessageEmbed{

@@ -6,9 +6,11 @@ package unifi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -125,6 +127,56 @@ func TestUpdateUserEmailSendsOnlyTheEmail(t *testing.T) {
 	// Only the email: anything else in the body would overwrite live fields.
 	if len(gotBody) != 1 || gotBody["user_email"] != "jane@example.com" {
 		t.Errorf("body = %v, want just user_email=jane@example.com", gotBody)
+	}
+}
+
+func TestSetPIN(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	reply := `{"code":"SUCCESS","msg":"success"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		fmt.Fprint(w, reply)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "tok", nil)
+	if err := c.SetPIN(context.Background(), "abc", "009725"); err != nil {
+		t.Fatalf("SetPIN: %v", err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/api/v1/developer/users/abc/pin_codes" {
+		t.Errorf("got %s %s, want PUT /api/v1/developer/users/abc/pin_codes", gotMethod, gotPath)
+	}
+	// A string, so leading zeros survive.
+	if len(gotBody) != 1 || gotBody["pin_code"] != "009725" {
+		t.Errorf("body = %v, want just pin_code=\"009725\"", gotBody)
+	}
+
+	// What our console sends for a PIN another user has (HTTP 200).
+	reply = `{"code":"CODE_SYSTEM_ERROR","msg":"Server system error."}`
+	err := c.SetPIN(context.Background(), "abc", "009725")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != ErrCodePINRejected {
+		t.Fatalf("SetPIN on a taken PIN = %v, want an APIError with code %s", err, ErrCodePINRejected)
+	}
+	if strings.Contains(err.Error(), "009725") {
+		t.Errorf("error %q contains the PIN", err)
+	}
+}
+
+// The same refusal, should the console send it with an error status.
+func TestSetPINRefusedWithErrorStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		fmt.Fprint(w, `{"code":"CODE_SYSTEM_ERROR","msg":"Server system error."}`)
+	}))
+	defer srv.Close()
+	err := New(srv.URL, "tok", nil).SetPIN(context.Background(), "abc", "009725")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != ErrCodePINRejected || ae.Status != http.StatusInternalServerError {
+		t.Fatalf("SetPIN = %v, want an APIError with status 500 and code %s", err, ErrCodePINRejected)
 	}
 }
 

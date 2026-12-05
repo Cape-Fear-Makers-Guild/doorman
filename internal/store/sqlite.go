@@ -472,13 +472,13 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
 			suspended, welcome_sent, errors, error_detail, dry_run, failed, withheld_creations,
-			withheld_suspensions, role_only)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			withheld_suspensions, role_only, withheld_pins)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
 		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors,
 		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun), boolToInt(run.Failed),
-		run.WithheldCreations, run.WithheldSuspensions, run.RoleOnly,
+		run.WithheldCreations, run.WithheldSuspensions, run.RoleOnly, run.WithheldPINs,
 	)
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
@@ -515,7 +515,7 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors,
-			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only
+			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only, withheld_pins
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -535,7 +535,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
 			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun, &failed,
-			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly); err != nil {
+			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly, &r.WithheldPINs); err != nil {
 			return nil, err
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
@@ -829,6 +829,35 @@ func (s *SQLite) ExemptFromWaiver(ctx context.Context, e domain.WaiverExemption)
 
 func (s *SQLite) RemoveWaiverExemption(ctx context.Context, memberID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM waiver_exemptions WHERE member_id = ?`, memberID)
+	return err
+}
+
+func (s *SQLite) ListWaiverPINRejections(ctx context.Context) ([]domain.WaiverPINRejection, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT member_id, waiver_id, rejected_at, detail FROM waiver_pin_rejections ORDER BY rejected_at, member_id, waiver_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.WaiverPINRejection
+	for rows.Next() {
+		var r domain.WaiverPINRejection
+		var at string
+		if err := rows.Scan(&r.MemberID, &r.WaiverID, &at, &r.Detail); err != nil {
+			return nil, err
+		}
+		r.At, _ = time.Parse(time.RFC3339, at)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) RecordWaiverPINRejection(ctx context.Context, r domain.WaiverPINRejection) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO waiver_pin_rejections (member_id, waiver_id, rejected_at, detail) VALUES (?,?,?,?)
+		ON CONFLICT (member_id, waiver_id) DO UPDATE SET
+			rejected_at = excluded.rejected_at, detail = excluded.detail`,
+		r.MemberID, r.WaiverID, r.At.UTC().Format(time.RFC3339), r.Detail)
 	return err
 }
 

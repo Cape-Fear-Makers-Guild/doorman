@@ -115,6 +115,7 @@ func (w *World) load() error {
 	w.Door.Users, w.Door.Groups, w.Door.KnownPolicies = st.doorUsers, st.groups, st.policies
 	w.Door.Created, w.Door.Policies, w.Door.Deactivated, w.Door.Reactivated = nil, nil, nil, nil
 	w.Door.EmailUpdates, w.Door.Ensured, w.Door.PolicyChecks = nil, nil, 0
+	w.Door.PINs, w.Door.PINsSet = st.doorPINs, nil
 	w.Door.Mu.Unlock()
 
 	w.Waivers.Mu.Lock()
