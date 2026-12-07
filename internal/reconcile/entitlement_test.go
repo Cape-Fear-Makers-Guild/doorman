@@ -25,7 +25,7 @@ func TestIsEntitled(t *testing.T) {
 		{"canceled future (paid through)", domain.Order{Status: domain.StatusCanceled, EndDate: &future}, true},
 		{"canceled open-ended", domain.Order{Status: domain.StatusCanceled, EndDate: nil}, true},
 		{"canceled past", domain.Order{Status: domain.StatusCanceled, EndDate: &past}, false},
-		{"paused suspends immediately", domain.Order{Status: domain.StatusPaused}, false},
+		{"paused keeps access (comped)", domain.Order{Status: domain.StatusPaused}, true},
 		{"ended", domain.Order{Status: domain.StatusEnded}, false},
 		{"draft", domain.Order{Status: domain.StatusDraft}, false},
 		{"pending", domain.Order{Status: domain.StatusPending}, false},

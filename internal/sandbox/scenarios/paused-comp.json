@@ -1,0 +1,16 @@
+{
+  "description": "A paused Wix order keeps access: pausing is how admins comp free months (a raffle prize, a gift membership), because Wix can't add them to a running subscription. Run a check. Ann, comped with a pause, is not planned for suspension, and the Members page shows her Wix badge as 'paused (access kept)'. Ravi was suspended back when a pause cut access, so the plan reactivates him. Gus, whose plan ended, is still planned for suspension. Ozzie is a new sign-up who paused before his accounts existed, so he is provisioned like any entitled member. On the sandbox page, set Ann's order to CANCELED with an end date in the past and run another check: now she is planned for suspension, which is what cancelling does to a member who is actually leaving.",
+  "people": [
+    {"first": "Ann", "last": "Beaumont", "email": "ann.beaumont@example.com",
+     "wix": {"status": "PAUSED"}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Ravi", "last": "Shah", "email": "ravi.shah@example.com",
+     "wix": {"status": "PAUSED"}, "google": {"suspended": true},
+     "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
+    {"first": "Gus", "last": "Moreno", "email": "gus.moreno@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -2}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Bea", "last": "Lindqvist", "email": "bea.lindqvist@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Ozzie", "last": "Park", "email": "ozzie.park@example.com",
+     "wix": {"status": "PAUSED"}}
+  ]
+}

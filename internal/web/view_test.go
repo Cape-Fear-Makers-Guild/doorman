@@ -271,6 +271,16 @@ func TestWixBadge(t *testing.T) {
 			wantText:  "unentitled",
 		},
 		{
+			name: "paused keeps access but says so",
+			v: memberView{
+				Member:    &domain.Member{ManagedBy: domain.ManagedByWix},
+				HasStatus: true,
+				Status:    domain.MemberStatus{WixEntitled: true, WixOrderStatus: "PAUSED"},
+			},
+			wantClass: "warn",
+			wantText:  "paused (access kept)",
+		},
+		{
 			name: "entitled ending soon",
 			v: memberView{
 				Member:    &domain.Member{ManagedBy: domain.ManagedByWix},

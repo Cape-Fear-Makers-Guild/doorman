@@ -33,7 +33,7 @@
      "wix": {"status": "CANCELED", "ends_in_days": -40}, "google": {"suspended": true},
      "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
     {"first": "Keiko", "last": "Rossi", "email": "keiko.rossi@gmail.com",
-     "wix": {"status": "PAUSED"}, "google": {"suspended": true},
+     "wix": {"status": "ENDED"}, "google": {"suspended": true},
      "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
     {"first": "Lena", "last": "Kovac", "email": "lena.kovac@gmail.com",
      "wix": {}, "google": {}, "unifi": {"no_policy": true}, "member": {}},

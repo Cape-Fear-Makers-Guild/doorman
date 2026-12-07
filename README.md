@@ -27,9 +27,13 @@ dashboard).
 
 Each pass:
 
-1. Pull `ACTIVE` + `CANCELED` orders from Wix and compute the **entitled** set
+1. Pull orders from Wix and compute the **entitled** set
    (a person is entitled if *any* of their orders is active, or canceled but still
-   paid through the cycle). `PAUSED`/`ENDED` cut access immediately — no grace period.
+   paid through the cycle, or paused). `ENDED` cuts access immediately — no grace
+   period. A pause keeps access because pausing is how admins comp free months
+   (Wix can't add them to a running subscription); cancel, don't pause, a member
+   who is leaving. Wix exposes no resume date, so a pause lasts until someone
+   resumes or cancels it.
 2. Plan (and, when applying, perform) **provision / reactivate** for everyone
    entitled: create a Google account (temp password, change-on-first-login,
    recovery email = personal email), create the UniFi door user + assign the base
