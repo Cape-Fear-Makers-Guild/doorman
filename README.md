@@ -662,10 +662,10 @@ private ops channel. That includes `/doorman sync`, which applies changes to
 Google and UniFi, just like the dashboard's **Run full sync** button is open to
 anyone with the dashboard password. **Server Settings → Integrations → doorman** can restrict
 it further by role; that's Discord-side configuration Doorman can't see or
-enforce, which is why the channel gate lives in the code as well. `/doorman status`,
-`/doorman check`, and `/doorman sync` replies carry counts and sync-pass
-statistics, never member names, emails, or plan details. [Pass reports](#pass-reports) do name members, which is one more
-reason the channel should be private.
+enforce, which is why the channel gate lives in the code as well. `/doorman status`
+and `/doorman sync` replies carry counts and sync-pass statistics, never member
+names, emails, or plan details. `/doorman check` and [pass reports](#pass-reports)
+do name members (never emails), which is one more reason the channel should be private.
 
 ### Commands
 
@@ -681,7 +681,9 @@ stays together in Discord's picker as more subcommands land.
 `/doorman check` and `/doorman sync` reply straight away with whether the pass
 started; if one is already running, nothing new starts and the reply says so.
 When the pass ends, the bot edits that reply into a short summary: counts, and
-how many errors there were. A pass that outlasts Discord's 15-minute window
+how many errors there were. A check's summary also lists who a full sync would
+change and why (for example, who it would suspend because their membership
+ended), linked to their Wix subscription when `WIX_SITE_ID` is set. A pass that outlasts Discord's 15-minute window
 for editing a reply gets its summary posted as a new message instead. In
 `viewer` mode both commands say this process can't run passes. The detailed
 [pass report](#pass-reports) is still posted separately when the pass changed

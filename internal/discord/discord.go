@@ -52,6 +52,9 @@ type Config struct {
 	// DashboardURL (DASHBOARD_URL) is the dashboard's base URL, so a reply can
 	// link to its Plan page. Empty names the page without linking it.
 	DashboardURL string
+	// WixSiteID (WIX_SITE_ID) lets a pass's reply link each member to their
+	// Wix subscription. Empty leaves the names unlinked.
+	WixSiteID string
 }
 
 // Bot is the running gateway client. Construct with New, then call Run.
@@ -61,6 +64,7 @@ type Bot struct {
 	guildID      string
 	channelID    string
 	dashboardURL string
+	wixSiteID    string
 	reporter     Reporter
 	// sync is nil in viewer mode, where this process runs no passes.
 	sync    *Sync
@@ -172,6 +176,7 @@ func New(cfg Config, reporter Reporter, sync *Sync, log *slog.Logger) (*Bot, err
 		guildID:      cfg.GuildID,
 		channelID:    cfg.ChannelID,
 		dashboardURL: cfg.DashboardURL,
+		wixSiteID:    cfg.WixSiteID,
 		reporter:     reporter,
 		sync:         sync,
 		log:          log,

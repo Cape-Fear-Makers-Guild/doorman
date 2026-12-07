@@ -173,6 +173,27 @@ func TestOutcomeEmbed(t *testing.T) {
 			want: []string{"A full sync would reactivate 2 · welcome 1."},
 		},
 		{
+			name: "check names who", apply: false,
+			out: reconcile.Outcome{Summary: reconcile.Summary{Entitled: 102, Provisioned: 1, Suspended: 1, Plan: []domain.PlannedAction{
+				{Type: domain.ActionDeprovision, Label: "Dana Lapsed", Reason: "no longer entitled"},
+				{Type: domain.ActionProvision, Label: "Nora New", Reason: "entitled Wix member with no account yet"},
+			}}},
+			wantTitle: "Check finished in 0s", wantColor: accentColor,
+			want: []string{
+				"A full sync would provision 1 · suspend 1.",
+				"**Pending** (2)\n• Nora New — provision: entitled Wix member with no account yet\n• Dana Lapsed — suspend: no longer entitled",
+			},
+		},
+		{
+			name: "applied leaves names to the pass report", apply: true,
+			out: reconcile.Outcome{Summary: reconcile.Summary{Entitled: 5, Suspended: 1, Errors: 1, Plan: []domain.PlannedAction{
+				{Type: domain.ActionDeprovision, Label: "Dana Lapsed", Done: true},
+				{Type: domain.ActionProvision, Label: "Nora New"},
+			}}},
+			wantTitle: "Sync pass finished in 0s", wantColor: badColor,
+			want: []string{"Suspended 1"}, notWant: []string{"Dana", "Nora"},
+		},
+		{
 			name: "check, nothing pending", apply: false,
 			out:       reconcile.Outcome{Summary: reconcile.Summary{Entitled: 3}},
 			wantTitle: "Check finished in 0s", wantColor: accentColor,
@@ -200,7 +221,7 @@ func TestOutcomeEmbed(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			e := outcomeEmbed(c.apply, c.out, "")
+			e := outcomeEmbed(c.apply, c.out, "", "")
 			if e.Title != c.wantTitle {
 				t.Errorf("title = %q, want %q", e.Title, c.wantTitle)
 			}
@@ -275,5 +296,22 @@ func TestAwaitOutcomeStopsOnShutdown(t *testing.T) {
 	b.awaitOutcome(ctx, reply{done: make(chan reconcile.Outcome)}, rec.edit, rec.post, time.Now())
 	if rec.edits+rec.posts != 0 {
 		t.Errorf("delivered after shutdown: edits=%d posts=%d", rec.edits, rec.posts)
+	}
+}
+
+// A long plan is cut down to fit Discord's description limit, with the rest
+// summarised.
+func TestOutcomeEmbedFitsLongPlan(t *testing.T) {
+	var plan []domain.PlannedAction
+	for i := 0; i < 200; i++ {
+		plan = append(plan, domain.PlannedAction{Type: domain.ActionDeprovision,
+			Label: strings.Repeat("x", 40), Reason: strings.Repeat("r", maxReasonLen)})
+	}
+	e := outcomeEmbed(false, reconcile.Outcome{Summary: reconcile.Summary{Suspended: 200, Plan: plan}}, "", "")
+	if len(e.Description) > maxDescription {
+		t.Fatalf("description is %d bytes, over %d", len(e.Description), maxDescription)
+	}
+	if !strings.Contains(e.Description, "more") {
+		t.Errorf("want a +N more line; got %q", e.Description)
 	}
 }
