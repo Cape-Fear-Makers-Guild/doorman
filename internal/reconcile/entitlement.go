@@ -21,14 +21,18 @@ const foundingMemberPlan = "Founding Member"
 //   - ACTIVE   → entitled (includes lifetime, where EndDate == nil).
 //   - CANCELED → entitled while still inside the paid-through period (EndDate in
 //     the future, or nil meaning open-ended).
-//   - PAUSED / ENDED / DRAFT / PENDING → not entitled. PAUSED in particular means
-//     suspend immediately (no grace period — PLAN §1).
+//   - PAUSED   → entitled. Wix has no way to add free months to a running
+//     subscription, so admins pause one to comp a member (raffle prizes, gift
+//     memberships). A member actually leaving gets canceled, not paused. Wix
+//     exposes no scheduled resume date, so a pause keeps access until someone
+//     resumes or cancels it.
+//   - ENDED / DRAFT / PENDING → not entitled.
 func IsEntitled(o domain.Order, now time.Time) bool {
 	if strings.EqualFold(o.PlanName, foundingMemberPlan) {
 		return false
 	}
 	switch o.Status {
-	case domain.StatusActive:
+	case domain.StatusActive, domain.StatusPaused:
 		return true
 	case domain.StatusCanceled:
 		return o.EndDate == nil || o.EndDate.After(now)

@@ -401,8 +401,8 @@ func TestSnapshot_StaleUnifiID(t *testing.T) {
 // admin needs to catch: someone whose UniFi door access is still live but
 // whose Wix subscription was actually canceled (grace period elapsed) and
 // was never linked to that account. Only a genuinely CANCELED, no-longer-
-// entitled buyer should be flagged — a merely PAUSED (still not entitled,
-// but not canceled) buyer should not.
+// entitled buyer should be flagged — an ENDED (also not entitled, but not
+// canceled) buyer should not.
 func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
@@ -415,11 +415,11 @@ func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 	w := &fakeWix{
 		Orders: []domain.Order{
 			{ID: "o-canceled", Status: domain.StatusCanceled, BuyerMemberID: "wix-canceled", PlanName: "Maker", EndDate: &past},
-			{ID: "o-paused", Status: domain.StatusPaused, BuyerMemberID: "wix-paused", PlanName: "Maker"},
+			{ID: "o-ended", Status: domain.StatusEnded, BuyerMemberID: "wix-ended", PlanName: "Maker", EndDate: &past},
 		},
 		Members: map[string]wix.Member{
 			"wix-canceled": {ID: "wix-canceled", FirstName: "Lapsed", LastName: "Member", LoginEmail: "lapsed@personal.com"},
-			"wix-paused":   {ID: "wix-paused", FirstName: "Paused", LastName: "Person", LoginEmail: "paused@personal.com"},
+			"wix-ended":    {ID: "wix-ended", FirstName: "Ended", LastName: "Person", LoginEmail: "ended@personal.com"},
 		},
 	}
 	eng := New(w, dir, &fakeMail{}, door, st, discardLogger(), Options{
@@ -436,7 +436,7 @@ func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawCanceled, sawPaused bool
+	var sawCanceled, sawEnded bool
 	for _, u := range unmatched {
 		if u.Source == "wix" && u.ExternalID == "wix-canceled" {
 			sawCanceled = true
@@ -444,15 +444,15 @@ func TestSnapshot_FlagsCanceledUnlinkedWixMember(t *testing.T) {
 				t.Errorf("canceled buyer problem = %q, want wix_canceled_unlinked", u.Problem)
 			}
 		}
-		if u.Source == "wix" && u.ExternalID == "wix-paused" {
-			sawPaused = true
+		if u.Source == "wix" && u.ExternalID == "wix-ended" {
+			sawEnded = true
 		}
 	}
 	if !sawCanceled {
 		t.Errorf("expected a wix_canceled_unlinked unmatched entry, got %+v", unmatched)
 	}
-	if sawPaused {
-		t.Errorf("paused (non-canceled) buyer should not be flagged, got %+v", unmatched)
+	if sawEnded {
+		t.Errorf("ended (non-canceled) buyer should not be flagged, got %+v", unmatched)
 	}
 }
 

@@ -608,6 +608,12 @@ func wixBadge(v memberView) (class, text string) {
 		}
 		return "bad", status
 	}
+	// A paused order keeps access (it's how admins comp free months; see
+	// reconcile.IsEntitled), but say so: Wix has no resume date, so a
+	// forgotten pause is free access with no end.
+	if v.Status.WixOrderStatus == string(domain.StatusPaused) {
+		return "warn", "paused (access kept)"
+	}
 	for _, p := range v.Status.Problems {
 		if p == "wix_ending_soon" {
 			return "warn", "ending soon"
