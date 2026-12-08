@@ -198,6 +198,8 @@ func toDomainOrder(o wixOrder) domain.Order {
 	if o.EndDate != nil && *o.EndDate != "" {
 		if t, err := time.Parse(time.RFC3339, *o.EndDate); err == nil {
 			d.EndDate = &t
+		} else {
+			d.BadEndDate = *o.EndDate
 		}
 	}
 	return d

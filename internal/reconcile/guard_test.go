@@ -138,7 +138,7 @@ func TestSuspendGuard(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := e.suspendGuard(c.orders, c.planned, c.active, c.allow)
+			got := e.suspendGuard(c.orders, c.planned, c.active, c.allow, "")
 			if (got != "") != c.withheld {
 				t.Errorf("suspendGuard(%d, %d, %d, %d) = %q, want withheld=%v",
 					c.orders, c.planned, c.active, c.allow, got, c.withheld)
@@ -345,5 +345,92 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 	if sum.Suspended != 6 || sum.WithheldSuspensions != 0 || len(dir.Suspended) != 6 {
 		t.Errorf("after override: suspended=%d withheld=%d google suspends=%d, want 6/0/6",
 			sum.Suspended, sum.WithheldSuspensions, len(dir.Suspended))
+	}
+}
+
+// TestSuspendGuard_UnknownOrderStatus (issue #9): one order with a status
+// doorman doesn't recognize makes the whole Wix read untrusted. Even a single
+// lapse, well under the mass-suspension limit, is withheld and marked so in
+// the plan, and the run's errors name the odd order. Provisioning still runs,
+// and a person's override still applies the suspension.
+func TestSuspendGuard_UnknownOrderStatus(t *testing.T) {
+	w, st := guardFixture(t, 10, 1)
+	w.Orders[0].Status = "SUSPENDED_BY_WIX" // old0: entitled no more, as far as doorman can tell
+	dir := newFakeDir()
+	door := &fakeDoor{}
+	eng := newGuardEngine(w, dir, door, st)
+
+	sum, err := eng.ReconcileOnce(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 0 || sum.WithheldSuspensions != 1 || len(dir.Suspended) != 0 {
+		t.Fatalf("suspended=%d withheld=%d google suspends=%v, want 0/1/none",
+			sum.Suspended, sum.WithheldSuspensions, dir.Suspended)
+	}
+	if sum.Provisioned != 1 {
+		t.Errorf("provisioned=%d, want 1 (only suspensions are withheld)", sum.Provisioned)
+	}
+	run, actions := latestRun(t, st)
+	if planned, withheld := countWithheld(actions, domain.ActionDeprovision); planned != 1 || withheld != 1 {
+		t.Errorf("suspensions planned=%d withheld=%d, want 1/1", planned, withheld)
+	}
+	if !hasError(run.ErrorMessages, UnknownStatusError) || !hasError(run.ErrorMessages, SuspendGuardError) {
+		t.Errorf("errors = %v, want an unknown-status error and a suspension guard error", run.ErrorMessages)
+	}
+	if msgs := strings.Join(run.ErrorMessages, "\n"); !strings.Contains(msgs, "o-old0:SUSPENDED_BY_WIX") {
+		t.Errorf("errors = %v, want the order id and status named", run.ErrorMessages)
+	}
+
+	sum, err = eng.Reconcile(context.Background(), PassOptions{Apply: true, AllowSuspensions: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 1 || sum.WithheldSuspensions != 0 {
+		t.Errorf("after override: suspended=%d withheld=%d, want 1/0", sum.Suspended, sum.WithheldSuspensions)
+	}
+}
+
+// TestUnknownOrderStatus_NothingToSuspend: with no suspension planned, an
+// unknown status is still recorded but withholds nothing.
+func TestUnknownOrderStatus_NothingToSuspend(t *testing.T) {
+	w, st := guardFixture(t, 3, 0)
+	w.Orders = append(w.Orders, domain.Order{ID: "o-x", Status: "MYSTERY", BuyerMemberID: "nobody"})
+	eng := newGuardEngine(w, newFakeDir(), &fakeDoor{}, st)
+
+	sum, err := eng.ReconcileOnce(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.WithheldSuspensions != 0 {
+		t.Errorf("withheld=%d, want 0", sum.WithheldSuspensions)
+	}
+	run, _ := latestRun(t, st)
+	if !hasError(run.ErrorMessages, UnknownStatusError) || hasError(run.ErrorMessages, SuspendGuardError) {
+		t.Errorf("errors = %v, want only the unknown-status error", run.ErrorMessages)
+	}
+}
+
+// TestBadEndDate_RecordsError (issue #9): an end date Wix sent that didn't
+// parse reads as open-ended, so the CANCELED order still entitles its buyer,
+// but the pass records an error naming it instead of passing it over.
+func TestBadEndDate_RecordsError(t *testing.T) {
+	w, st := guardFixture(t, 3, 0)
+	w.Orders[0].Status = domain.StatusCanceled
+	w.Orders[0].BadEndDate = "next tuesday"
+	dir := newFakeDir()
+	eng := newGuardEngine(w, dir, &fakeDoor{}, st)
+
+	sum, err := eng.ReconcileOnce(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Suspended != 0 || sum.WithheldSuspensions != 0 {
+		t.Errorf("suspended=%d withheld=%d, want 0/0", sum.Suspended, sum.WithheldSuspensions)
+	}
+	run, _ := latestRun(t, st)
+	if !hasError(run.ErrorMessages, BadEndDateError) ||
+		!strings.Contains(strings.Join(run.ErrorMessages, "\n"), `o-old0:"next tuesday"`) {
+		t.Errorf("errors = %v, want a bad end date error naming o-old0", run.ErrorMessages)
 	}
 }
