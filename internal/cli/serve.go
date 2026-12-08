@@ -184,6 +184,7 @@ func (a *app) serveCmd() *cobra.Command {
 						ChannelID: a.cfg.DiscordChannelID,
 						// Links the Plan page from guard notices (issue #114).
 						DashboardURL: a.cfg.DashboardURL,
+						WixSiteID:    a.cfg.WixSiteID,
 					},
 					reporter, sync, a.log)
 				if err != nil {
@@ -295,7 +296,7 @@ func (a *app) startOfflineBot(ctx context.Context, st store.Store, d *deps, sb *
 		StartedAt: startedAt,
 		Running:   func() bool { return d.runner.Status().Running },
 	})
-	bot, err := discord.NewOffline(ctx, discord.Config{DashboardURL: a.cfg.DashboardURL}, reporter,
+	bot, err := discord.NewOffline(ctx, discord.Config{DashboardURL: a.cfg.DashboardURL, WixSiteID: a.cfg.WixSiteID}, reporter,
 		&discord.Sync{Runner: d.runner, Audit: st}, sb.post, a.log)
 	if err != nil {
 		return err

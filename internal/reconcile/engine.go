@@ -329,6 +329,11 @@ type Summary struct {
 	// see domain.ReconcileRun.RoleOnly.
 	RoleOnly int
 	Duration time.Duration
+	// Plan is the pass's plan, as saved with the run: what a read-only pass
+	// would do, or what an applied pass attempted (Done marks what went
+	// through). Nil when the pass couldn't run. The Discord bot lists it in
+	// its reply to /doorman check.
+	Plan []domain.PlannedAction
 }
 
 // recordErr logs the error (as before) and also appends a display line to sum,
@@ -775,6 +780,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
 		WithheldPINs: sum.WithheldPINs, RoleOnly: sum.RoleOnly,
 	}, plan)
+	sum.Plan = plan
 	return sum, nil
 }
 

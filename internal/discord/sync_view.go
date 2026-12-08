@@ -47,8 +47,10 @@ func viewerModeEmbed(apply bool) *discordgo.MessageEmbed {
 	}
 }
 
-// outcomeEmbed is what the reply becomes once the pass ends.
-func outcomeEmbed(apply bool, out reconcile.Outcome, dashboardURL string) *discordgo.MessageEmbed {
+// outcomeEmbed is what the reply becomes once the pass ends: the counts and,
+// for a check, who a full sync would change. wixSiteID links each name to the member's Wix subscription,
+// and dashboardURL links the Plan page; empty disables them.
+func outcomeEmbed(apply bool, out reconcile.Outcome, wixSiteID, dashboardURL string) *discordgo.MessageEmbed {
 	name := passName(apply)
 	if out.Err != nil {
 		// No detail: the error can carry internals (see errorEmbed). The
@@ -60,20 +62,40 @@ func outcomeEmbed(apply bool, out reconcile.Outcome, dashboardURL string) *disco
 		}
 	}
 	s := out.Summary
-	lines := []string{outcomeCounts(apply, s)}
 	color := accentColor
 	if s.Errors > 0 {
 		color = badColor
+	}
+	var desc string
+	for _, limit := range listLimits {
+		if desc = outcomeDescription(apply, s, wixSiteID, dashboardURL, limit); len(desc) <= maxDescription {
+			break
+		}
+	}
+	return &discordgo.MessageEmbed{
+		Title:       fmt.Sprintf("%s finished in %s", name, humanDuration(s.Duration)),
+		Color:       color,
+		Description: truncate(desc, maxDescription), // backstop; the limits above make it rare
+	}
+}
+
+// outcomeDescription is the outcome's body with the list of people capped at
+// limit lines.
+func outcomeDescription(apply bool, s reconcile.Summary, wixSiteID, dashboardURL string, limit int) string {
+	lines := []string{outcomeCounts(apply, s)}
+	if s.Errors > 0 {
 		lines = append(lines, plural(s.Errors, "error")+". See "+planPageLink(dashboardURL)+".")
 	}
 	if g := guardLine(s.WithheldCreations, s.WithheldSuspensions, s.WithheldPINs, dashboardURL); g != "" {
 		lines = append(lines, g)
 	}
-	return &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("%s finished in %s", name, humanDuration(s.Duration)),
-		Color:       color,
-		Description: strings.Join(lines, "\n"),
+	sections := []string{strings.Join(lines, "\n")}
+	// An applied pass's pass report (notifier.go) already names who changed,
+	// so only a check lists people here.
+	if !apply && len(s.Plan) > 0 {
+		sections = append(sections, actionSection("Pending", s.Plan, false, wixSiteID, limit))
 	}
+	return strings.Join(sections, "\n\n")
 }
 
 // outcomeCounts says what the pass did (applied) or would do (check), listing
