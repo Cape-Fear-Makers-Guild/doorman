@@ -106,8 +106,11 @@ func TestBuiltinScenarios_FirstPass(t *testing.T) {
 			h := newHarness(t, load(t, name))
 			sum, plan := h.pass(t, false)
 			for _, e := range sum.ErrorMessages {
-				// first-deploy exists to trip the creation guard.
-				if !strings.Contains(e, "withheld by safety guard") {
+				// first-deploy exists to trip the creation guard, and
+				// wix-anomalies to feed the pass Wix data it can't trust.
+				if !strings.Contains(e, "withheld by safety guard") &&
+					!(name == "wix-anomalies" && (strings.HasPrefix(e, reconcile.UnknownStatusError) ||
+						strings.HasPrefix(e, reconcile.BadEndDateError))) {
 					t.Errorf("error: %s", e)
 				}
 			}
@@ -702,5 +705,35 @@ func TestWaiverPinsScenario(t *testing.T) {
 	}
 	if got := unusable(); got != "Bob, Dana" {
 		t.Errorf("waiver_pin_unusable = %q, want Bob, Dana", got)
+	}
+}
+
+// The wix-anomalies scenario does what its description promises: an unknown
+// order status withholds every suspension (here two, under the mass limit)
+// while provisioning goes ahead, and the bad end date is recorded but keeps
+// Carl's access. Once Lena's order is ACTIVE again, Gus's suspension applies.
+func TestWixAnomaliesScenario(t *testing.T) {
+	h := newHarness(t, load(t, "wix-anomalies"))
+	sum, plan := h.pass(t, true)
+	if sum.Suspended != 0 || sum.WithheldSuspensions != 2 || sum.Provisioned != 1 {
+		t.Errorf("suspended=%d withheld=%d provisioned=%d, want 0/2/1",
+			sum.Suspended, sum.WithheldSuspensions, sum.Provisioned)
+	}
+	if has(plan, "deprovision:Carl") {
+		t.Errorf("plan %v suspends Carl; a bad end date should read as open-ended", plan)
+	}
+	msgs := strings.Join(sum.ErrorMessages, "\n")
+	for _, want := range []string{"order-lena-ortiz:SUSPENDED_BY_WIX", `order-carl-jensen:"31/12/2026"`} {
+		if !strings.Contains(msgs, want) {
+			t.Errorf("errors %q don't name %s", msgs, want)
+		}
+	}
+
+	if _, err := h.w.SetOrderStatus("order-lena-ortiz", "ACTIVE"); err != nil {
+		t.Fatal(err)
+	}
+	sum, _ = h.pass(t, true)
+	if sum.Suspended != 1 || sum.WithheldSuspensions != 0 {
+		t.Errorf("after fixing Lena's order: suspended=%d withheld=%d, want 1/0", sum.Suspended, sum.WithheldSuspensions)
 	}
 }

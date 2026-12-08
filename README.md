@@ -67,7 +67,13 @@ and the pass records an error (posted to Discord, if the bot is set up).
 - **Mass suspension:** a bad Wix read (an empty or truncated order list) looks
   like everyone lapsed. If a pass plans more suspensions than
   `MAX_SUSPEND_PER_PASS` (default 5) or 10% of active members, whichever is
-  more, or Wix returned no orders at all, it suspends none of them.
+  more, or Wix returned no orders at all, it suspends none of them. An order
+  with a **status doorman doesn't recognize** (a Wix enum change would read as
+  "these people lapsed") makes the whole read untrusted: the pass suspends no
+  one, however few are planned, and its error names the order ids and
+  statuses. An end date that doesn't parse withholds nothing, since doorman
+  reads it as open-ended (a CANCELED order keeps access), but the pass records
+  an error naming the order.
 - **Door PINs from waivers:** with `WAIVER_PIN_SYNC` on, a pass that would set
   more [door PINs from waivers](#door-pins-from-waivers) than
   `MAX_PROVISION_PER_PASS` or 10% of active members, whichever is more, sets
@@ -562,6 +568,7 @@ the port.
 | `default` | A small makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active (and their family dependent), role members, a new sign-up, orphan accounts, and a Links candidate. |
 | `first-deploy` | Wix, Google, and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
 | `unifi-outage` | Wix members and role members. Set UniFi to unreachable on the Sandbox page and run a sync: the pass fails and changes nothing, instead of planning to suspend every role member. |
+| `wix-anomalies` | An order with a status doorman doesn't recognize, which withholds every suspension, and a CANCELED order whose end date doesn't parse, which keeps access but is recorded as an error. |
 | `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
 | `waivers` | Signed waivers from a fake WaiverForever: matches by login and contact email, an underage signer, an unreadable date of birth, shared family emails, minors on a parent's waiver, role members with and without a waiver, a revoked waiver, and a waiver that matches no one. |
 | `waiver-pins` | Door PINs from waivers with `WAIVER_PIN_SYNC` on: members with and without a PIN, a PIN with letters, a PIN another user already has, a minor, and a new sign-up, enough to trip the PIN safety guard. |

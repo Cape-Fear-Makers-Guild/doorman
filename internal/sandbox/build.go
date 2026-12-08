@@ -105,6 +105,9 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 			t := *o.EndDate
 			ord.EndDate = &t
 		}
+		if o.BadEndDate != "" {
+			ord.EndDate, ord.BadEndDate = nil, o.BadEndDate
+		}
 		if ord.SubscriptionID == "" {
 			ord.SubscriptionID = "sub-" + o.ID
 		}
@@ -408,12 +411,7 @@ func doorUser(id, first, last, email, status, access string, policies []string) 
 }
 
 func validOrderStatus(s string) bool {
-	switch domain.OrderStatus(s) {
-	case domain.StatusActive, domain.StatusCanceled, domain.StatusPaused, domain.StatusEnded,
-		domain.StatusDraft, domain.StatusPending:
-		return true
-	}
-	return false
+	return domain.OrderStatus(s).Known()
 }
 
 // defaultGoogleEmail is the "flast@domain" shape doorman itself generates.

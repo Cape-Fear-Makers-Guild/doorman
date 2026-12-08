@@ -153,12 +153,17 @@ const googleSkipped = "; Google account left as is (GOOGLE_PROVISIONING=off)"
 
 // suspendGuard decides whether a pass's planned suspensions look like real
 // lapses or like a bad Wix read (empty/truncated order list, schema change).
-// It returns a non-empty reason when suspensions must be withheld. allow is a
-// person's override (PassOptions.AllowSuspensions): up to that many planned
-// suspensions go ahead whatever the limit.
-func (e *Engine) suspendGuard(orderCount, planned, active, allow int) string {
+// It returns a non-empty reason when suspensions must be withheld. untrusted
+// is why this pass's Wix read can't be trusted at all (see orderAnomalies),
+// "" when it can; it withholds every suspension, not just a mass of them.
+// allow is a person's override (PassOptions.AllowSuspensions): up to that
+// many planned suspensions go ahead whatever the limit.
+func (e *Engine) suspendGuard(orderCount, planned, active, allow int, untrusted string) string {
 	if planned == 0 || planned <= allow {
 		return ""
+	}
+	if untrusted != "" {
+		return untrusted
 	}
 	if orderCount == 0 {
 		return fmt.Sprintf("Wix returned no orders but %d active members would be suspended", planned)
@@ -404,7 +409,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	now := e.opt.Now()
 	idx := IndexOrders(orders, now)
 	sum.Entitled = idx.EntitledBuyerCount()
-	e.logOrderAnomalies(orders)
+	untrusted := e.checkOrderAnomalies(orders, &sum)
 	e.log.Debug("reconcile start", "apply", apply, "wix_orders", len(orders),
 		"wix_orders_by_status", countBy(orders, func(o domain.Order) string { return string(o.Status) }),
 		"wix_entitled_buyers", sum.Entitled,
@@ -514,7 +519,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			plannedSuspends++
 		}
 	}
-	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual, po.AllowSuspensions)
+	blockReason := e.suspendGuard(len(orders), plannedSuspends, activeNonManual, po.AllowSuspensions, untrusted)
 	e.log.Debug("suspend guard evaluated", "wix_orders", len(orders), "active_non_manual", activeNonManual,
 		"planned_suspensions", plannedSuspends, "floor", e.opt.MaxSuspendPerPass,
 		"fraction", e.opt.MaxSuspendFraction, "allow", po.AllowSuspensions,
@@ -1412,30 +1417,49 @@ func fmtEnd(t *time.Time, now time.Time) string {
 	return t.Format("2006-01-02") + fmt.Sprintf(" (%+.1fd)", t.Sub(now).Hours()/24)
 }
 
-// logOrderAnomalies flags Wix orders that could silently skew entitlement: an
-// unrecognized status (a Wix enum change would read as "not entitled" and
-// trigger suspensions) or no buyer id (it can never match a member).
-func (e *Engine) logOrderAnomalies(orders []domain.Order) {
-	known := map[domain.OrderStatus]bool{
-		domain.StatusActive: true, domain.StatusCanceled: true, domain.StatusPaused: true,
-		domain.StatusEnded: true, domain.StatusPending: true,
-	}
-	var unknown, noBuyer []string
+// Order anomaly error prefixes: the run's error line for each starts with one
+// of these, followed by the order ids.
+const (
+	UnknownStatusError = "wix orders with unrecognized status"
+	BadEndDateError    = "wix orders with an unparseable end date; read as open-ended"
+)
+
+// checkOrderAnomalies flags Wix orders that could silently skew entitlement,
+// recording a pass error for each kind it finds:
+//
+//   - an unrecognized status entitles no one, so a Wix enum change would read
+//     as "these people lapsed". It returns a reason that withholds all of the
+//     pass's suspensions (see suspendGuard); "" when every status is known.
+//   - an end date that didn't parse reads as open-ended, which for a CANCELED
+//     order means entitled indefinitely. That errs toward keeping access, so
+//     it's recorded but withholds nothing.
+//
+// An order with no buyer id can never match a member; that's only logged.
+func (e *Engine) checkOrderAnomalies(orders []domain.Order, sum *Summary) (untrusted string) {
+	var unknown, badEnd, noBuyer []string
 	for _, o := range orders {
-		if !known[o.Status] {
+		if !o.Status.Known() {
 			unknown = append(unknown, o.ID+":"+string(o.Status))
+		}
+		if o.BadEndDate != "" {
+			badEnd = append(badEnd, fmt.Sprintf("%s:%q", o.ID, o.BadEndDate))
 		}
 		if o.BuyerMemberID == "" {
 			noBuyer = append(noBuyer, o.ID)
 		}
 	}
 	if len(unknown) > 0 {
-		e.log.Warn("wix orders with unrecognized status; they will not entitle anyone",
-			"count", len(unknown), "orders", capIDs(unknown))
+		e.recordErr(sum, UnknownStatusError, errors.New(strings.Join(capIDs(unknown), ", ")))
+		untrusted = fmt.Sprintf("Wix sent an order status doorman doesn't recognize (%s), so this read can't be trusted",
+			strings.Join(capIDs(unknown), ", "))
+	}
+	if len(badEnd) > 0 {
+		e.recordErr(sum, BadEndDateError, errors.New(strings.Join(capIDs(badEnd), ", ")))
 	}
 	if len(noBuyer) > 0 {
 		e.log.Debug("wix orders with no buyer member id", "count", len(noBuyer), "orders", capIDs(noBuyer))
 	}
+	return untrusted
 }
 
 // capIDs bounds a logged id list so a pathological read can't flood the log.

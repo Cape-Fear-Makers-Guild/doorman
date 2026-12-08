@@ -1,0 +1,23 @@
+{
+  "description": "Wix data doorman can't trust withholds suspensions. Lena's order has a status doorman doesn't know (SUSPENDED_BY_WIX), as if Wix had changed its enum. Run a check: Lena and Gus (whose plan really ended) are both planned for suspension but marked WITHHELD, though two is under the mass-suspension limit, and the run's errors name Lena's order and status. Ozzie, a new sign-up, is still provisioned: only suspensions are held back. Carl's CANCELED order has an end date that doesn't parse, so he keeps access as if it were open-ended, and the run records an error naming the order and the bad date. On the sandbox page, set Lena's order to ACTIVE and run another check: the read is trusted again, so Gus's suspension goes ahead and Lena keeps access. Alternatively, apply the withheld suspensions anyway from the plan page.",
+  "people": [
+    {"first": "Ann", "last": "Beaumont", "email": "ann.beaumont@example.com",
+     "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Lena", "last": "Ortiz", "email": "lena.ortiz@example.com",
+     "wix": {"status": "none"}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Gus", "last": "Moreno", "email": "gus.moreno@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -2}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Carl", "last": "Jensen", "email": "carl.jensen@example.com",
+     "wix": {"status": "none"}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Ozzie", "last": "Park", "email": "ozzie.park@example.com",
+     "wix": {}}
+  ],
+  "wix": {
+    "orders": [
+      {"id": "order-lena-ortiz", "buyer": "wix-lena-ortiz", "plan": "Maker Membership",
+       "status": "SUSPENDED_BY_WIX"},
+      {"id": "order-carl-jensen", "buyer": "wix-carl-jensen", "plan": "Maker Membership",
+       "status": "CANCELED", "bad_end_date": "31/12/2026"}
+    ]
+  }
+}

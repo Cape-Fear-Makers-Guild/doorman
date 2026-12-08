@@ -227,6 +227,9 @@ type WixOrder struct {
 	Status         string     `json:"status"`
 	EndsInDays     *int       `json:"ends_in_days,omitempty"`
 	EndDate        *time.Time `json:"end_date,omitempty"` // absolute, wins over EndsInDays
+	// BadEndDate is an end date as Wix might send it that doesn't parse. The
+	// order then has no end date, as the real client leaves it.
+	BadEndDate string `json:"bad_end_date,omitempty"`
 }
 
 // GoogleSection holds raw Workspace accounts.

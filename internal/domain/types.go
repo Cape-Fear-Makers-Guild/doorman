@@ -89,6 +89,18 @@ const (
 	StatusUndefined OrderStatus = "UNDEFINED"
 )
 
+// Known reports whether s is a status doorman understands. An unknown one
+// (a Wix enum change, say) entitles no one, so a pass that sees one can't
+// trust its read and withholds suspensions. UNDEFINED is Wix's "unset" value,
+// not a lifecycle state, so it counts as unknown.
+func (s OrderStatus) Known() bool {
+	switch s {
+	case StatusActive, StatusCanceled, StatusPaused, StatusEnded, StatusDraft, StatusPending:
+		return true
+	}
+	return false
+}
+
 // Order is a single Wix pricing-plan order. Entitlement is computed from these.
 type Order struct {
 	ID string
@@ -101,6 +113,9 @@ type Order struct {
 	PlanName       string
 	BuyerMemberID  string
 	EndDate        *time.Time // nil = valid until canceled (lifetime / open-ended)
+	// BadEndDate is the end date as Wix sent it when it didn't parse; EndDate
+	// is nil then, which reads as open-ended. A pass records it as an error.
+	BadEndDate string
 }
 
 // MemberStatus is the cached, cross-system live status for one member, rebuilt

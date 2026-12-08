@@ -153,3 +153,38 @@ func TestListEntitlementOrders_TruncatedTotalIsError(t *testing.T) {
 		t.Fatal("expected truncation error")
 	}
 }
+
+// TestListEntitlementOrders_BadEndDateFlagged (issue #9): an end date that
+// doesn't parse leaves EndDate nil but keeps the raw value, so the sync pass
+// can record it instead of silently reading the order as open-ended.
+func TestListEntitlementOrders_BadEndDateFlagged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{
+			"orders":[
+				{"id":"o1","status":"CANCELED","endDate":"31/12/2026","buyer":{"memberId":"m1"}},
+				{"id":"o2","status":"CANCELED","endDate":"2026-12-31T00:00:00Z","buyer":{"memberId":"m2"}},
+				{"id":"o3","status":"ACTIVE","endDate":"","buyer":{"memberId":"m3"}}
+			],
+			"pagingMetadata":{"count":3,"total":3,"hasNext":false,"cursors":{}}
+		}`))
+	}))
+	defer srv.Close()
+
+	orders, err := newTestClient(srv).ListEntitlementOrders(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orders) != 3 {
+		t.Fatalf("got %d orders, want 3", len(orders))
+	}
+	if orders[0].EndDate != nil || orders[0].BadEndDate != "31/12/2026" {
+		t.Errorf("o1 EndDate=%v BadEndDate=%q, want nil and the raw value", orders[0].EndDate, orders[0].BadEndDate)
+	}
+	if orders[1].EndDate == nil || orders[1].BadEndDate != "" {
+		t.Errorf("o2 EndDate=%v BadEndDate=%q, want parsed and no flag", orders[1].EndDate, orders[1].BadEndDate)
+	}
+	if orders[2].EndDate != nil || orders[2].BadEndDate != "" {
+		t.Errorf("o3 EndDate=%v BadEndDate=%q, want open-ended and no flag", orders[2].EndDate, orders[2].BadEndDate)
+	}
+}
