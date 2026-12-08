@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Multistage build → static, distroless, non-root binary.
 # CGO off works because modernc.org/sqlite is pure-Go.
-FROM golang:1.26.11 AS build
+FROM golang:1.27.4 AS build
 WORKDIR /src
 # The deps layer below and the final build must agree on these, or the
 # compiled deps in GOCACHE won't match and the final build recompiles them.
