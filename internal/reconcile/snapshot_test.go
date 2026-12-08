@@ -323,7 +323,7 @@ func TestSnapshot_FlagsMissingLegsAndOrphans(t *testing.T) {
 // TestSnapshot_StaleUnifiID covers a stored UnifiUserID the controller doesn't
 // know (e.g. after moving to a new controller, which assigns new ids): it's
 // flagged stale_unifi_id for every status and ManagedBy. (A failed listing
-// aborts the pass — see TestReconcile_UnifiReadFailureAborts — so an outage's
+// aborts the pass — see TestReconcile_SourceReadFailureAborts — so an outage's
 // empty list never reaches the snapshot.)
 func TestSnapshot_StaleUnifiID(t *testing.T) {
 	tests := []struct {

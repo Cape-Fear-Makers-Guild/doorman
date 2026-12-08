@@ -1,5 +1,5 @@
 {
-  "description": "UniFi goes down mid-run. Run a sync: the plan is empty except Pat, who left the Intern group and is planned for suspension. On /sandbox set UniFi to 'unreachable' and run a full sync: the pass fails with 'unifi read failed', nobody is suspended (not Mason or Nadia, whose access comes only from a role), and the Plan page keeps the last plan. Before this fix, every role member became a planned suspension. Set UniFi back to 'working' and run a sync: the pass recovers with the same plan as before.",
+  "description": "UniFi goes down mid-run. Run a sync: the plan is empty except Pat, who left the Intern group and is planned for suspension. On /sandbox set UniFi to 'unreachable' and run a full sync: the pass fails with 'unifi read failed', nobody is suspended (not Mason or Nadia, whose access comes only from a role), and the Plan page keeps the last plan. Open the failed pass from the Plan history: it shows the error and says nothing was planned. Setting Wix to 'error' instead fails the pass the same way, with 'wix read failed'. Before this fix, every role member became a planned suspension. Set UniFi back to 'working' and run a sync: the pass recovers with the same plan as before.",
   "unifi": {
     "groups": [
       {"name": "Wired Wizards Mentor", "role": true},

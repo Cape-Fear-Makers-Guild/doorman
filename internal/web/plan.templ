@@ -183,13 +183,23 @@ templ (s *Server) PlanDetailPage(run domain.ReconcileRun, actions []domain.Plann
 		</h1>
 		<p class="muted">
 			<a class="rowlink" href="/plan">← back to plan</a>
-			&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
-			if sum := outcomeSummary(actions); sum != "" {
-				&nbsp;·&nbsp; { sum }
+			if run.Failed {
+				&nbsp;·&nbsp; { run.Duration.String() }
+			} else {
+				&nbsp;·&nbsp; { strconv.Itoa(len(actions)) } action(s), { run.Duration.String() }, { strconv.Itoa(run.Errors) } error(s)
+				if sum := outcomeSummary(actions); sum != "" {
+					&nbsp;·&nbsp; { sum }
+				}
 			}
 		</p>
 		@runErrors(run.ErrorMessages)
-		@planActionGroups(groupActions(actions), statuses)
+		if run.Failed {
+			// A failed pass stopped before planning (issue #8): "no pending
+			// actions" would wrongly read as converged.
+			<p class="empty">This pass stopped before it could plan anything, so it changed nothing. See the error above.</p>
+		} else {
+			@planActionGroups(groupActions(actions), statuses)
+		}
 	}
 }
 
