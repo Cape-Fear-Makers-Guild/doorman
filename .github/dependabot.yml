@@ -1,0 +1,36 @@
+# Monthly and grouped, so each ecosystem opens at most one PR a month.
+# Dependabot PRs are reviewed and merged by hand like any other PR.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      go-modules:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps
+
+  # Bumps the SHA-pinned actions along with their "# vX.Y.Z" comments.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  # The golang base image in the Dockerfile: the toolchain that builds the
+  # production binary. Keep it in step with the go directive in go.mod.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      docker:
+        patterns: ["*"]
+    commit-message:
+      prefix: deps

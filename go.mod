@@ -1,6 +1,6 @@
 module github.com/cfmakers/doorman
 
-go 1.26.2
+go 1.26.11
 
 require (
 	github.com/a-h/templ v0.3.1020
