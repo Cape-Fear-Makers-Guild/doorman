@@ -28,6 +28,21 @@ jobs:
       - name: Run go vet (sandbox build)
         run: go vet -tags sandbox ./...
 
+  vulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      # Reports only vulnerabilities in code the binary can reach. Standard
+      # library findings are checked against the Go version above, so a stale
+      # go directive in go.mod (and the Dockerfile's golang image) fails here.
+      # The sandbox build isn't checked: the shipped binary doesn't link it.
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   templ-drift:
     name: templ generate drift check
     runs-on: ubuntu-latest
