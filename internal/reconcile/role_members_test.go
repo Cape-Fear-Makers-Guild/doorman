@@ -177,20 +177,22 @@ func TestRoles_LeavingRoleSuspends(t *testing.T) {
 	}
 }
 
-// TestReconcile_UnifiReadFailureAborts: if the door users or the role groups
-// can't be read, the pass aborts like a failed Wix read. Nobody is suspended
-// or created, no plan is recorded (so the last one stands), and the run is
-// saved as failed. Before, an unreachable controller made every role member a
-// planned suspension.
-func TestReconcile_UnifiReadFailureAborts(t *testing.T) {
+// TestReconcile_SourceReadFailureAborts: if the Wix orders, the door users or
+// the role groups can't be read, the pass aborts. Nobody is suspended or
+// created, no plan is recorded (so the last one stands), and the run is saved
+// as failed with one error saying why (issue #8). Before, an unreachable
+// controller made every role member a planned suspension.
+func TestReconcile_SourceReadFailureAborts(t *testing.T) {
 	down := &unifi.APIError{Op: "List", Status: 403} // non-transient: no retry backoff
 	for _, tc := range []struct {
 		name string
+		wix  WixClient // nil: a working Wix
 		door func(*fakeDoor)
 		want string
 	}{
-		{"groups", func(d *fakeDoor) { d.GroupsErr = down }, "unifi read failed: list unifi user groups failed"},
-		{"users", func(d *fakeDoor) { d.ListErr = down }, "unifi read failed: list unifi users failed"},
+		{"wix", &failingWix{}, func(*fakeDoor) {}, "wix read failed: "},
+		{"groups", nil, func(d *fakeDoor) { d.GroupsErr = down }, "unifi read failed: list unifi user groups failed"},
+		{"users", nil, func(d *fakeDoor) { d.ListErr = down }, "unifi read failed: list unifi users failed"},
 	} {
 		for _, apply := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/apply=%v", tc.name, apply), func(t *testing.T) {
@@ -206,10 +208,14 @@ func TestReconcile_UnifiReadFailureAborts(t *testing.T) {
 					Groups: roleGroups([]string{"u-mason", "u-new"}, nil, nil),
 				}
 				tc.door(door)
-				eng := newRoleEngine(someOrders(), newFakeDir(), &fakeMail{}, door, st)
+				w := tc.wix
+				if w == nil {
+					w = someOrders()
+				}
+				eng := newRoleEngine(w, newFakeDir(), &fakeMail{}, door, st)
 
 				if _, err := eng.ReconcileOnce(ctx, apply); err == nil {
-					t.Fatal("pass succeeded despite a failed UniFi read")
+					t.Fatal("pass succeeded despite a failed read")
 				}
 				if got, _ := st.GetByID(ctx, row.ID); got.Status != domain.StatusMemberActive || len(door.Deactivated) != 0 {
 					t.Errorf("status = %q, deactivated %v; want no suspension", got.Status, door.Deactivated)
@@ -221,8 +227,11 @@ func TestReconcile_UnifiReadFailureAborts(t *testing.T) {
 				if err != nil || len(runs) != 1 {
 					t.Fatalf("runs = %v, %v; want the failed pass recorded", runs, err)
 				}
-				if run := runs[0]; !run.Failed || len(run.ErrorMessages) != 1 || !strings.HasPrefix(run.ErrorMessages[0], tc.want) {
-					t.Errorf("run = failed %v, errors %q; want a failed run starting %q", run.Failed, run.ErrorMessages, tc.want)
+				if run := runs[0]; !run.Failed || run.Errors != 1 || len(run.ErrorMessages) != 1 || !strings.HasPrefix(run.ErrorMessages[0], tc.want) {
+					t.Errorf("run = failed %v, %d errors %q; want a failed run with one error starting %q", run.Failed, run.Errors, run.ErrorMessages, tc.want)
+				}
+				if run := runs[0]; run.DryRun != !apply {
+					t.Errorf("run.DryRun = %v, want %v", run.DryRun, !apply)
 				}
 				if plan, _ := st.ListPlanActions(ctx, runs[0].ID); len(plan) != 0 {
 					t.Errorf("plan = %v, want none for an aborted pass", plan)

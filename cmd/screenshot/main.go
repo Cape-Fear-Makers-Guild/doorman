@@ -9,8 +9,8 @@
 // It hits the fixed routes (/, /members, /families, /problems, /plan, …, and
 // /sandbox on a sandbox-mode dashboard) plus detail pages
 // discovered from those lists — one /members/{id}, one /plan/{runID} for a clean
-// pass, and (if one exists) another /plan/{runID} for a pass that recorded
-// errors — against an already-running doorman instance; see
+// pass, and (if they exist) one for a pass that recorded errors and one for a
+// pass that failed before planning — against an already-running doorman instance; see
 // deploy/docker-compose.demo.yml for a seeded, deterministic target to point
 // this at.
 //
@@ -73,7 +73,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("discover a member id: %w", err)
 	}
-	successRunID, erroredRunID, err := planRunIDs(*addr, authHeader)
+	successRunID, erroredRunID, failedRunID, err := planRunIDs(*addr, authHeader)
 	if err != nil {
 		return fmt.Errorf("discover plan run ids: %w", err)
 	}
@@ -102,6 +102,9 @@ func run() error {
 	}
 	if erroredRunID != "" {
 		pages = append(pages, page{"plan-detail-errored", "/plan/" + erroredRunID})
+	}
+	if failedRunID != "" {
+		pages = append(pages, page{"plan-detail-failed", "/plan/" + failedRunID})
 	}
 
 	for i := range pages {
@@ -233,6 +236,8 @@ var (
 	// (see internal/web/plan.templ), so its presence in a row marks that run
 	// as having recorded errors.
 	badBadgeRE = regexp.MustCompile(`badge-bad`)
+	// failedBadgeRE marks a pass that failed before planning (issue #8).
+	failedBadgeRE = regexp.MustCompile(`badge-bad">failed<`)
 )
 
 // firstMemberID fetches the members list over plain net/http (no browser
@@ -243,45 +248,50 @@ func firstMemberID(addr, authHeader string) (string, error) {
 }
 
 // planRunIDs scans the plan page's "Recent passes" table (newest first) and
-// returns a real reconcile-run id for a clean pass and, separately, for one
-// that recorded errors — so the caller can screenshot both a successful and
-// an errored /plan/{runID} detail page (issue #51) rather than whichever
-// happens to be newest. Either return is "" if no matching row exists.
-func planRunIDs(addr, authHeader string) (success, errored string, err error) {
+// returns a real reconcile-run id for a clean pass, one that completed with
+// errors, and one that failed before planning — so the caller can screenshot
+// each kind of /plan/{runID} detail page (issues #51, #8) rather than whichever
+// happens to be newest. Any return is "" if no matching row exists.
+func planRunIDs(addr, authHeader string) (success, errored, failed string, err error) {
 	req, err := http.NewRequest(http.MethodGet, addr+"/plan", nil)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	req.Header.Set("Authorization", authHeader)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("GET %s: %s", path.Join(addr, "/plan"), resp.Status)
+		return "", "", "", fmt.Errorf("GET %s: %s", path.Join(addr, "/plan"), resp.Status)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 
 	for _, m := range planRunRowRE.FindAllSubmatch(body, -1) {
 		id, row := string(m[1]), m[0]
-		if badBadgeRE.Match(row) {
+		switch {
+		case failedBadgeRE.Match(row):
+			if failed == "" {
+				failed = id
+			}
+		case badBadgeRE.Match(row):
 			if errored == "" {
 				errored = id
 			}
-		} else if success == "" {
+		case success == "":
 			success = id
 		}
-		if success != "" && errored != "" {
+		if success != "" && errored != "" && failed != "" {
 			break
 		}
 	}
-	return success, errored, nil
+	return success, errored, failed, nil
 }
 
 // firstLinkMatch GETs listPath and returns the first capture-group match of re

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -262,4 +263,58 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// TestFailedPassRendering covers issue #8: a pass that failed before planning
+// shows in the overview and Plan history as failed, with its error, while the
+// figures and the current plan come from the latest pass that completed. Its
+// detail page must not claim the plan converged.
+func TestFailedPassRendering(t *testing.T) {
+	ctx := context.Background()
+	ts, st := newTestServer(t)
+
+	now := time.Now()
+	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: now.Add(-time.Hour), Duration: time.Second, Entitled: 7, DryRun: true,
+	}, []domain.PlannedAction{
+		{Type: domain.ActionProvision, WixMemberID: "wix-new", Label: "New Comer", Reason: "entitled Wix member with no account yet"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const msg = "wix read failed: list orders: HTTP 503"
+	if err := st.SaveReconcileRun(ctx, domain.ReconcileRun{
+		StartedAt: now, Duration: time.Second, Errors: 1, ErrorMessages: []string{msg}, Failed: true,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := st.ListReconcileRuns(ctx, 2)
+	if err != nil || len(runs) != 2 || !runs[0].Failed {
+		t.Fatalf("runs = %+v, %v; want the failed run newest", runs, err)
+	}
+	failedID := strconv.FormatInt(runs[0].ID, 10)
+
+	_, overview := getBody(t, ts.URL, "/")
+	for _, want := range []string{msg, ">failed<", `<div class="n">7</div><div class="l">entitled</div>`} {
+		if !contains(overview, want) {
+			t.Errorf("overview missing %q; body:\n%s", want, overview)
+		}
+	}
+
+	_, plan := getBody(t, ts.URL, "/plan")
+	for _, want := range []string{msg, ">New Comer<", `href="/plan/` + failedID + `"`} {
+		if !contains(plan, want) {
+			t.Errorf("/plan missing %q; body:\n%s", want, plan)
+		}
+	}
+
+	status, detail := getBody(t, ts.URL, "/plan/"+failedID)
+	if status != http.StatusOK {
+		t.Fatalf("/plan/%s status = %d, want 200", failedID, status)
+	}
+	if !contains(detail, msg) || !contains(detail, "stopped before it could plan anything") {
+		t.Errorf("failed pass detail should show the error and say nothing was planned; body:\n%s", detail)
+	}
+	if contains(detail, "everything is converged") {
+		t.Errorf("failed pass detail claims the plan converged; body:\n%s", detail)
+	}
 }
