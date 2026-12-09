@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
 	"strings"
@@ -49,23 +50,52 @@ func OpenSQLite(path string) (*SQLite, error) {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)
 	}
 	s := &SQLite{db: db}
-	if err := s.migrate(context.Background()); err != nil {
+	if err := s.migrate(context.Background(), migrationFS); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-// migrate applies embedded .sql files in lexical order, tracking applied versions
-// in a schema_migrations table.
-func (s *SQLite) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx,
+// migrate applies the .sql files under migrations/ in fsys in lexical order,
+// tracking applied versions in a schema_migrations table.
+//
+// Every migration runs with foreign keys OFF, then must pass
+// PRAGMA foreign_key_check before it commits. This is SQLite's documented
+// procedure for schema changes: with foreign keys on, rebuilding a table
+// (CREATE new, copy, DROP old, RENAME) fires ON DELETE CASCADE on the DROP
+// and silently empties every child table -- and members has several, some of
+// them (waivers, waiver PINs) not regenerable by a sync pass. The pragma has
+// to be set here, outside the transaction: SQLite ignores
+// PRAGMA foreign_keys inside one, so a migration file can't do it itself.
+func (s *SQLite) migrate(ctx context.Context, fsys fs.FS) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("migrate: get connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
+		return fmt.Errorf("migrate: disable foreign keys: %w", err)
+	}
+	defer func() {
+		if _, onErr := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); onErr != nil && err == nil {
+			err = fmt.Errorf("migrate: re-enable foreign keys: %w", onErr)
+			return
+		}
+		var on int
+		if qErr := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&on); err == nil && (qErr != nil || on != 1) {
+			err = fmt.Errorf("migrate: foreign keys not re-enabled (foreign_keys=%d, err=%v)", on, qErr)
+		}
+	}()
+
+	if _, err := conn.ExecContext(ctx,
 		`CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`,
 	); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	entries, err := migrationFS.ReadDir("migrations")
+	entries, err := fs.ReadDir(fsys, "migrations")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
@@ -79,7 +109,7 @@ func (s *SQLite) migrate(ctx context.Context) error {
 
 	for _, name := range names {
 		var exists int
-		if err := s.db.QueryRowContext(ctx,
+		if err := conn.QueryRowContext(ctx,
 			`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, name,
 		).Scan(&exists); err != nil {
 			return fmt.Errorf("check migration %s: %w", name, err)
@@ -87,28 +117,75 @@ func (s *SQLite) migrate(ctx context.Context) error {
 		if exists > 0 {
 			continue
 		}
-		sqlBytes, err := migrationFS.ReadFile("migrations/" + name)
+		sqlBytes, err := fs.ReadFile(fsys, "migrations/"+name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
+		if err := applyMigration(ctx, conn, name, string(sqlBytes)); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, string(sqlBytes)); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	return nil
+}
+
+// applyMigration runs one migration in its own transaction, refusing to
+// commit if it left any foreign key dangling.
+func applyMigration(ctx context.Context, conn *sql.Conn, name, body string) error {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	if err := checkForeignKeys(ctx, tx); err != nil {
+		return fmt.Errorf("apply migration %s: %w", name, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
+		name, time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		return fmt.Errorf("record migration %s: %w", name, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", name, err)
+	}
+	return nil
+}
+
+// checkForeignKeys runs PRAGMA foreign_key_check and returns an error naming
+// the first violation (and how many there are) if it finds any.
+func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("foreign_key_check: %w", err)
+	}
+	defer rows.Close()
+	var (
+		n             int
+		table, parent string
+		rowid         sql.NullInt64
+	)
+	for rows.Next() {
+		var t, p string
+		var r sql.NullInt64
+		var fkid int
+		if err := rows.Scan(&t, &r, &p, &fkid); err != nil {
+			return fmt.Errorf("foreign_key_check: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`,
-			name, time.Now().UTC().Format(time.RFC3339),
-		); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", name, err)
+		if n == 0 {
+			table, rowid, parent = t, r, p
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("commit migration %s: %w", name, err)
-		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("foreign_key_check: %w", err)
+	}
+	if n > 0 {
+		return fmt.Errorf("foreign_key_check: %d violation(s), first: %s rowid %v references missing %s row",
+			n, table, rowid.Int64, parent)
 	}
 	return nil
 }

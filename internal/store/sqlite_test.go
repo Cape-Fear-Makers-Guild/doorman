@@ -7,10 +7,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -261,6 +264,106 @@ func TestSQLite_MigrationRelaxesLegacyGoogleEmailUniqueness(t *testing.T) {
 	}
 	if name != "Chris" {
 		t.Errorf("pre-existing row corrupted: got name %q", name)
+	}
+}
+
+// migrationSubset returns an FS holding only the named real migrations, so a
+// test can stop the schema partway through the migration set.
+func migrationSubset(t *testing.T, names ...string) fstest.MapFS {
+	t.Helper()
+	m := fstest.MapFS{}
+	for _, n := range names {
+		b, err := fs.ReadFile(migrationFS, "migrations/"+n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m["migrations/"+n] = &fstest.MapFile{Data: b}
+	}
+	return m
+}
+
+// openUnmigrated opens path the way OpenSQLite does (foreign keys on) but
+// applies only the migrations in fsys.
+func openUnmigrated(t *testing.T, path string, fsys fs.FS) (*SQLite, error) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	s := &SQLite{db: db}
+	return s, s.migrate(context.Background(), fsys)
+}
+
+// 005_relax_member_uniqueness.sql rebuilds members with DROP TABLE. With
+// foreign keys on, that cascades into member_status (ON DELETE CASCADE) and
+// empties it; the runner must run migrations with foreign keys off so the
+// rows survive. Regression test for issue #3.
+func TestSQLite_MemberStatusSurvivesMembersRebuild(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pre005.db")
+
+	s, err := openUnmigrated(t, path, migrationSubset(t,
+		"001_initial.sql", "002_dashboard_snapshot.sql",
+		"003_planned_actions.sql", "004_unmatched_identity.sql"))
+	if err != nil {
+		t.Fatalf("migrate to 004: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO members (id, google_email, first_name, last_name, managed_by, status, created_at, updated_at)
+		VALUES ('m-1', 'ada@example.org', 'Ada', 'Lovelace', 'wix', 'active', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z');
+		INSERT INTO member_status (member_id, wix_order_status, snapshot_at)
+		VALUES ('m-1', 'ACTIVE', '2020-01-01T00:00:00Z');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	s, err = OpenSQLite(path)
+	if err != nil {
+		t.Fatalf("open (runs 005 onward): %v", err)
+	}
+	defer s.Close()
+
+	var status string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT wix_order_status FROM member_status WHERE member_id = 'm-1'`,
+	).Scan(&status); err != nil {
+		t.Fatalf("member_status row lost in members rebuild: %v", err)
+	}
+	if status != "ACTIVE" {
+		t.Errorf("member_status row corrupted: wix_order_status = %q", status)
+	}
+}
+
+// Running migrations with foreign keys off means a migration could leave a
+// dangling reference; PRAGMA foreign_key_check must catch it, roll the
+// migration back, and leave foreign keys back on.
+func TestSQLite_MigrationForeignKeyCheck(t *testing.T) {
+	ctx := context.Background()
+	fsys := migrationSubset(t, "001_initial.sql", "002_dashboard_snapshot.sql")
+	fsys["migrations/999_dangling.sql"] = &fstest.MapFile{Data: []byte(
+		`INSERT INTO member_status (member_id, snapshot_at) VALUES ('no-such-member', '2020-01-01T00:00:00Z');`,
+	)}
+
+	s, err := openUnmigrated(t, filepath.Join(t.TempDir(), "fk.db"), fsys)
+	defer s.Close()
+	if err == nil || !strings.Contains(err.Error(), "999_dangling.sql") || !strings.Contains(err.Error(), "foreign_key_check") {
+		t.Fatalf("migrate err = %v, want a foreign_key_check failure naming 999_dangling.sql", err)
+	}
+
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM schema_migrations WHERE version = '999_dangling.sql'`,
+	).Scan(&n); err != nil || n != 0 {
+		t.Errorf("failed migration recorded: count=%d err=%v", n, err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM member_status`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("failed migration not rolled back: member_status count=%d err=%v", n, err)
+	}
+	var fk int
+	if err := s.db.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Errorf("foreign_keys after failed migrate = %d (err %v), want 1", fk, err)
 	}
 }
 
