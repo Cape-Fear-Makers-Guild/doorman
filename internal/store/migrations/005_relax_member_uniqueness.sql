@@ -8,9 +8,15 @@
 -- are linked. SQLite has no ALTER TABLE ... DROP CONSTRAINT, so dropping it
 -- means rebuilding the table: recreate it exactly as 001_initial.sql
 -- defines it (no UNIQUE, same plain indexes), copy every row across, then
--- swap it in. member_status.member_id references members(id), but SQLite
--- only enforces that FK against writes to member_status -- this migration
--- never touches that table, so the table swap below is safe without it.
+-- swap it in.
+--
+-- Child tables reference members(id) with ON DELETE CASCADE
+-- (member_status here; waivers and more were added later). With foreign
+-- keys on, the DROP TABLE members below would cascade and empty them. The
+-- swap is safe only because the migration runner (SQLite.migrate) turns
+-- foreign keys OFF for every migration and runs PRAGMA foreign_key_check
+-- before committing. Don't add PRAGMA foreign_keys here or to any other
+-- table rebuild: SQLite ignores it inside the runner's transaction.
 --
 -- A freshly-created database never had the legacy UNIQUE in the first
 -- place, so this is a no-op rebuild for it: same columns, same indexes,
