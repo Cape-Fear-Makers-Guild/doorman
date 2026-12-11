@@ -16,6 +16,7 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/link"
 	"github.com/cfmakers/doorman/internal/reconcile"
+	"github.com/cfmakers/doorman/internal/store"
 )
 
 // diagnosticsProbeTimeout bounds each Diagnose call so a hung upstream can't
@@ -225,6 +226,15 @@ func (s *Server) handleMemberDetail(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			entries, err := s.store.ListAuditEntriesForTargets(r.Context(), memberAuditIDs(v.Member), memberActivityLimit+1)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if v.ActivityMore = len(entries) > memberActivityLimit; v.ActivityMore {
+				entries = entries[:memberActivityLimit]
+			}
+			v.Activity = auditViews(entries, nil)
 			s.render(w, r, s.MemberPage(v))
 			return
 		}
@@ -298,13 +308,38 @@ func (s *Server) handleDiagnosticsRun(w http.ResponseWriter, r *http.Request) {
 // auditEntryLimit caps how many audit_log rows the /audit page shows.
 const auditEntryLimit = 200
 
+// memberActivityLimit caps the member detail page's Activity section; past
+// it, the section links to /audit?member=.
+const memberActivityLimit = 25
+
+// handleAudit serves /audit, or with ?member=<id> just that member's rows (the
+// Activity section's "show all" link).
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
-	entries, err := s.store.ListAuditEntries(r.Context(), auditEntryLimit)
+	ctx := r.Context()
+	if id := r.URL.Query().Get("member"); id != "" {
+		m, err := s.store.GetByID(ctx, id)
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		entries, err := s.store.ListAuditEntriesForTargets(ctx, memberAuditIDs(m), auditEntryLimit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.render(w, r, s.AuditPage(auditViews(entries, nil), m))
+		return
+	}
+	entries, err := s.store.ListAuditEntries(ctx, auditEntryLimit)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	members, err := s.store.ListAll(r.Context())
+	members, err := s.store.ListAll(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -313,7 +348,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 	for _, m := range members {
 		memberIDs[m.ID] = true
 	}
-	s.render(w, r, s.AuditPage(auditViews(entries, memberIDs)))
+	s.render(w, r, s.AuditPage(auditViews(entries, memberIDs), nil))
 }
 
 func (s *Server) handlePlanPanel(w http.ResponseWriter, r *http.Request) {

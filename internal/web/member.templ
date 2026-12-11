@@ -4,6 +4,7 @@
 package web
 
 import (
+	"net/url"
 	"strconv"
 
 	"github.com/cfmakers/doorman/internal/domain"
@@ -122,6 +123,31 @@ templ (s *Server) MemberPage(v memberView) {
 				}
 			</ul>
 		}
+
+		@memberActivity(v)
+	}
+}
+
+// memberActivity is the member detail page's Activity section: the latest
+// memberActivityLimit audit rows for this member (see memberAuditIDs), with a
+// link to /audit?member= when there are more.
+templ memberActivity(v memberView) {
+	<div class="group-head">
+		<h2>Activity</h2>
+		if v.ActivityMore {
+			<a class="rowlink" href={ templ.URL("/audit?member=" + url.QueryEscape(v.Member.ID)) }>show all →</a>
+		}
+	</div>
+	if len(v.Activity) == 0 {
+		<p class="muted">No recorded activity yet.</p>
+	} else {
+		<p class="muted">
+			Changes to this member, newest first, by a person or a sync pass.
+			if v.ActivityMore {
+				Showing the latest { strconv.Itoa(len(v.Activity)) }.
+			}
+		</p>
+		@auditTable(v.Activity, false)
 	}
 }
 

@@ -996,3 +996,57 @@ func TestSQLite_WaiverLinksExemptionsSuggestions(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestListAuditEntriesForTargets(t *testing.T) {
+	ctx := context.Background()
+	for name, s := range map[string]Store{"sqlite": newTestStore(t), "memory": NewMemory()} {
+		t.Run(name, func(t *testing.T) {
+			for _, e := range []domain.AuditEntry{
+				{Actor: "reconcile", Action: "member.create", TargetID: "m-1", Detail: "first"},
+				{Actor: "admin", Action: "link.apply", TargetID: "wix-1", Detail: "second"},
+				{Actor: "admin", Action: "member.edit", TargetID: "m-2", Detail: "someone else"},
+				{Actor: "admin", Action: "plan.reconcile", Detail: "no target"},
+				{Actor: "admin", Action: "unmatched.dismiss", TargetID: "unifi-1", Detail: "third"},
+				{Actor: "reconcile", Action: "member.deprovision", TargetID: "m-1", Detail: "fourth"},
+			} {
+				if err := s.RecordAuditEntry(ctx, e); err != nil {
+					t.Fatalf("RecordAuditEntry: %v", err)
+				}
+			}
+			details := func(es []domain.AuditEntry) []string {
+				var out []string
+				for _, e := range es {
+					out = append(out, e.Detail)
+				}
+				return out
+			}
+
+			ids := []string{"m-1", "wix-1", "", "unifi-1"}
+			got, err := s.ListAuditEntriesForTargets(ctx, ids, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"fourth", "third", "second", "first"}; !reflect.DeepEqual(details(got), want) {
+				t.Errorf("details = %q, want %q (newest first, only these targets)", details(got), want)
+			}
+			if got[0].ID == 0 || got[0].At.IsZero() || got[0].Actor != "reconcile" {
+				t.Errorf("got[0] = %+v, want ID/At/Actor populated", got[0])
+			}
+
+			got, err = s.ListAuditEntriesForTargets(ctx, ids, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{"fourth", "third"}; !reflect.DeepEqual(details(got), want) {
+				t.Errorf("limit 2: details = %q, want %q", details(got), want)
+			}
+
+			// No ids, or only empty ones, must not match the untargeted row.
+			for _, ids := range [][]string{nil, {""}} {
+				if got, err := s.ListAuditEntriesForTargets(ctx, ids, 10); err != nil || len(got) != 0 {
+					t.Errorf("ids %q = %+v, %v; want none", ids, got, err)
+				}
+			}
+		})
+	}
+}

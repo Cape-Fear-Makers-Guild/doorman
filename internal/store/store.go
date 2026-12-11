@@ -97,6 +97,11 @@ type Store interface {
 	// ListAuditEntries returns the most recent audit-log rows, newest first,
 	// capped at limit.
 	ListAuditEntries(ctx context.Context, limit int) ([]domain.AuditEntry, error)
+	// ListAuditEntriesForTargets returns the most recent audit-log rows whose
+	// target_id is one of targetIDs, newest first, capped at limit. Empty ids
+	// are ignored, so it returns nothing when no id is given: a row with no
+	// target belongs to no one.
+	ListAuditEntriesForTargets(ctx context.Context, targetIDs []string, limit int) ([]domain.AuditEntry, error)
 
 	// SaveWaivers replaces the stored waivers with a new good pull, recording
 	// when it was taken.
