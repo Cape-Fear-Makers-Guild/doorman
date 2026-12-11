@@ -37,6 +37,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -731,7 +732,20 @@ func seed(dbPath, fixturePath string) error {
 	// of the action codes recordAudit emits, plus changes a sync pass applied
 	// on its own (issue #116), so the /audit page renders meaningfully for
 	// screenshots.
+	//
+	// Felix Ito gets a longer history (issue #12), keyed on his member id and
+	// on his UniFi id, so his detail page's Activity section has something to
+	// show: cmd/screenshot captures the first member /audit links to.
 	auditEntries := []domain.AuditEntry{
+		{At: now.Add(-30 * 24 * time.Hour), Actor: "admin", Action: "unmatched.restore", TargetID: felix.UnifiUserID,
+			Detail: "restored UniFi door user Felix Ito <fito@" + orgDomain + ">"},
+		{At: now.Add(-20 * 24 * time.Hour), Actor: "admin", Action: "waiver.link", TargetID: felix.ID,
+			Detail: "linked Felix Ito <felix.ito@gmail.com> to the waiver Felix Ito signed"},
+		{At: now.Add(-6 * 24 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionFixUnifiPolicy),
+			TargetID: felix.ID, Detail: "Felix Ito <fito@" + orgDomain + ">: active but UniFi door user lacks the base access policy"},
+		{At: now.Add(-2 * 24 * time.Hour), Actor: reconcile.AuditActor,
+			Action:   reconcile.AuditAction(domain.ActionDeprovision) + reconcile.AuditFailedSuffix,
+			TargetID: felix.ID, Detail: "Felix Ito <fito@" + orgDomain + ">: no longer entitled; suspend — failed: unifi: 503 Service Unavailable"},
 		{At: now.Add(-50 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionDeprovision),
 			TargetID: "seed-sofia", Detail: "Sofia Marino <smarino@" + orgDomain + ">: no longer entitled; suspend"},
 		{At: now.Add(-49 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionFixUnifiPolicy),
@@ -746,6 +760,9 @@ func seed(dbPath, fixturePath string) error {
 			Detail: "deprovisioned manual member Felix Ito <fito@" + orgDomain + ">"},
 		{At: now.Add(-20 * time.Minute), Actor: "admin", Action: "plan.reconcile", Detail: "triggered a full reconcile pass"},
 	}
+	// audit_log lists newest first by insertion order, so insert oldest first,
+	// as a live dashboard would have.
+	sort.SliceStable(auditEntries, func(i, j int) bool { return auditEntries[i].At.Before(auditEntries[j].At) })
 	for _, e := range auditEntries {
 		if err := st.RecordAuditEntry(ctx, e); err != nil {
 			return fmt.Errorf("record audit entry: %w", err)

@@ -1,5 +1,5 @@
 {
-  "description": "A small, realistic makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active, a family plan, role members, a new sign-up, orphan accounts, and a Links candidate. A first check pass plans a handful of changes. Sam Lee already has Google and UniFi accounts: link him from the Links page before a full sync, or watch the sync create the duplicate slee2 that linking prevents.",
+  "description": "A small, realistic makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active, a family plan, role members, a new sign-up, orphan accounts, and a Links candidate. A first check pass plans a handful of changes. Sam Lee already has Google and UniFi accounts: link him from the Links page before a full sync, or watch the sync create the duplicate slee2 that linking prevents. Each member's page ends with an Activity section: after a full sync, open someone it changed to see the sync pass's rows next to your own.",
   "settings": {"google_roles": ["Intern"]},
   "unifi": {
     "groups": [

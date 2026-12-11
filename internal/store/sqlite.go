@@ -666,10 +666,35 @@ func (s *SQLite) RecordAuditEntry(ctx context.Context, entry domain.AuditEntry) 
 }
 
 func (s *SQLite) ListAuditEntries(ctx context.Context, limit int) ([]domain.AuditEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return s.queryAuditEntries(ctx, `
 		SELECT id, at, actor, action, target_id, detail
 		FROM audit_log ORDER BY id DESC LIMIT ?
 	`, limit)
+}
+
+func (s *SQLite) ListAuditEntriesForTargets(ctx context.Context, targetIDs []string, limit int) ([]domain.AuditEntry, error) {
+	var args []any
+	for _, id := range targetIDs {
+		if id != "" {
+			args = append(args, id)
+		}
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
+	args = append(args, limit)
+	return s.queryAuditEntries(ctx, `
+		SELECT id, at, actor, action, target_id, detail
+		FROM audit_log WHERE target_id IN (`+placeholders+`)
+		ORDER BY id DESC LIMIT ?
+	`, args...)
+}
+
+// queryAuditEntries runs an audit_log SELECT of id, at, actor, action,
+// target_id, detail and scans its rows.
+func (s *SQLite) queryAuditEntries(ctx context.Context, query string, args ...any) ([]domain.AuditEntry, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

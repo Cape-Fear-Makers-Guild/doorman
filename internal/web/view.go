@@ -48,6 +48,11 @@ type memberView struct {
 	// waiver exemption (see waivers.go). Set only on the member page.
 	WaiverLinks []waiverLinkView
 	Exemption   *domain.WaiverExemption
+	// Activity is the member's latest audit rows, newest first, and
+	// ActivityMore says there are older ones than these (see memberActivity).
+	// Set only on the member page.
+	Activity     []auditView
+	ActivityMore bool
 }
 
 // dependentView is one row under a sponsor's Dependents section: a
@@ -754,6 +759,22 @@ func auditViews(entries []domain.AuditEntry, memberIDs map[string]bool) []auditV
 			v.MemberID = e.TargetID
 		}
 		out[i] = v
+	}
+	return out
+}
+
+// memberAuditIDs lists the audit_log target ids that mean m: its own id, and
+// the Wix, Google and UniFi ids it's linked to now, since a Links page apply
+// and the unmatched list's dismiss/restore key their rows on an external id.
+// Rows written under an id the member has since been unlinked from don't
+// match. Emails aren't included: one can be reused or edited, so a failed
+// creation keyed on an email could belong to someone else.
+func memberAuditIDs(m *domain.Member) []string {
+	var out []string
+	for _, id := range []string{m.ID, m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
+		if id != "" {
+			out = append(out, id)
+		}
 	}
 	return out
 }

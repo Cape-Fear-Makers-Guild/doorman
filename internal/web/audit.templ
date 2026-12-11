@@ -3,54 +3,86 @@
 
 package web
 
+import (
+	"strconv"
+
+	"github.com/cfmakers/doorman/internal/domain"
+	"github.com/cfmakers/doorman/internal/reconcile"
+)
+
 // AuditPage lists recent mutations: who did what, and when, whether a person
 // did it from the dashboard or Discord or a sync pass applied it on its own.
 // Strictly a historical record — no actions here mutate anything.
-templ (s *Server) AuditPage(entries []auditView) {
+templ (s *Server) AuditPage(entries []auditView, member *domain.Member) {
 	@s.layout("doorman — audit log", "audit") {
-		<h1>Audit log</h1>
-		<p class="muted">
-			Who changed what, and when. Changes made from the dashboard show the
-			shared dashboard login until per-user sign-in lands; Discord commands
-			show the Discord user; changes a sync pass applied on its own show
-			<code>reconcile</code>, with the reason the pass gave. A sync-pass
-			change that failed is marked <strong>failed</strong>, and a safety
-			guard holding changes back is marked <strong>withheld</strong>; a
-			failure that repeats on every pass is recorded once, when it starts.
-		</p>
-		<table class="sortable">
-			<thead>
-				<tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
-			</thead>
-			<tbody>
-				for _, v := range entries {
-					<tr class={ templ.KV("audit-failed", v.Outcome == "failed"), templ.KV("audit-withheld", v.Outcome == "withheld") }>
-						<td>{ v.Entry.At.Local().Format("2006-01-02 15:04:05") }</td>
-						<td>{ v.Entry.Actor }</td>
-						<td>
-							switch v.Outcome {
-								case "failed":
-									@badge("bad", "failed")
-									{ " " }
-								case "withheld":
-									@badge("warn", "withheld")
-									{ " " }
-							}
-							<code>{ v.Entry.Action }</code>
-						</td>
-						<td>
-							{ v.Entry.Detail }
-							if v.MemberID != "" {
-								{ " " }
-								<a class="rowlink" href={ templ.URL("/members/" + v.MemberID) }>view member →</a>
-							}
-						</td>
-					</tr>
-				}
-				if len(entries) == 0 {
-					<tr><td colspan="4" class="empty">none yet</td></tr>
-				}
-			</tbody>
-		</table>
+		if member != nil {
+			<h1>Audit log: { member.FirstName } { member.LastName }</h1>
+			<p class="muted">
+				Every change recorded for this member, newest first (the latest
+				{ strconv.Itoa(auditEntryLimit) }).
+				<a href={ templ.URL("/members/" + member.ID) }>← back to member</a>
+				· <a href="/audit">full audit log</a>
+			</p>
+		} else {
+			<h1>Audit log</h1>
+			<p class="muted">
+				Who changed what, and when. Changes made from the dashboard show the
+				shared dashboard login until per-user sign-in lands; Discord commands
+				show the Discord user; changes a sync pass applied on its own show
+				@badge("muted", "sync pass"), with the reason the pass gave. A sync-pass
+				change that failed is marked <strong>failed</strong>, and a safety
+				guard holding changes back is marked <strong>withheld</strong>; a
+				failure that repeats on every pass is recorded once, when it starts.
+			</p>
+		}
+		@auditTable(entries, member == nil)
 	}
+}
+
+// auditTable renders audit rows, newest first, for the audit page and the
+// member detail page's Activity section. memberLinks adds a "view member →"
+// link to rows that target a member, which the member's own page doesn't need.
+// A sync pass's own rows show a "sync pass" badge as their actor, so a
+// person's changes stand out from the automatic ones.
+templ auditTable(entries []auditView, memberLinks bool) {
+	<table class="sortable">
+		<thead>
+			<tr><th>When</th><th>Actor</th><th>Action</th><th>Detail</th></tr>
+		</thead>
+		<tbody>
+			for _, v := range entries {
+				<tr class={ templ.KV("audit-failed", v.Outcome == "failed"), templ.KV("audit-withheld", v.Outcome == "withheld") }>
+					<td>{ v.Entry.At.Local().Format("2006-01-02 15:04:05") }</td>
+					<td>
+						if v.Entry.Actor == reconcile.AuditActor {
+							@badge("muted", "sync pass")
+						} else {
+							{ v.Entry.Actor }
+						}
+					</td>
+					<td>
+						switch v.Outcome {
+							case "failed":
+								@badge("bad", "failed")
+								{ " " }
+							case "withheld":
+								@badge("warn", "withheld")
+								{ " " }
+						}
+						<code>{ v.Entry.Action }</code>
+					</td>
+					<td>
+						{ v.Entry.Detail }
+						if memberLinks && v.MemberID != "" {
+							{ " " }
+							<a class="rowlink" href={ templ.URL("/members/" + v.MemberID) }>view member →</a>
+						}
+					</td>
+				</tr>
+			}
+			if len(entries) == 0 {
+				<tr><td colspan="4" class="empty">none yet</td></tr>
+			}
+		</tbody>
+	</table>
 }

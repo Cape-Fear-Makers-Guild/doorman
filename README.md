@@ -256,10 +256,21 @@ The **Audit** page lists every change made to a member or account: who made it,
 what it was, and when. A change made from the dashboard is recorded under the
 dashboard login, and a `/doorman sync` from Discord under the Discord user. A
 change a sync pass applies on its own (provision, suspend, reactivate, a UniFi
-fix, a welcome email resent, and so on) is recorded under the actor
-`reconcile`, one row per change, with the reason the plan gave for it. A
-read-only pass, or an action a pass withheld or failed to carry out, writes no
-row.
+fix, a welcome email resent, and so on) is recorded as a **sync pass** (actor
+`reconcile` in the database), one row per change, with the reason the plan
+gave for it. A change an applied pass attempted and failed is marked
+**failed**, and a safety guard holding changes back is marked **withheld**;
+either is recorded once, when it starts, not on every pass. A read-only pass
+writes no row.
+
+A member's detail page shows that member's own rows in its **Activity**
+section, newest first: the latest 25, with **show all** linking to
+`/audit?member=<id>` for the rest. A row counts as the member's when its target
+is the member's id or one of the Wix, Google or UniFi ids the member is linked
+to now, which is how a Links page link or an unmatched-list restore shows up
+there. Rows written under an id the member has since been unlinked from don't
+appear, and neither does a failed creation, which is keyed on an email before
+the member exists.
 
 ### Member detail page
 

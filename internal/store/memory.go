@@ -308,6 +308,24 @@ func (s *Memory) ListAuditEntries(_ context.Context, limit int) ([]domain.AuditE
 	return out, nil
 }
 
+func (s *Memory) ListAuditEntriesForTargets(_ context.Context, targetIDs []string, limit int) ([]domain.AuditEntry, error) {
+	want := make(map[string]bool, len(targetIDs))
+	for _, id := range targetIDs {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.AuditEntry
+	for i := len(s.entries) - 1; i >= 0 && len(out) < limit; i-- {
+		if want[s.entries[i].TargetID] {
+			out = append(out, s.entries[i])
+		}
+	}
+	return out, nil
+}
+
 func (s *Memory) SaveWaivers(_ context.Context, snap domain.WaiverSnapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

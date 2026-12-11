@@ -8,7 +8,8 @@
 //
 // It hits the fixed routes (/, /members, /families, /problems, /plan, …, and
 // /sandbox on a sandbox-mode dashboard) plus detail pages
-// discovered from those lists — one /members/{id}, one /plan/{runID} for a clean
+// discovered from those lists — one /members/{id}, the first member /audit
+// links to (its detail page and /audit?member=), one /plan/{runID} for a clean
 // pass, and (if they exist) one for a pass that recorded errors and one for a
 // pass that failed before planning — against an already-running doorman instance; see
 // deploy/docker-compose.demo.yml for a seeded, deterministic target to point
@@ -27,6 +28,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -73,6 +75,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("discover a member id: %w", err)
 	}
+	// The first member the audit log links to has recorded activity, which
+	// gives the member page's Activity section (issue #12) rows to show.
+	activityMemberID, err := firstLinkMatch(*addr, authHeader, "/audit", memberLinkRE)
+	if err != nil {
+		return fmt.Errorf("discover a member with activity: %w", err)
+	}
 	successRunID, erroredRunID, failedRunID, err := planRunIDs(*addr, authHeader)
 	if err != nil {
 		return fmt.Errorf("discover plan run ids: %w", err)
@@ -96,6 +104,10 @@ func run() error {
 	}
 	if memberID != "" {
 		pages = append(pages, page{"member-detail", "/members/" + memberID})
+	}
+	if activityMemberID != "" && activityMemberID != memberID {
+		pages = append(pages, page{"member-activity", "/members/" + activityMemberID})
+		pages = append(pages, page{"member-audit", "/audit?member=" + url.QueryEscape(activityMemberID)})
 	}
 	if successRunID != "" {
 		pages = append(pages, page{"plan-detail", "/plan/" + successRunID})
