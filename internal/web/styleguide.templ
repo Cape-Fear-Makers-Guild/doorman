@@ -50,7 +50,7 @@ templ (s *Server) StyleGuidePage() {
 			<p><a class="rowlink" href="/styleguide">A row link</a> and <a href="/styleguide">a plain link</a>.</p>
 			<p>
 				<a class="rowlink" href="/styleguide" target="_blank" rel="noopener noreferrer">An external console link ↗</a>
-				— the member detail page's "open in Wix/Google/UniFi" affordance: same rowlink styling, opens in a new tab.
+				— the member detail page's "open in Wix/UniFi" affordance: same rowlink styling, opens in a new tab.
 			</p>
 		</div>
 
@@ -99,7 +99,7 @@ templ (s *Server) StyleGuidePage() {
 		<h2>Link card</h2>
 		<p class="muted">
 			The side-by-side comparison card the Links page uses to propose joining
-			unmatched Wix/Google/UniFi entries into one member.
+			unmatched Wix and UniFi entries into one member.
 		</p>
 		<div class="link-card">
 			<div class="link-sides">
@@ -110,13 +110,9 @@ templ (s *Server) StyleGuidePage() {
 					<div class="muted">Maker Membership</div>
 				</div>
 				<div class="link-side">
-					<div class="link-system">Google</div>
+					<div class="link-system">UniFi</div>
 					<div class="link-name">Ivy Calderon</div>
 					<div class="muted">ivy.calderon@example.com</div>
-				</div>
-				<div class="link-side">
-					<div class="link-system">UniFi</div>
-					<div class="empty">nothing to link</div>
 				</div>
 			</div>
 			<div class="link-confirm">
@@ -137,22 +133,22 @@ templ (s *Server) StyleGuidePage() {
 		</p>
 		<table class="sortable">
 			<thead>
-				<tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr>
+				<tr><th>Name</th><th>Plan</th><th>Wix</th><th>UniFi</th><th>Problems</th></tr>
 			</thead>
 			<tbody>
 				<tr>
 					<td><a class="rowlink" href="/styleguide">Ada Lovelace</a></td>
 					<td>Monthly</td>
 					<td>@badge("ok", "active")</td>
-					<td>@badge("ok", "provisioned")</td>
+					<td>@badge("ok", "active")</td>
 					<td></td>
 				</tr>
 				<tr>
 					<td><a class="rowlink" href="/styleguide">Alan Turing</a> @badge("muted", "manual")</td>
 					<td>Annual</td>
 					<td>@badge("warn", "ending soon")</td>
-					<td>@badge("bad", "missing")</td>
-					<td>@badge("warn", "no google account")</td>
+					<td>@badge("bad", "deactivated")</td>
+					<td>@badge("warn", "no access method")</td>
 				</tr>
 			</tbody>
 		</table>

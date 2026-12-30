@@ -79,7 +79,7 @@ func TestBuildReport_ReadOnlyPassDiffsThePlan(t *testing.T) {
 	gone := act(domain.ActionDeprovision, "m2", "Gone")
 	added := act(domain.ActionReactivate, "m3", "Added")
 	// Same member, different action: a different pending action.
-	sameMemberNewType := act(domain.ActionResendWelcome, "m1", "Stay")
+	sameMemberNewType := act(domain.ActionCompleteUnifi, "m1", "Stay")
 
 	reworded := stay
 	reworded.Reason = "a different reason"
@@ -88,7 +88,7 @@ func TestBuildReport_ReadOnlyPassDiffsThePlan(t *testing.T) {
 		[]domain.PlannedAction{reworded, added, sameMemberNewType},
 		baseline{plan: []domain.PlannedAction{stay, gone}})
 	if got := labels(r.NowPending); !slices.Equal(got, []string{"Added", "Stay"}) {
-		t.Errorf("NowPending = %v, want [Added Stay(resend_welcome)]", got)
+		t.Errorf("NowPending = %v, want [Added Stay(complete_unifi)]", got)
 	}
 	if got := labels(r.NoLongerPending); !slices.Equal(got, []string{"Gone"}) {
 		t.Errorf("NoLongerPending = %v, want [Gone]", got)
@@ -152,13 +152,13 @@ func TestEngine_ReadOnlyPassesReportOnlyChanges(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+		WixMemberID: "wix-gone", PersonalEmail: "gone@personal.com", UnifiUserID: "uid-gone",
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	})
-	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-other"}}}
 	n := &recordingNotifier{}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 	eng.SetNotifier(n)
 
 	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
@@ -171,7 +171,7 @@ func TestEngine_ReadOnlyPassesReportOnlyChanges(t *testing.T) {
 
 	// Same state again: nothing new to say. A fresh engine stands in for a
 	// restart — the comparison comes from the store, not memory.
-	eng = newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng = newTestEngine(w, &fakeDoor{}, st)
 	eng.SetNotifier(n)
 	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func TestEngine_FailedPassReportedOnOnsetAndRecovery(t *testing.T) {
 	bad := &failingWix{}
 
 	run := func(w WixClient) {
-		eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+		eng := newTestEngine(w, &fakeDoor{}, st)
 		eng.SetNotifier(n)
 		_, _ = eng.ReconcileOnce(ctx, true)
 	}
@@ -225,7 +225,7 @@ func TestEngine_ShutdownIsNotAFailedPass(t *testing.T) {
 	cancel()
 	st := store.NewMemory()
 	n := &recordingNotifier{}
-	eng := newTestEngine(&failingWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(&failingWix{}, &fakeDoor{}, st)
 	eng.SetNotifier(n)
 	_, _ = eng.ReconcileOnce(ctx, true)
 	if runs, _ := st.ListReconcileRuns(context.Background(), 10); len(runs) != 0 || len(n.reports) != 0 {
@@ -244,7 +244,7 @@ func TestEngine_AppliedPassReportsDoneActionsWithSubscriptionLink(t *testing.T) 
 		},
 	}
 	n := &recordingNotifier{}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 	eng.SetNotifier(n)
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -270,13 +270,13 @@ func TestEngine_ModesCompareAgainstTheirOwnMode(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+		WixMemberID: "wix-gone", PersonalEmail: "gone@personal.com", UnifiUserID: "uid-gone",
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	})
-	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-other"}}}
+	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-other"}}}
 	n := &recordingNotifier{}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 	eng.SetNotifier(n)
 
 	if _, err := eng.ReconcileOnce(ctx, false); err != nil { // pending: suspend Gone

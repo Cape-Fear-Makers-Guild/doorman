@@ -68,7 +68,7 @@ func TestHandleCreateFamilyDependent_Success(t *testing.T) {
 
 	req, _ := http.NewRequest("POST", ts.URL+"/members/"+sponsor.ID+"/new-dependent", strings.NewReader(url.Values{
 		"first": {"Kid"}, "last": {"Doe"}, "personal_email": {"kid@personal.com"},
-		"with_google": {"on"}, "with_unifi": {"on"},
+		"with_unifi": {"on"},
 	}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth("admin", "secret")
@@ -90,7 +90,7 @@ func TestHandleCreateFamilyDependent_Success(t *testing.T) {
 	}
 	got := calls[0]
 	if got.SponsorID != sponsor.ID || got.First != "Kid" || got.Last != "Doe" ||
-		got.PersonalEmail != "kid@personal.com" || !got.WithGoogle || !got.WithUnifi {
+		got.PersonalEmail != "kid@personal.com" || !got.WithUnifi {
 		t.Errorf("CreateFamilyDependent called with %+v", got)
 	}
 	assertOneAudit(t, st, "member.create_dependent", "new-dependent-id", "admin")

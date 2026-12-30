@@ -29,10 +29,10 @@ func TestStoreReporterSnapshot(t *testing.T) {
 	err := st.SaveSnapshot(ctx,
 		[]domain.MemberStatus{
 			{MemberID: "m1", Problems: []string{"no_access_method"}},
-			{MemberID: "m2", Problems: []string{"missing_email", "google_unifi_drift"}},
+			{MemberID: "m2", Problems: []string{"no_email", "unifi_inactive_drift"}},
 		},
 		[]domain.UnmatchedEntry{
-			{Source: "google", Problem: "orphan_google_account"},
+			{Source: "unifi", Problem: "orphan_active_door"},
 			// Dismissed on the Problems page, so it's left out of the count.
 			{Source: "wix", Problem: "wix_canceled_unlinked", ExternalID: "wix-old"},
 		},
@@ -53,7 +53,7 @@ func TestStoreReporterSnapshot(t *testing.T) {
 		t.Fatalf("save older run: %v", err)
 	}
 	err = st.SaveReconcileRun(ctx, newer, []domain.PlannedAction{
-		{Type: domain.ActionProvision}, {Type: domain.ActionDeprovision}, {Type: domain.ActionResendWelcome},
+		{Type: domain.ActionProvision}, {Type: domain.ActionDeprovision}, {Type: domain.ActionReactivate},
 	})
 	if err != nil {
 		t.Fatalf("save newer run: %v", err)

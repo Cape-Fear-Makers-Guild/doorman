@@ -16,7 +16,6 @@ func sponsor(id, first, last string) *domain.Member {
 func TestProposeFamily_MatchesByLastName(t *testing.T) {
 	sponsors := []*domain.Member{sponsor("sp1", "Alice", "Nguyen")}
 	entries := []domain.UnmatchedEntry{
-		google("g1", "Bao", "Nguyen", "bao.nguyen@personal.com"),
 		door("u1", "Bao", "Nguyen", "bao.nguyen@personal.com"),
 	}
 	got := ProposeFamily(entries, sponsors)
@@ -27,22 +26,8 @@ func TestProposeFamily_MatchesByLastName(t *testing.T) {
 	if c.SponsorID != "sp1" {
 		t.Errorf("sponsor id = %q, want sp1", c.SponsorID)
 	}
-	if c.Google == nil || c.Unifi == nil {
-		t.Fatalf("want both sides paired into one dependent, got google=%v unifi=%v", c.Google, c.Unifi)
-	}
-}
-
-func TestProposeFamily_SoloGoogleOrUnifiStillProposed(t *testing.T) {
-	sponsors := []*domain.Member{sponsor("sp1", "Alice", "Nguyen")}
-	entries := []domain.UnmatchedEntry{
-		door("u1", "Bao", "Nguyen", "bao.nguyen@personal.com"), // no matching Google orphan
-	}
-	got := ProposeFamily(entries, sponsors)
-	if len(got) != 1 {
-		t.Fatalf("want 1 candidate, got %d", len(got))
-	}
-	if got[0].Unifi == nil || got[0].Google != nil {
-		t.Errorf("want unifi-only candidate, got google=%v unifi=%v", got[0].Google, got[0].Unifi)
+	if c.Unifi == nil {
+		t.Fatal("want UniFi side linked")
 	}
 }
 

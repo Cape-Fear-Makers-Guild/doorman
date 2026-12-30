@@ -28,14 +28,14 @@ const scenarioSource = "sandbox scenario"
 
 func (sandboxOn) Flags(cmd *cobra.Command) {
 	cmd.Flags().Bool("sandbox", false,
-		"run against fake Wix, Google, UniFi, and Discord (see README: Sandbox mode); refuses real credentials")
+		"run against fake Wix, UniFi, and Discord (see README: Sandbox mode); refuses real credentials")
 	cmd.Flags().String("scenario", "",
 		fmt.Sprintf("sandbox scenario: %s, %s (the database itself), or a path to a .json file "+
 			"(default $SANDBOX_SCENARIO, else default)", strings.Join(sandbox.Builtin(), ", "), sandbox.MirrorScenario))
 }
 
 func (sandboxOn) Prepare(a *app) error {
-	a.log.Warn("SANDBOX MODE: Wix, Google, UniFi, and Discord are fakes; nothing this process does reaches a real system")
+	a.log.Warn("SANDBOX MODE: Wix, UniFi, and Discord are fakes; nothing this process does reaches a real system")
 	if a.cfg.FromEnv("STATE_DB_PATH") {
 		return nil
 	}
@@ -91,21 +91,17 @@ func (sandboxOn) Build(ctx context.Context, a *app, st store.Store) (*sandboxEnv
 	}
 	a.log.Warn("SANDBOX MODE: fake world loaded",
 		"scenario", name, "preloaded_members", n, "db", a.cfg.StateDBPath,
-		"wix_orders", len(world.Wix.Orders), "google_users", len(world.Google.Users),
+		"wix_orders", len(world.Wix.Orders),
 		"unifi_users", len(world.Door.Users), "clock", world.Clock.Now().Format("2006-01-02 15:04"))
 
-	eng := reconcile.New(world.Wix, world.Google, world.Mail, world.Door, st, a.log, reconcile.Options{
-		WorkspaceDomain:      a.cfg.WorkspaceDomain,
-		BaseAccessPolicyID:   a.cfg.UnifiBaseAccessPolicyID,
-		WorkspaceAdminEmail:  a.cfg.GoogleImpersonate,
-		EndingSoonDays:       a.cfg.WebEndingSoonDays,
-		MaxSuspendPerPass:    a.cfg.MaxSuspendPerPass,
-		MaxProvisionPerPass:  a.cfg.MaxProvisionPerPass,
-		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
-		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
-		GoogleRoles:          a.cfg.UnifiGoogleRoles,
-		WaiverPINSync:        a.cfg.WaiverPINSync,
-		Now:                  world.Clock.Now,
+	eng := reconcile.New(world.Wix, world.Door, st, a.log, reconcile.Options{
+		OrgEmailDomain:      a.cfg.OrgEmailDomain,
+		BaseAccessPolicyID:  a.cfg.UnifiBaseAccessPolicyID,
+		EndingSoonDays:      a.cfg.WebEndingSoonDays,
+		MaxSuspendPerPass:   a.cfg.MaxSuspendPerPass,
+		MaxProvisionPerPass: a.cfg.MaxProvisionPerPass,
+		WaiverPINSync:       a.cfg.WaiverPINSync,
+		Now:                 world.Clock.Now,
 	})
 	if world.WaiversOn() {
 		eng.SetWaivers(world.Waivers)
@@ -127,26 +123,14 @@ func (sandboxOn) Build(ctx context.Context, a *app, st store.Store) (*sandboxEnv
 func envSettings(a *app) sandbox.Settings {
 	c := a.cfg
 	var s sandbox.Settings
-	if c.FromEnv("WORKSPACE_DOMAIN") {
-		s.WorkspaceDomain = c.WorkspaceDomain
+	if c.FromEnv("ORG_EMAIL_DOMAIN") {
+		s.OrgEmailDomain = c.OrgEmailDomain
 	}
 	if c.FromEnv("UNIFI_BASE_ACCESS_POLICY_ID") {
 		s.BaseAccessPolicyID = c.UnifiBaseAccessPolicyID
 	}
-	if c.FromEnv("GOOGLE_IMPERSONATE") {
-		s.GoogleImpersonate = c.GoogleImpersonate
-	}
 	if c.FromEnv("WIX_SITE_ID") {
 		s.WixSiteID = c.WixSiteID
-	}
-	if c.FromEnv("UNIFI_GOOGLE_ROLES") {
-		s.GoogleRoles = c.UnifiGoogleRoles
-	}
-	if c.FromEnv("GOOGLE_PROVISIONING") {
-		s.GoogleProvisioning = &c.GoogleProvisioning
-	}
-	if c.FromEnv("WELCOME_EMAIL") {
-		s.WelcomeEmail = &c.WelcomeEmail
 	}
 	if c.FromEnv("WAIVER_PIN_SYNC") {
 		s.WaiverPINSync = &c.WaiverPINSync
@@ -165,26 +149,14 @@ func envSettings(a *app) sandbox.Settings {
 
 // overlay copies every value set in env onto s.
 func overlay(s *sandbox.Settings, env sandbox.Settings) {
-	if env.WorkspaceDomain != "" {
-		s.WorkspaceDomain = env.WorkspaceDomain
+	if env.OrgEmailDomain != "" {
+		s.OrgEmailDomain = env.OrgEmailDomain
 	}
 	if env.BaseAccessPolicyID != "" {
 		s.BaseAccessPolicyID = env.BaseAccessPolicyID
 	}
-	if env.GoogleImpersonate != "" {
-		s.GoogleImpersonate = env.GoogleImpersonate
-	}
 	if env.WixSiteID != "" {
 		s.WixSiteID = env.WixSiteID
-	}
-	if env.GoogleRoles != nil {
-		s.GoogleRoles = env.GoogleRoles
-	}
-	if env.GoogleProvisioning != nil {
-		s.GoogleProvisioning = env.GoogleProvisioning
-	}
-	if env.WelcomeEmail != nil {
-		s.WelcomeEmail = env.WelcomeEmail
 	}
 	if env.WaiverPINSync != nil {
 		s.WaiverPINSync = env.WaiverPINSync
@@ -210,19 +182,11 @@ func applySettings(a *app, s sandbox.Settings) {
 			c.SetSource(name, scenarioSource)
 		}
 	}
-	set("WORKSPACE_DOMAIN", func() { c.WorkspaceDomain = s.WorkspaceDomain })
+	if s.OrgEmailDomain != "" {
+		set("ORG_EMAIL_DOMAIN", func() { c.OrgEmailDomain = s.OrgEmailDomain })
+	}
 	set("UNIFI_BASE_ACCESS_POLICY_ID", func() { c.UnifiBaseAccessPolicyID = s.BaseAccessPolicyID })
-	set("GOOGLE_IMPERSONATE", func() { c.GoogleImpersonate = s.GoogleImpersonate })
 	set("WIX_SITE_ID", func() { c.WixSiteID = s.WixSiteID })
-	if s.GoogleRoles != nil {
-		set("UNIFI_GOOGLE_ROLES", func() { c.UnifiGoogleRoles = s.GoogleRoles })
-	}
-	if s.GoogleProvisioning != nil {
-		set("GOOGLE_PROVISIONING", func() { c.GoogleProvisioning = *s.GoogleProvisioning })
-	}
-	if s.WelcomeEmail != nil {
-		set("WELCOME_EMAIL", func() { c.WelcomeEmail = *s.WelcomeEmail })
-	}
 	if s.WaiverPINSync != nil {
 		set("WAIVER_PIN_SYNC", func() { c.WaiverPINSync = *s.WaiverPINSync })
 	}

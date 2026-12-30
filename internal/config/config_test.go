@@ -8,23 +8,24 @@ import (
 	"testing"
 )
 
-// allIntegrationVars are the Wix/Google/UniFi env vars Load always requires and
+// allIntegrationVars are the Wix/UniFi env vars Load always requires and
 // LoadForServe requires all-or-nothing for check/sync mode.
 var allIntegrationVars = []string{
-	"WIX_API_KEY", "WIX_SITE_ID", "GOOGLE_SA_JSON_PATH", "GOOGLE_IMPERSONATE",
-	"WORKSPACE_DOMAIN", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID",
+	"WIX_API_KEY", "WIX_SITE_ID",
+	"UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID",
 }
 
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range append(append([]string{}, allIntegrationVars...),
+		"ORG_EMAIL_DOMAIN",
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS", "MAX_PROVISION_PER_PASS", "DASHBOARD_URL",
 		"POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LINKS_APPLY", "UNIFI_TLS_INSECURE", "UNIFI_TLS_PIN_CERT_PATH", "UNIFI_TLS_INSECURE_SKIP_VERIFY",
 		"UNIFI_CONSOLE_URL", "STATE_DB_PATH", "LOG_LEVEL",
 		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
-		"GOOGLE_PROVISIONING", "WELCOME_EMAIL", "HEARTBEAT_URL",
+		"HEARTBEAT_URL",
 		"WAIVERFOREVER_API_KEY", "WAIVERFOREVER_TEMPLATE_ID", "WAIVERFOREVER_FIELD_NAME", "WAIVERFOREVER_FIELD_DOB",
-		"WAIVERFOREVER_FIELD_EMAIL", "WAIVERFOREVER_FIELD_ADDRESS", "WAIVERFOREVER_FIELD_PIN") {
+		"WAIVERFOREVER_FIELD_EMAIL", "WAIVERFOREVER_FIELD_ADDRESS", "WAIVERFOREVER_FIELD_PIN", "WAIVER_PIN_SYNC") {
 		t.Setenv(k, "")
 	}
 }
@@ -68,7 +69,7 @@ func TestLoadForServe_ReadOnlyWithNoIntegrationVars(t *testing.T) {
 // TestLoadForServe_DefaultsToViewerEvenWithFullIntegrationVars is the
 // regression test for the key behavior change: unlike Load/HasIntegrationConfig
 // gating elsewhere, serve's default mode is unconditionally viewer — having
-// every Wix/Google/UniFi var set does NOT bump the default to check.
+// every Wix/UniFi var set does NOT bump the default to check.
 func TestLoadForServe_DefaultsToViewerEvenWithFullIntegrationVars(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("WEB_ADDR", ":8080")
@@ -89,7 +90,7 @@ func TestLoadForServe_DefaultsToViewerEvenWithFullIntegrationVars(t *testing.T) 
 
 // TestLoadForServe_PartialIntegrationVars documents a deliberate behavior
 // change from the old "reject partial config" rule: viewer mode (the default)
-// ignores Wix/Google/UniFi vars entirely, so a partially-configured
+// ignores Wix/UniFi vars entirely, so a partially-configured
 // environment with no explicit --mode now loads fine as viewer rather than
 // erroring. An explicit check/sync mode still validates and rejects partial
 // config, same as it does for a fully-missing config.
@@ -138,8 +139,8 @@ func TestResolveMode(t *testing.T) {
 		{"explicit check, with creds", "", "check", true, ModeCheck, ""},
 		{"explicit sync via flag, with creds", "sync", "", true, ModeSync, ""},
 		{"flag wins over env", "sync", "check", true, ModeSync, ""},
-		{"check without creds errors", "", "check", false, "", "requires Wix/Google/UniFi credentials"},
-		{"sync without creds errors", "sync", "", false, "", "requires Wix/Google/UniFi credentials"},
+		{"check without creds errors", "", "check", false, "", "requires Wix/UniFi credentials"},
+		{"sync without creds errors", "sync", "", false, "", "requires Wix/UniFi credentials"},
 		{"invalid mode errors", "bogus", "", true, "", "invalid --mode"},
 	}
 	for _, tc := range cases {
@@ -333,59 +334,41 @@ func TestLoadForServe_PartialDiscordConfigStillLoads(t *testing.T) {
 	}
 }
 
-// Issue #120: GOOGLE_PROVISIONING and WELCOME_EMAIL default on (today's
-// behaviour), take on/off (or a bool), and reject anything else. The welcome
-// email is only live when Google provisioning is too, since it carries a
-// Google login.
-func TestFeatureSwitches(t *testing.T) {
-	cases := []struct {
-		google, welcome         string
-		wantGoogle, wantWelcome bool
-		wantLive                bool
-	}{
-		{"", "", true, true, true},
-		{"on", "on", true, true, true},
-		{"off", "", false, true, false},
-		{"", "off", true, false, false},
-		{"OFF", "Off", false, false, false},
-		{"false", "true", false, true, false},
+// TestOrgEmailDomain_OptionalAndTrimmed verifies ORG_EMAIL_DOMAIN is optional
+// and trimmed.
+func TestOrgEmailDomain_OptionalAndTrimmed(t *testing.T) {
+	clearEnv(t)
+	setAllIntegrationVars(t)
+	t.Setenv("WEB_ADDR", ":8080")
+	t.Setenv("WEB_PASSWORD", "secret")
+	t.Setenv("RECONCILE_MODE", "sync")
+
+	cfg, err := LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatalf("LoadForServe without ORG_EMAIL_DOMAIN: %v", err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.google+"/"+tc.welcome, func(t *testing.T) {
-			clearEnv(t)
-			t.Setenv("WEB_ADDR", ":8080")
-			t.Setenv("WEB_PASSWORD", "secret")
-			t.Setenv("GOOGLE_PROVISIONING", tc.google)
-			t.Setenv("WELCOME_EMAIL", tc.welcome)
-			cfg, err := LoadForServe(ServeFlags{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg.GoogleProvisioning != tc.wantGoogle || cfg.WelcomeEmail != tc.wantWelcome {
-				t.Errorf("google=%v welcome=%v, want %v/%v",
-					cfg.GoogleProvisioning, cfg.WelcomeEmail, tc.wantGoogle, tc.wantWelcome)
-			}
-			if cfg.WelcomeEmailLive() != tc.wantLive {
-				t.Errorf("WelcomeEmailLive = %v, want %v", cfg.WelcomeEmailLive(), tc.wantLive)
-			}
-		})
+	if cfg.OrgEmailDomain != "" {
+		t.Errorf("OrgEmailDomain = %q, want empty", cfg.OrgEmailDomain)
+	}
+
+	t.Setenv("ORG_EMAIL_DOMAIN", " cfmakers.com ")
+	cfg, err = LoadForServe(ServeFlags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.OrgEmailDomain != "cfmakers.com" {
+		t.Errorf("OrgEmailDomain = %q, want cfmakers.com", cfg.OrgEmailDomain)
 	}
 }
 
-func TestFeatureSwitches_Invalid(t *testing.T) {
+func TestWaiverPINSyncSwitch(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("WEB_ADDR", ":8080")
 	t.Setenv("WEB_PASSWORD", "secret")
-	t.Setenv("GOOGLE_PROVISIONING", "maybe")
-	t.Setenv("WELCOME_EMAIL", "nah")
+	t.Setenv("WAIVER_PIN_SYNC", "maybe")
 	_, err := LoadForServe(ServeFlags{})
-	if err == nil {
-		t.Fatal("want an error for invalid switches")
-	}
-	for _, want := range []string{"GOOGLE_PROVISIONING", "WELCOME_EMAIL"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not mention %s", err, want)
-		}
+	if err == nil || !strings.Contains(err.Error(), "WAIVER_PIN_SYNC") {
+		t.Errorf("error = %v, want WAIVER_PIN_SYNC error", err)
 	}
 }
 

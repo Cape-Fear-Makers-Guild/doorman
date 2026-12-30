@@ -168,9 +168,9 @@ func TestOutcomeEmbed(t *testing.T) {
 		},
 		{
 			name: "check with pending", apply: false,
-			out:       reconcile.Outcome{Summary: reconcile.Summary{Entitled: 3, WelcomeSent: 1, Reactivated: 2}},
+			out:       reconcile.Outcome{Summary: reconcile.Summary{Entitled: 3, Provisioned: 1, Reactivated: 2}},
 			wantTitle: "Check finished in 0s", wantColor: accentColor,
-			want: []string{"A full sync would reactivate 2 · welcome 1."},
+			want: []string{"A full sync would provision 1 · reactivate 2."},
 		},
 		{
 			name: "check names who", apply: false,

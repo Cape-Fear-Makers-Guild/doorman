@@ -28,17 +28,15 @@ const (
 	StatusMemberSuspended = "suspended"
 )
 
-// Member is one person, correlated across Wix, Google Workspace, and UniFi Access.
+// Member is one person, correlated across Wix and UniFi Access.
 // It is the in-memory shape of a row in the state store.
 type Member struct {
 	ID            string // internal UUID primary key
 	WixMemberID   string // empty for manual and family members
-	GoogleEmail   string // generated flast@<domain>
-	GoogleUserID  string // Directory immutable id
 	UnifiUserID   string // UniFi identity id
 	FirstName     string
 	LastName      string
-	PersonalEmail string // recoveryEmail + welcome-email target
+	PersonalEmail string // member email (used for UniFi door user and waiver matching)
 	PlanName      string
 	ManagedBy     string // ManagedByWix | ManagedByManual | ManagedByFamily | ManagedByUnifi
 	// SponsorID is the Member.ID of the entitled Wix member this member's access
@@ -49,16 +47,9 @@ type Member struct {
 	// — e.g. someone who joined individually, canceled, and is now covered by a
 	// spouse's family plan without deleting their own Wix history.
 	SponsorID string
-	// GoogleFromRole marks a role member (ManagedByUnifi) whose Google account
-	// is held open by a role listed in UNIFI_GOOGLE_ROLES: doorman created it
-	// for that role, or the member was converted while in one. Losing every
-	// such role suspends the Google account (keeping door access) and clears
-	// this; a role member whose account predates any of that keeps it.
-	GoogleFromRole bool
-	Status         string // StatusMemberActive | StatusMemberSuspended
-	WelcomeSent    bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	Status    string // StatusMemberActive | StatusMemberSuspended
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // CanSponsor reports why m is not eligible to sponsor a family dependent's
@@ -120,7 +111,7 @@ type Order struct {
 
 // MemberStatus is the cached, cross-system live status for one member, rebuilt
 // wholesale by the reconcile engine's read-only snapshot step every pass. The web
-// dashboard reads this instead of calling Wix/Google/UniFi itself.
+// dashboard reads this instead of calling Wix/UniFi itself.
 type MemberStatus struct {
 	MemberID       string
 	WixOrderStatus string // "" for manual members (no Wix order at all)
@@ -135,8 +126,6 @@ type MemberStatus struct {
 	WixPlanName       string
 	WixEndDate        *time.Time
 	WixEntitled       bool
-	GoogleExists      bool
-	GoogleSuspended   bool
 	UnifiExists       bool
 	UnifiStatus       string
 	// UnifiRole is the member's role from their UniFi Access user groups
@@ -262,18 +251,18 @@ type WaiverSnapshot struct {
 	Waivers  []Waiver
 }
 
-// UnmatchedEntry is a Wix/Google/UniFi record found during the snapshot pass that
+// UnmatchedEntry is a Wix/UniFi record found during the snapshot pass that
 // has no corresponding Member row at all (an orphan, or an entitlement not yet
 // provisioned).
 type UnmatchedEntry struct {
-	Source  string // "wix" | "google" | "unifi"
+	Source  string // "wix" | "unifi"
 	Problem string // e.g. "orphan_active_door", "entitled_not_provisioned"
 	Label   string
 	Email   string
 	Detail  string
-	// ExternalID identifies the entry in its own system: a Wix member id, a Google
-	// Directory user id, or a UniFi user id. It is what a link records into the
-	// Member row, so an out-of-band account can be adopted instead of duplicated.
+	// ExternalID identifies the entry in its own system: a Wix member id or a
+	// UniFi user id. It is what a link records into the Member row, so an
+	// out-of-band account can be adopted instead of duplicated.
 	ExternalID string
 	FirstName  string
 	LastName   string
@@ -312,9 +301,9 @@ type Check struct {
 	Detail string
 }
 
-// LinkRequest adopts pre-existing Google/UniFi accounts into the member row for a
-// Wix member, so a later pass sees them as already provisioned rather than
-// proposing duplicates. Every field comes from the cached snapshot; applying one
+// LinkRequest adopts a pre-existing UniFi account into the member row for a
+// Wix member, so a later pass sees it as already provisioned rather than
+// proposing a duplicate. Every field comes from the cached snapshot; applying one
 // calls out to a third party only when UnifiEmailFix is set.
 type LinkRequest struct {
 	WixMemberID   string
@@ -322,8 +311,6 @@ type LinkRequest struct {
 	LastName      string
 	PersonalEmail string
 	PlanName      string
-	GoogleEmail   string // both Google fields empty = don't link a Google account
-	GoogleUserID  string
 	UnifiUserID   string // empty = don't link a UniFi door user
 	// UnifiEmailFix, when set, is the address the UniFi user's email must be
 	// corrected to before linking (the lower-confidence name-match tier). It is a
@@ -331,7 +318,7 @@ type LinkRequest struct {
 	UnifiEmailFix string
 }
 
-// FamilyLinkRequest adopts pre-existing Google and/or UniFi accounts into a
+// FamilyLinkRequest adopts a pre-existing UniFi account into a
 // family-managed dependent member row, tying its access to a sponsor's
 // entitlement instead of an order of its own. Unlike LinkRequest it has no
 // WixMemberID: the row it creates or updates is keyed on SponsorID (a Member.ID)
@@ -341,8 +328,6 @@ type FamilyLinkRequest struct {
 	FirstName     string
 	LastName      string
 	PersonalEmail string
-	GoogleEmail   string // both Google fields empty = don't link a Google account
-	GoogleUserID  string
 	UnifiUserID   string // empty = don't link a UniFi door user
 }
 
@@ -356,7 +341,6 @@ type ReconcileRun struct {
 	Provisioned int
 	Reactivated int
 	Suspended   int
-	WelcomeSent int
 	Errors      int
 	// ErrorMessages holds one human-readable line per error counted above (issue
 	// #51) — the reconcile.Engine detail that would otherwise only reach slog.
@@ -402,7 +386,6 @@ const (
 	ActionReactivate    = "reactivate"
 	ActionCompleteUnifi = "complete_unifi"
 	ActionDeprovision   = "deprovision"
-	ActionResendWelcome = "resend_welcome"
 	ActionFixUnifiDrift = "fix_unifi_drift"
 	ActionUpdateName    = "update_name"
 	// ActionFixUnifiPolicy adds the base access policy to a door user lacking it.
@@ -414,18 +397,11 @@ const (
 	ActionAdoptUnifi = "adopt_unifi"
 	// ActionProvisionRole creates a member row for a door user in a role group
 	// (a UniFi user group carrying the base access policy) that doorman has no
-	// row for, linked to that door user. Google only if the role is listed in
-	// UNIFI_GOOGLE_ROLES.
+	// row for, linked to that door user.
 	ActionProvisionRole = "provision_role"
 	// ActionConvertToRole turns a manual member in a role group into a role
 	// member, so leaving the group revokes their access.
 	ActionConvertToRole = "convert_to_role"
-	// ActionCreateGoogle, ActionRestoreGoogle, and ActionSuspendGoogle keep a
-	// role member's Google account in step with whether any of their roles is
-	// listed in UNIFI_GOOGLE_ROLES. Door access is untouched.
-	ActionCreateGoogle  = "create_google"
-	ActionRestoreGoogle = "restore_google"
-	ActionSuspendGoogle = "suspend_google"
 	// ActionSetPIN gives an adult with a valid waiver, whose UniFi door user
 	// has no PIN, the PIN from that waiver (docs/plans/waivers.md). Applied
 	// only with WAIVER_PIN_SYNC on. The plan and audit log name the waiver,

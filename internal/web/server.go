@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package web serves the read-only member dashboard: cross-system status
-// (Wix/Google/UniFi) and flagged problems, formatted for a browser. It never
-// calls Wix, Google, or UniFi itself — that data is cached by the reconcile
+// (Wix/UniFi) and flagged problems, formatted for a browser. It never
+// calls Wix or UniFi itself — that data is cached by the reconcile
 // engine's snapshot step (internal/reconcile) every pass, so the dashboard
 // process needs no third-party credentials at all. It otherwise only reads
 // from store.Store, with one exception: it appends an audit_log row (via
@@ -74,7 +74,7 @@ type Setting struct {
 // Reconciler is the reconcile surface the dashboard drives: kick off a pass
 // (read-only or applying), report its status, run a single engine mutation
 // (see reconcile.Op and its constructors — link/create/update/deprovision/
-// reactivate/delete/resend-welcome, one per write route), and run the
+// reactivate/delete, one per write route), and run the
 // Diagnostics page's read-only probes. It's satisfied by *reconcile.Runner.
 // Nil in dashboard-only mode (no credentials), which hides the trigger
 // buttons — and, since that process doesn't own the state database, blocks
@@ -163,7 +163,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /members/{id}/reactivate", s.handleReactivateManualMember)
 	mux.HandleFunc("POST /members/{id}/delete", s.handleDeleteManualMember)
 	mux.HandleFunc("POST /members/{id}/remove-from-family", s.handleRemoveFromFamily)
-	mux.HandleFunc("POST /members/{id}/resend-welcome", s.handleResendWelcomeMember)
 	mux.HandleFunc("POST /members/{id}/clear-stale-unifi", s.handleClearStaleUnifi)
 	mux.HandleFunc("GET /members/{id}/waiver-link", s.handleWaiverLinkForm)
 	mux.HandleFunc("POST /members/{id}/waiver-link", s.handleWaiverLink)

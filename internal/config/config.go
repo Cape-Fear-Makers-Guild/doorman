@@ -19,16 +19,16 @@ import (
 )
 
 // Config is the fully-resolved runtime configuration. Secret fields hold values,
-// not paths (except GoogleSAJSONPath), and must never be logged.
+// not paths, and must never be logged.
 type Config struct {
 	// Wix
 	WixAPIKey string
 	WixSiteID string
 
-	// Google Workspace
-	GoogleSAJSONPath  string
-	GoogleImpersonate string
-	WorkspaceDomain   string
+	// OrgEmailDomain is the optional organization email domain (e.g.
+	// cfmakers.com) flagged as org_domain_email on UniFi door users. Empty
+	// disables the check. Env ORG_EMAIL_DOMAIN.
+	OrgEmailDomain string
 
 	// UniFi Access
 	UnifiBaseURL            string
@@ -37,27 +37,6 @@ type Config struct {
 	// UnifiTLS is how the console's certificate is checked: env
 	// UNIFI_TLS_PIN_CERT_PATH, or UNIFI_TLS_INSECURE_SKIP_VERIFY for a lab.
 	UnifiTLS unifi.TLSOptions
-	// UnifiGoogleRoles names the roles (UniFi user groups carrying the base
-	// access policy) whose members also get a Google Workspace account; members
-	// of any other role get door access only. Env UNIFI_GOOGLE_ROLES, a
-	// comma-separated list of group names, matched case-insensitively. Empty
-	// (the default) means no role member gets Google.
-	UnifiGoogleRoles []string
-	// GoogleProvisioning gates whether the reconcile loop touches Google
-	// Workspace accounts at all: creating one for a new member, suspending it on
-	// lapse, reactivating it on renewal, and resetting its password for a welcome
-	// retry. Off runs Doorman UniFi-only on purpose — new members get a row and a
-	// door user, nothing more. Env GOOGLE_PROVISIONING (on|off), default on.
-	// Google credentials are still required: the snapshot still reads the
-	// directory to report orphan accounts and drift.
-	GoogleProvisioning bool
-	// WelcomeEmail gates the welcome email (and its password-reset retry). Off
-	// means a newly provisioned member is never left welcome-pending, and no pass
-	// resets a password to retry one. Env WELCOME_EMAIL (on|off), default on.
-	// The email carries the member's Google username and temporary password, so
-	// it can only go out when GoogleProvisioning is also on; see
-	// WelcomeEmailLive.
-	WelcomeEmail bool
 
 	// UnifiConsoleURL is the operator-facing UniFi Access console to deep-link a
 	// member's door user into from the web dashboard (e.g.
@@ -72,7 +51,7 @@ type Config struct {
 	// Service
 	StateDBPath  string
 	PollInterval time.Duration
-	// Apply gates whether a reconcile pass mutates Google/UniFi. A pass is
+	// Apply gates whether a reconcile pass mutates UniFi. A pass is
 	// read-only by default (reads every system, refreshes the snapshot, records
 	// the plan, mutates nothing). Via Load, Apply is env RECONCILE_APPLY. Via
 	// LoadForServe (used by `serve`), Apply is derived from Mode instead — true
@@ -122,7 +101,7 @@ type Config struct {
 	DiscordChannelID string
 
 	// Sandbox is set by `doorman serve --sandbox` (a binary built with -tags
-	// sandbox): Wix, Google, UniFi, and Discord are fakes (internal/sandbox),
+	// sandbox): Wix, UniFi, and Discord are fakes (internal/sandbox),
 	// so the integration vars aren't required — and real credentials are
 	// refused, so a run can never be half real. Only set by LoadForServe.
 	Sandbox bool
@@ -160,15 +139,7 @@ func (c *Config) WaiversOn() bool {
 	return strings.TrimSpace(c.WaiverForeverAPIKey) != "" && strings.TrimSpace(c.WaiverForeverTemplateID) != ""
 }
 
-// WelcomeEmailLive reports whether welcome emails will actually be sent: the
-// email exists to deliver a Google login, so it needs Google provisioning too.
-// WELCOME_EMAIL=on with GOOGLE_PROVISIONING=off is a contradiction serve warns
-// about loudly at startup rather than refusing to start over.
-func (c *Config) WelcomeEmailLive() bool {
-	return c.WelcomeEmail && c.GoogleProvisioning
-}
-
-// HasIntegrationConfig reports whether every Wix/Google/UniFi setting needed to
+// HasIntegrationConfig reports whether every Wix/UniFi setting needed to
 // run the reconcile loop is present. `Load` requires it unconditionally; for
 // `doorman serve` it's a precondition for `check`/`sync` mode (see Mode), not
 // the thing that decides whether serve reconciles — Mode does.
@@ -177,7 +148,7 @@ func (c *Config) HasIntegrationConfig() bool {
 }
 
 // Load reads configuration from the environment, applies defaults, and validates
-// required fields — including the Wix/Google/UniFi integration vars, since every
+// required fields — including the Wix/UniFi integration vars, since every
 // command except `serve` needs them to build its clients. The returned error
 // aggregates every missing/invalid value so the operator sees all problems at once.
 func Load() (*Config, error) {
@@ -190,7 +161,7 @@ func Load() (*Config, error) {
 }
 
 // Mode is doorman serve's run mode: what it's allowed to do with whatever
-// Wix/Google/UniFi credentials are (or aren't) configured.
+// Wix/UniFi credentials are (or aren't) configured.
 type Mode string
 
 const (
@@ -204,7 +175,7 @@ const (
 	// asymmetry, not something this mode gates.
 	ModeCheck Mode = "check"
 	// ModeSync requires credentials and runs the periodic loop fully applying
-	// (mutates Google/UniFi to converge them with Wix).
+	// (mutates UniFi to converge it with Wix).
 	ModeSync Mode = "sync"
 )
 
@@ -215,7 +186,7 @@ type ServeFlags struct {
 	// Mode is the --mode flag's value, or "" if not passed.
 	Mode string
 	// Sandbox is the --sandbox flag (only registered in a -tags sandbox
-	// build): run against fake Wix/Google/UniFi/Discord.
+	// build): run against fake Wix/UniFi/Discord.
 	Sandbox bool
 }
 
@@ -223,12 +194,12 @@ type ServeFlags struct {
 // real credential. Sandbox mode refuses to start with any of them set, so a
 // sandbox run can never be half real, half fake.
 var sandboxRefusedVars = []string{
-	"WIX_API_KEY", "GOOGLE_SA_JSON_PATH", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "DISCORD_BOT_TOKEN",
+	"WIX_API_KEY", "UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "DISCORD_BOT_TOKEN",
 	"WAIVERFOREVER_API_KEY",
 }
 
 // LoadForServe reads configuration for `doorman serve`. Unlike Load, the
-// Wix/Google/UniFi integration vars are only required for `check`/`sync` mode —
+// Wix/UniFi integration vars are only required for `check`/`sync` mode —
 // `viewer` mode ignores them entirely, even if set. WEB_ADDR and WEB_PASSWORD
 // are always required, since serve with no address or no password would either
 // do nothing or expose member data unauthenticated.
@@ -269,7 +240,7 @@ func LoadForServe(flags ServeFlags) (*Config, error) {
 // resolveMode determines doorman serve's run mode from an explicit --mode flag
 // or RECONCILE_MODE env var (flag wins if both are set), defaulting to
 // ModeViewer, unconditionally, if neither is set — regardless of whether
-// Wix/Google/UniFi credentials are configured. --apply/RECONCILE_APPLY do not
+// Wix/UniFi credentials are configured. --apply/RECONCILE_APPLY do not
 // apply to serve at all; the only way into check/sync is an explicit mode.
 // check/sync are validated against HasIntegrationConfig: missing credentials
 // under those modes is a startup error, not a silent downgrade to viewer.
@@ -303,7 +274,7 @@ func resolveMode(c *Config, flags ServeFlags) (Mode, []string) {
 	if mode != ModeViewer && !flags.Sandbox {
 		if iv := integrationVars(c); len(iv.unset) > 0 {
 			return mode, []string{fmt.Sprintf(
-				"mode=%s requires Wix/Google/UniFi credentials (missing %s)",
+				"mode=%s requires Wix/UniFi credentials (missing %s)",
 				mode, strings.Join(iv.unset, ", "))}
 		}
 	}
@@ -324,9 +295,7 @@ func loadRaw() (*Config, []string) {
 	c := &Config{
 		WixAPIKey:               os.Getenv("WIX_API_KEY"),
 		WixSiteID:               os.Getenv("WIX_SITE_ID"),
-		GoogleSAJSONPath:        os.Getenv("GOOGLE_SA_JSON_PATH"),
-		GoogleImpersonate:       os.Getenv("GOOGLE_IMPERSONATE"),
-		WorkspaceDomain:         os.Getenv("WORKSPACE_DOMAIN"),
+		OrgEmailDomain:          strings.TrimSpace(os.Getenv("ORG_EMAIL_DOMAIN")),
 		UnifiBaseURL:            os.Getenv("UNIFI_BASE_URL"),
 		UnifiBearerToken:        os.Getenv("UNIFI_BEARER_TOKEN"),
 		UnifiBaseAccessPolicyID: os.Getenv("UNIFI_BASE_ACCESS_POLICY_ID"),
@@ -359,12 +328,6 @@ func loadRaw() (*Config, []string) {
 		}
 	}
 
-	for _, r := range strings.Split(os.Getenv("UNIFI_GOOGLE_ROLES"), ",") {
-		if r = strings.TrimSpace(r); r != "" {
-			c.UnifiGoogleRoles = append(c.UnifiGoogleRoles, r)
-		}
-	}
-
 	var problems []string
 
 	interval, err := parseDurationOr("POLL_INTERVAL", 10*time.Minute)
@@ -385,12 +348,6 @@ func loadRaw() (*Config, []string) {
 	var tlsProblems []string
 	c.UnifiTLS, tlsProblems = unifi.TLSOptionsFromEnv()
 	problems = append(problems, tlsProblems...)
-	if c.GoogleProvisioning, err = parseSwitchOr("GOOGLE_PROVISIONING", true); err != nil {
-		problems = append(problems, err.Error())
-	}
-	if c.WelcomeEmail, err = parseSwitchOr("WELCOME_EMAIL", true); err != nil {
-		problems = append(problems, err.Error())
-	}
 	if c.WaiverPINSync, err = parseSwitchOr("WAIVER_PIN_SYNC", false); err != nil {
 		problems = append(problems, err.Error())
 	}
@@ -416,7 +373,7 @@ func loadRaw() (*Config, []string) {
 	return c, problems
 }
 
-// integrationVarState reports which of the required Wix/Google/UniFi env vars
+// integrationVarState reports which of the required Wix/UniFi env vars
 // are unset, and the full list of their names.
 type integrationVarState struct {
 	all   []string
@@ -427,9 +384,6 @@ func integrationVars(c *Config) integrationVarState {
 	named := []struct{ name, val string }{
 		{"WIX_API_KEY", c.WixAPIKey},
 		{"WIX_SITE_ID", c.WixSiteID},
-		{"GOOGLE_SA_JSON_PATH", c.GoogleSAJSONPath},
-		{"GOOGLE_IMPERSONATE", c.GoogleImpersonate},
-		{"WORKSPACE_DOMAIN", c.WorkspaceDomain},
 		{"UNIFI_BASE_URL", c.UnifiBaseURL},
 		{"UNIFI_BEARER_TOKEN", c.UnifiBearerToken},
 		{"UNIFI_BASE_ACCESS_POLICY_ID", c.UnifiBaseAccessPolicyID},

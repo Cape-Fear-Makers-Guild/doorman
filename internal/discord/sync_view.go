@@ -24,9 +24,9 @@ func passName(apply bool) string {
 }
 
 func startedEmbed(apply bool) *discordgo.MessageEmbed {
-	desc := "Running a read-only check. Nothing in Google or UniFi will change. I'll update this message when it's done."
+	desc := "Running a read-only check. Nothing in UniFi will change. I'll update this message when it's done."
 	if apply {
-		desc = "Running a full sync pass. It will apply changes to Google and UniFi. I'll update this message when it's done."
+		desc = "Running a full sync pass. It will apply changes to UniFi. I'll update this message when it's done."
 	}
 	return &discordgo.MessageEmbed{Title: passName(apply) + " started", Color: accentColor, Description: desc}
 }
@@ -108,7 +108,6 @@ func outcomeCounts(apply bool, s reconcile.Summary) string {
 		{s.Provisioned, "provisioned", "provision"},
 		{s.Reactivated, "reactivated", "reactivate"},
 		{s.Suspended, "suspended", "suspend"},
-		{s.WelcomeSent, "welcomed", "welcome"},
 	}
 	var parts []string
 	for _, c := range counts {

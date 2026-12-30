@@ -51,7 +51,7 @@ type Snapshot struct {
 
 	// Members is every row in the store; ActiveMembers is those with status
 	// active. Problems counts flagged problems across all members, and Unmatched
-	// counts orphan Wix/Google/UniFi records with no member row.
+	// counts orphan Wix/UniFi records with no member row.
 	Members       int
 	ActiveMembers int
 	Problems      int
@@ -89,8 +89,8 @@ type ReporterConfig struct {
 }
 
 // StoreReporter builds a Snapshot from the local state store — the same cached
-// cross-system data the web dashboard's overview page reads. It never calls Wix,
-// Google, or UniFi.
+// cross-system data the web dashboard's overview page reads. It never calls Wix
+// or UniFi.
 type StoreReporter struct {
 	store Store
 	cfg   ReporterConfig

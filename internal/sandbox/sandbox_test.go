@@ -41,8 +41,8 @@ func newHarness(t *testing.T, sc *Scenario) *harness {
 	}
 	set := w.Settings
 	opt := reconcile.Options{
-		WorkspaceDomain: set.WorkspaceDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
-		WorkspaceAdminEmail: set.GoogleImpersonate, GoogleRoles: set.GoogleRoles, Now: w.Clock.Now,
+		OrgEmailDomain: set.OrgEmailDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
+		Now: w.Clock.Now,
 	}
 	if set.WaiverPINSync != nil {
 		opt.WaiverPINSync = *set.WaiverPINSync
@@ -50,7 +50,7 @@ func newHarness(t *testing.T, sc *Scenario) *harness {
 	if set.MaxProvisionPerPass != nil {
 		opt.MaxProvisionPerPass = *set.MaxProvisionPerPass
 	}
-	eng := reconcile.New(w.Wix, w.Google, w.Mail, w.Door, st, quiet(), opt)
+	eng := reconcile.New(w.Wix, w.Door, st, quiet(), opt)
 	if w.WaiversOn() {
 		eng.SetWaivers(w.Waivers)
 	}
@@ -152,7 +152,7 @@ func TestDefaultScenario_PlanAndProblems(t *testing.T) {
 		"Alice Nguyen":   "wix_ending_soon",
 		"Dave Santos":    "no_access_method",
 		"Erin Johanssen": "org_domain_email",
-		"Haruto Kim":     "google_suspended_drift",
+		"Haruto Kim":     "unifi_inactive_drift",
 		"Iris Yamamoto":  "unentitled_still_active",
 	} {
 		found := false
@@ -173,7 +173,6 @@ func TestDefaultScenario_PlanAndProblems(t *testing.T) {
 		"wix/entitled_not_provisioned/Mateo Alvarez",
 		"wix/wix_canceled_unlinked/Uma Patel",
 		"unifi/orphan_active_door/Quinn Doyle",
-		"google/orphan_account/Ruth Byrne",
 	} {
 		if !got[want] {
 			t.Errorf("unmatched lacks %s: %v", want, got)
@@ -182,15 +181,12 @@ func TestDefaultScenario_PlanAndProblems(t *testing.T) {
 }
 
 // A sync pass on the default world converges it: the next check plans
-// nothing left to do but what needs a person (the Links candidate, Sam Lee).
+// nothing left to do.
 func TestDefaultScenario_SyncConverges(t *testing.T) {
 	h := newHarness(t, load(t, "default"))
 	sum, _ := h.pass(t, true)
 	if sum.Errors != 0 {
 		t.Fatalf("sync errors: %v", sum.ErrorMessages)
-	}
-	if len(h.w.Mail.Outbox) == 0 {
-		t.Error("no welcome email captured for the new sign-up")
 	}
 	_, plan := h.pass(t, false)
 	for _, p := range plan {
@@ -205,8 +201,8 @@ func TestFirstDeployScenario_GuardWithholds(t *testing.T) {
 	if sum.Provisioned != 0 || sum.WithheldCreations == 0 {
 		t.Errorf("provisioned=%d withheld=%d, want everything withheld", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(h.w.Google.Created)+len(h.w.Door.Created) != 0 {
-		t.Errorf("created accounts on an empty database: google=%v door=%v", h.w.Google.Created, h.w.Door.Created)
+	if len(h.w.Door.Created) != 0 {
+		t.Errorf("created accounts on an empty database: door=%v", h.w.Door.Created)
 	}
 }
 
@@ -247,11 +243,8 @@ func TestControls(t *testing.T) {
 		t.Fatalf("sign-up not provisioned: %+v", sum)
 	}
 	v := h.w.SandboxView(ctx)
-	if len(v.Welcome) != 1 || v.Welcome[0].TempPassword == "" {
-		t.Errorf("welcome outbox = %+v", v.Welcome)
-	}
-	if len(v.Google) != 1 || len(v.Door) != 1 {
-		t.Fatalf("google=%v door=%v, want the new member in both", v.Google, v.Door)
+	if len(v.Door) != 1 {
+		t.Fatalf("door=%v, want the new member", v.Door)
 	}
 
 	act("wix-order", "order", v.Orders[0].ID, "status", "ENDED", "ends_in_days", "-1")
@@ -263,19 +256,14 @@ func TestControls(t *testing.T) {
 	act("door-status", "id", door.ID, "status", "DEACTIVATED")
 	act("group-toggle", "user", door.ID, "group", v.Groups[0].ID)
 	act("group-toggle", "user", door.ID, "group", v.Groups[0].ID)
-	act("google-suspend", "email", v.Google[0].Email, "suspended", "true")
-	act("google-add", "email", "someone@sandbox.example")
 	act("door-add", "first", "Orphan", "group", v.Groups[0].ID)
 	v = h.w.SandboxView(ctx)
-	if len(v.Google) != 2 || !v.Google[1].Suspended && !v.Google[0].Suspended {
-		t.Errorf("google = %+v", v.Google)
-	}
 	if len(v.Door) != 2 || v.Groups[0].Members != 1 {
 		t.Errorf("door = %+v groups = %+v", v.Door, v.Groups)
 	}
 
 	act("reset")
-	if v := h.w.SandboxView(ctx); len(v.Orders)+len(v.Google)+len(v.Door)+len(v.Calls)+len(v.Welcome) != 0 {
+	if v := h.w.SandboxView(ctx); len(v.Orders)+len(v.Door)+len(v.Calls) != 0 {
 		t.Errorf("reset left %+v", v)
 	}
 }
@@ -283,7 +271,7 @@ func TestControls(t *testing.T) {
 func seedRow(t *testing.T, st store.Store) {
 	t.Helper()
 	if err := st.Upsert(context.Background(), &domain.Member{FirstName: "Seed", LastName: "Row",
-		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended, WelcomeSent: true}); err != nil {
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -301,15 +289,6 @@ func TestFaults(t *testing.T) {
 	}
 	_ = h.w.SetFault("wix", "ok")
 
-	if err := h.w.SetFault("google", "conflict"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.w.Google.CreateUser(ctx, "A", "B", "ab@sandbox.example", "pw", ""); err == nil || !strings.Contains(err.Error(), "409") {
-		t.Errorf("create under conflict = %v, want a 409", err)
-	}
-	if _, err := h.w.Google.ListUsers(ctx); err != nil {
-		t.Errorf("conflict mode failed a listing: %v", err)
-	}
 	if err := h.w.SetFault("unifi", "bogus"); err == nil {
 		t.Error("unknown mode accepted")
 	}
@@ -338,17 +317,14 @@ func TestMirror_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sc.Settings.WorkspaceDomain != DefaultDomain {
-		t.Errorf("mirrored domain = %q, want the members' own %q", sc.Settings.WorkspaceDomain, DefaultDomain)
-	}
 	w2, err := New(MirrorScenario, sc, quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
 	set := w2.Settings
-	eng := reconcile.New(w2.Wix, w2.Google, w2.Mail, w2.Door, h.st, quiet(), reconcile.Options{
-		WorkspaceDomain: set.WorkspaceDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
-		WorkspaceAdminEmail: set.GoogleImpersonate, GoogleRoles: []string{"Intern"}, Now: w2.Clock.Now,
+	eng := reconcile.New(w2.Wix, w2.Door, h.st, quiet(), reconcile.Options{
+		OrgEmailDomain: set.OrgEmailDomain, BaseAccessPolicyID: set.BaseAccessPolicyID,
+		Now: w2.Clock.Now,
 	})
 	h2 := &harness{w: w2, st: h.st, eng: eng}
 	_, plan := h2.pass(t, false)
@@ -412,12 +388,6 @@ func TestClock(t *testing.T) {
 	c.Reset()
 	if d := c.Now().Sub(start); d > time.Minute {
 		t.Errorf("reset: %v", d)
-	}
-}
-
-func TestDefaultGoogleEmail(t *testing.T) {
-	if got := defaultGoogleEmail("Mary-Jo", "O'Neil", "x.org"); got != "moneil@x.org" {
-		t.Errorf("got %q", got)
 	}
 }
 

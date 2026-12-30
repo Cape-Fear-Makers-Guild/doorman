@@ -15,7 +15,7 @@ import (
 )
 
 // Mirror builds a scenario whose fake world matches a database: each member
-// row's Wix order, Google account, and door user as the latest snapshot saw
+// row's Wix order and door user as the latest snapshot saw
 // them, plus the snapshot's unmatched records (orphan accounts, unlinked Wix
 // members). Run against a copy of a production backup, the first sync pass
 // should plan (roughly) nothing, and every control on /sandbox then plays out
@@ -40,9 +40,6 @@ func Mirror(ctx context.Context, st store.Store, set Settings) (*Scenario, error
 		return nil, fmt.Errorf("mirror: list unmatched: %w", err)
 	}
 
-	if set.WorkspaceDomain == "" {
-		set.WorkspaceDomain = commonDomain(members)
-	}
 	set = set.withDefaults()
 	base := set.BaseAccessPolicyID
 
@@ -85,19 +82,6 @@ func Mirror(ctx context.Context, st store.Store, set Settings) (*Scenario, error
 			sc.Wix.Orders = append(sc.Wix.Orders, o)
 		}
 
-		if m.GoogleEmail != "" && (!hasStatus || s.GoogleExists) {
-			suspended := !active
-			if hasStatus {
-				suspended = s.GoogleSuspended
-			}
-			id := m.GoogleUserID
-			if id == "" {
-				id = "gid-" + m.GoogleEmail
-			}
-			sc.Google.Users = append(sc.Google.Users, GoogleUser{ID: id, Email: m.GoogleEmail, First: m.FirstName,
-				Last: m.LastName, RecoveryEmail: m.PersonalEmail, Suspended: suspended})
-		}
-
 		if m.UnifiUserID != "" && (!hasStatus || s.UnifiExists) {
 			u := UnifiUser{ID: m.UnifiUserID, First: m.FirstName, Last: m.LastName, Email: m.PersonalEmail,
 				Status: unifi.StatusActive, Policies: []string{base}, Access: "pin"}
@@ -135,9 +119,6 @@ func Mirror(ctx context.Context, st store.Store, set Settings) (*Scenario, error
 				status = string(domain.StatusCanceled)
 			}
 			sc.Wix.Orders = append(sc.Wix.Orders, WixOrder{ID: "order-" + e.ExternalID, Buyer: e.ExternalID, Plan: "Maker Membership", Status: status})
-		case "google":
-			sc.Google.Users = append(sc.Google.Users, GoogleUser{ID: e.ExternalID, Email: e.Email, First: e.FirstName,
-				Last: e.LastName, Suspended: e.Problem == "orphan_account_suspended"})
 		case "unifi":
 			status := unifi.StatusActive
 			if e.Problem == "orphan_inactive_door" {
@@ -159,22 +140,4 @@ func Mirror(ctx context.Context, st store.Store, set Settings) (*Scenario, error
 		sc.Unifi.Groups = append(sc.Unifi.Groups, Group{Name: g, Role: true})
 	}
 	return sc, nil
-}
-
-// commonDomain is the most common Google email domain among members, so the
-// mirror's generated addresses look like the database's own.
-func commonDomain(members []*domain.Member) string {
-	counts := map[string]int{}
-	best, bestN := "", 0
-	for _, m := range members {
-		_, d, ok := strings.Cut(m.GoogleEmail, "@")
-		if !ok {
-			continue
-		}
-		counts[d]++
-		if counts[d] > bestN || counts[d] == bestN && d < best {
-			best, bestN = d, counts[d]
-		}
-	}
-	return best
 }

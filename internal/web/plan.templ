@@ -44,14 +44,14 @@ templ PlanPanel(pv planView) {
 						hx-post="/plan/reconcile"
 						hx-target="#plan-panel"
 						hx-swap="outerHTML"
-						hx-confirm="This creates/suspends real Google and UniFi accounts. Continue?"
+						hx-confirm="This creates/deactivates real UniFi door accounts. Continue?"
 					>Run full sync</button>
 				}
 			</div>
 			if !pv.ApplyEnabled {
 				<p class="muted">
 					This process is running in check mode: the periodic loop only refreshes
-					the snapshot and plan, it never mutates Google/UniFi on its own. "Run full
+					the snapshot and plan, it never mutates UniFi on its own. "Run full
 					sync" above still does — it's a manual, one-off apply regardless of mode.
 				</p>
 			}
@@ -87,7 +87,7 @@ templ PlanPanel(pv planView) {
 		<h2>Recent passes</h2>
 		<table class="sortable">
 			<thead>
-				<tr><th>Started</th><th>Mode</th><th>Entitled</th><th title="Entitled only by a UniFi role (interns, mentors, …), with no Wix order or sponsor">Role only</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Welcome</th><th>Errors</th></tr>
+				<tr><th>Started</th><th>Mode</th><th>Entitled</th><th title="Entitled only by a UniFi role (interns, mentors, …), with no Wix order or sponsor">Role only</th><th>Provision</th><th>Reactivate</th><th>Suspend</th><th>Errors</th></tr>
 			</thead>
 			<tbody>
 				for _, run := range pv.Recent {
@@ -99,7 +99,6 @@ templ PlanPanel(pv planView) {
 					<td>{ strconv.Itoa(run.Provisioned) }</td>
 					<td>{ strconv.Itoa(run.Reactivated) }</td>
 					<td>{ strconv.Itoa(run.Suspended) }</td>
-					<td>{ strconv.Itoa(run.WelcomeSent) }</td>
 					<td>
 						if run.Errors > 0 {
 							@badge("bad", strconv.Itoa(run.Errors))
@@ -110,7 +109,7 @@ templ PlanPanel(pv planView) {
 				</tr>
 			}
 			if len(pv.Recent) == 0 {
-				<tr><td colspan="9" class="empty">none yet</td></tr>
+				<tr><td colspan="8" class="empty">none yet</td></tr>
 			}
 			</tbody>
 		</table>
@@ -219,10 +218,10 @@ templ runErrors(messages []string) {
 // planActionGroups renders planned actions grouped by type, or an empty note.
 // For an applied pass, a Result column shows what the pass did with each
 // action, and the error when it failed.
-// The deprovision group additionally shows each member's current Google/UniFi
-// badges, so it's obvious at a glance whether "suspend" is a real external
+// The deprovision group additionally shows each member's current UniFi
+// badge, so it's obvious at a glance whether "suspend" is a real external
 // change or just catching up doorman's own record on someone already
-// deactivated everywhere else.
+// deactivated in UniFi.
 templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberStatus) {
 	if len(groups) == 0 {
 		<p class="empty">No pending actions — everything is converged.</p>
@@ -234,7 +233,7 @@ templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberSt
 					<tr>
 						<th>Member</th><th>Email</th><th>Reason</th>
 						if g.Type == domain.ActionDeprovision {
-							<th>Google</th><th>UniFi</th>
+							<th>UniFi</th>
 						}
 						if g.HasOutcome {
 							<th>Result</th>
@@ -254,7 +253,6 @@ templ planActionGroups(groups []actionGroup, statuses map[string]domain.MemberSt
 							<td>{ a.Email }</td>
 							<td class="muted">{ a.Reason }</td>
 							if g.Type == domain.ActionDeprovision {
-								<td>@badge(googleBadge(statusView(statuses, a.MemberID)))</td>
 								<td>@badge(unifiBadge(statusView(statuses, a.MemberID)))</td>
 							}
 							if g.HasOutcome {

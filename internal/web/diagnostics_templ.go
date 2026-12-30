@@ -13,7 +13,7 @@ import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
 // DiagnosticsPage shows the read-only connectivity probes formerly behind
-// `doorman doctor` — Wix, Google Directory, and UniFi Access — run on demand.
+// `doorman doctor` — Wix and UniFi Access — run on demand.
 func (s *Server) DiagnosticsPage(dv diagnosticsView) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
@@ -47,7 +47,7 @@ func (s *Server) DiagnosticsPage(dv diagnosticsView) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Diagnostics</h1><p class=\"muted\">Read-only connectivity probes against Wix, Google Directory, and UniFi Access, plus a check that the configured UniFi base access policy exists — useful for confirming credentials and network access are working without waiting for a full sync pass.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<h1>Diagnostics</h1><p class=\"muted\">Read-only connectivity probes against Wix and UniFi Access, plus a check that the configured UniFi base access policy exists — useful for confirming credentials and network access are working without waiting on a full sync pass.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

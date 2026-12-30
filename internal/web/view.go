@@ -6,6 +6,7 @@ package web
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -73,16 +74,12 @@ var problemLabelText = map[string]string{
 	"no_name":                  "No name (UniFi)",
 	"missing_unifi_account":    "Missing UniFi account",
 	"stale_unifi_id":           "Stale UniFi id (not on controller)",
-	"missing_google_account":   "Missing Google account",
-	"google_suspended_drift":   "Google suspended (member active)",
 	"unifi_inactive_drift":     "UniFi deactivated (member active)",
 	"unentitled_still_active":  "Unentitled but still active",
 	"wix_ending_soon":          "Wix plan ending soon",
 	"entitled_not_provisioned": "Entitled, not yet provisioned",
-	"orphan_account":           "Orphan Google account",
 	"orphan_active_door":       "Orphan active door user",
 	"orphan_inactive_door":     "Orphan deactivated door user",
-	"orphan_account_suspended": "Orphan suspended Google account",
 	"wix_canceled_unlinked":    "Canceled Wix member, not linked",
 	"sponsor_missing":          "Family sponsor missing or no longer Wix-managed",
 	"missing_waiver":           "No signed waiver",
@@ -104,7 +101,7 @@ type memberFormView struct {
 	Editing                    bool // false = create (/members/new), true = edit (/members/{id}/edit)
 	ID                         string
 	First, Last, PersonalEmail string
-	WithGoogle, WithUnifi      bool // create-only toggles; ignored when Editing
+	WithUnifi                  bool // create-only toggle; ignored when Editing
 	Error                      string
 }
 
@@ -124,7 +121,7 @@ type dependentFormView struct {
 	// possibly-missing warning.
 	SponsorKnownUnentitled     bool
 	First, Last, PersonalEmail string
-	WithGoogle, WithUnifi      bool
+	WithUnifi                  bool
 	Error                      string
 }
 
@@ -135,10 +132,10 @@ type dependentFormView struct {
 func dependentFormConfirm(fv dependentFormView) string {
 	name := fv.First + " " + fv.Last
 	if fv.SponsorKnownUnentitled {
-		return fmt.Sprintf("Add %s as %s's dependent? %s is not currently entitled, so %s's Google/UniFi "+
+		return fmt.Sprintf("Add %s as %s's dependent? %s is not currently entitled, so %s's UniFi door "+
 			"access will start suspended. Continue?", name, fv.SponsorName, fv.SponsorName, name)
 	}
-	return fmt.Sprintf("Add %s as %s's dependent? This provisions their Google/UniFi access now.", name, fv.SponsorName)
+	return fmt.Sprintf("Add %s as %s's dependent? This provisions their UniFi door access now.", name, fv.SponsorName)
 }
 
 // linkExistingCandidate is one selectable option in the "link existing
@@ -173,7 +170,7 @@ func linkExistingConfirm(fv linkExistingFormView) string {
 			break
 		}
 	}
-	return fmt.Sprintf("Link %s as %s's family dependent? Their Google/UniFi access will be entitled by %s's "+
+	return fmt.Sprintf("Link %s as %s's family dependent? Their UniFi door access will be entitled by %s's "+
 		"membership whenever their own Wix subscription isn't active. This only updates doorman's own records.",
 		name, fv.SponsorName, fv.SponsorName)
 }
@@ -252,17 +249,17 @@ type linkFailure struct {
 
 // linkSide is one system's entry in a proposal row, flattened for rendering.
 type linkSide struct {
-	System string // "Wix" | "Google" | "UniFi" | "Sponsor"
+	System string // "Wix" | "UniFi" | "Sponsor"
 	Label  string
 	Email  string
 	Detail string
 	Found  bool // false renders a "nothing to link" placeholder
 	// BadgeText, when non-empty, flags the account's own current status —
-	// canceled/suspended/deactivated — as opposed to the link-confirm area's
+	// canceled/deactivated — as opposed to the link-confirm area's
 	// badges, which describe what confirming the link is about to do.
 	BadgeClass, BadgeText string
 	// Href, when non-empty, makes Label a link to /members/{id} — set only for
-	// the family tier's Sponsor side, which (unlike the Wix/Google/UniFi
+	// the family tier's Sponsor side, which (unlike the Wix/UniFi
 	// sides) names a real doorman member row. Empty renders Label as plain
 	// text, as every other side does.
 	Href string
@@ -274,26 +271,17 @@ func sideStatusBadge(e domain.UnmatchedEntry) (class, text string) {
 	switch e.Problem {
 	case "wix_canceled_unlinked":
 		return "warn", "canceled"
-	case "orphan_account_suspended":
-		return "warn", "suspended"
 	case "orphan_inactive_door":
 		return "warn", "deactivated"
 	}
 	return "", ""
 }
 
-// linkSides flattens a candidate into the fixed Wix/Google/UniFi column order.
+// linkSides flattens a candidate into the fixed Wix/UniFi column order.
 func linkSides(c link.Candidate) []linkSide {
 	wix := linkSide{System: "Wix", Label: c.Wix.Label, Email: c.Wix.Email, Detail: c.Wix.Detail, Found: true}
 	wix.BadgeClass, wix.BadgeText = sideStatusBadge(c.Wix)
 	sides := []linkSide{wix}
-	if c.Google != nil {
-		g := linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true}
-		g.BadgeClass, g.BadgeText = sideStatusBadge(*c.Google)
-		sides = append(sides, g)
-	} else {
-		sides = append(sides, linkSide{System: "Google"})
-	}
 	if c.Unifi != nil {
 		u := linkSide{System: "UniFi", Label: c.Unifi.Label, Email: c.Unifi.Email, Found: true}
 		if c.EmailFix != nil {
@@ -307,19 +295,12 @@ func linkSides(c link.Candidate) []linkSide {
 	return sides
 }
 
-// familySides flattens a family candidate into the fixed Sponsor/Google/UniFi
+// familySides flattens a family candidate into the fixed Sponsor/UniFi
 // column order, mirroring linkSides — the sponsor takes the anchor column Wix
 // occupies for the other two tiers, since a family candidate isn't anchored on
 // a Wix orphan at all.
 func familySides(c link.FamilyCandidate) []linkSide {
 	sides := []linkSide{{System: "Sponsor", Label: c.SponsorName, Found: true, Href: "/members/" + c.SponsorID}}
-	if c.Google != nil {
-		g := linkSide{System: "Google", Label: c.Google.Label, Email: c.Google.Email, Found: true}
-		g.BadgeClass, g.BadgeText = sideStatusBadge(*c.Google)
-		sides = append(sides, g)
-	} else {
-		sides = append(sides, linkSide{System: "Google"})
-	}
 	if c.Unifi != nil {
 		u := linkSide{System: "UniFi", Label: c.Unifi.Label, Email: c.Unifi.Email, Found: true}
 		u.BadgeClass, u.BadgeText = sideStatusBadge(*c.Unifi)
@@ -342,7 +323,7 @@ func familySelectableCount(candidates []link.FamilyCandidate, lv linksView) int 
 
 // familyConfirm is the hx-confirm text for a family-match proposal.
 func familyConfirm(c link.FamilyCandidate) string {
-	return fmt.Sprintf("Link these accounts as %s's dependent? Their Google/UniFi access will follow %s's "+
+	return fmt.Sprintf("Link this account as %s's dependent? Their UniFi door access will follow %s's "+
 		"membership from now on. This only updates doorman's own records.", c.SponsorName, c.SponsorName)
 }
 
@@ -367,13 +348,13 @@ func linkSelectableCount(candidates []link.Candidate, lv linksView) int {
 func linkConfirm(c link.Candidate) string {
 	if c.Wix.Problem == "wix_canceled_unlinked" {
 		return fmt.Sprintf("This Wix subscription is canceled. Linking will cause the next sync pass to "+
-			"suspend %s's Google account and remove UniFi door access. Continue?", c.Wix.Label)
+			"deactivate %s's UniFi door access. Continue?", c.Wix.Label)
 	}
 	if c.EmailFix != nil {
-		return fmt.Sprintf("This changes the UniFi user's email from %s to %s, then links these accounts to %s. Continue?",
+		return fmt.Sprintf("This changes the UniFi user's email from %s to %s, then links this account to %s. Continue?",
 			c.EmailFix.Current, c.EmailFix.Wanted, c.Wix.Label)
 	}
-	return fmt.Sprintf("Link these accounts to %s? This only updates doorman's own records.", c.Wix.Label)
+	return fmt.Sprintf("Link this account to %s? This only updates doorman's own records.", c.Wix.Label)
 }
 
 // deprovisionConfirm, reactivateConfirm, and deleteConfirm are the hx-confirm
@@ -383,21 +364,17 @@ func linkConfirm(c link.Candidate) string {
 // (remove the row, don't touch access) — see reconcile.DeprovisionManual/
 // ReactivateManual/DeleteManual.
 func deprovisionConfirm(name string) string {
-	return fmt.Sprintf("Suspend %s's Google account and remove UniFi door access? "+
+	return fmt.Sprintf("Remove %s's UniFi door access? "+
 		"They will stay in the member list as suspended — this does not delete their record.", name)
 }
 
 func reactivateConfirm(name string) string {
-	return fmt.Sprintf("Restore %s's Google account and UniFi door access?", name)
+	return fmt.Sprintf("Restore %s's UniFi door access?", name)
 }
 
 func deleteConfirm(name string) string {
-	return fmt.Sprintf("Permanently delete %s from doorman's database? This does NOT suspend or remove "+
-		"their Google account or UniFi door access — deprovision them first if you want those removed too.", name)
-}
-
-func resendWelcomeConfirm(name string) string {
-	return fmt.Sprintf("Reset %s's Google password and re-send the welcome email to their personal address?", name)
+	return fmt.Sprintf("Permanently delete %s from doorman's database? This does NOT remove "+
+		"their UniFi door access — deprovision them first if you want that removed too.", name)
 }
 
 // planActionOrder fixes the display order and heading for each action type.
@@ -412,11 +389,7 @@ var planActionOrder = []struct{ typ, label string }{
 	{domain.ActionFixUnifiPolicy, "Assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "Update name from Wix"},
 	{domain.ActionSetPIN, "Set door PIN from waiver"},
-	{domain.ActionCreateGoogle, "Create Google account (role)"},
-	{domain.ActionRestoreGoogle, "Reactivate Google account (role)"},
-	{domain.ActionSuspendGoogle, "Suspend Google account, keep door access (role)"},
 	{domain.ActionDeprovision, "Suspend (no longer entitled)"},
-	{domain.ActionResendWelcome, "Resend welcome email"},
 }
 
 type actionGroup struct {
@@ -429,7 +402,9 @@ type actionGroup struct {
 }
 
 // groupActions buckets planned actions by type into the fixed display order,
-// omitting empty groups.
+// omitting empty groups. Any unrecognized historical action types (e.g. from
+// older runs before Google Workspace was removed) are appended in sorted order
+// so past runs still display every recorded row.
 func groupActions(actions []domain.PlannedAction) []actionGroup {
 	byType := make(map[string][]domain.PlannedAction)
 	outcome := make(map[string]bool)
@@ -439,11 +414,23 @@ func groupActions(actions []domain.PlannedAction) []actionGroup {
 			outcome[a.Type] = true
 		}
 	}
-	out := make([]actionGroup, 0, len(planActionOrder))
+	seen := make(map[string]bool, len(planActionOrder))
+	out := make([]actionGroup, 0, len(byType))
 	for _, g := range planActionOrder {
+		seen[g.typ] = true
 		if len(byType[g.typ]) > 0 {
 			out = append(out, actionGroup{Type: g.typ, Label: g.label, Actions: byType[g.typ], HasOutcome: outcome[g.typ]})
 		}
+	}
+	var extra []string
+	for typ := range byType {
+		if !seen[typ] {
+			extra = append(extra, typ)
+		}
+	}
+	sort.Strings(extra)
+	for _, typ := range extra {
+		out = append(out, actionGroup{Type: typ, Label: typ, Actions: byType[typ], HasOutcome: outcome[typ]})
 	}
 	return out
 }
@@ -578,7 +565,7 @@ func planCell(v memberView) string {
 	}
 }
 
-// wixBadge, googleBadge, and unifiBadge return the (class, text) pair for the
+// wixBadge and unifiBadge return the (class, text) pair for the
 // badge templ component. Keeping the decision logic as plain Go — rather than
 // building markup here — keeps it unit-testable independent of rendering.
 func wixBadge(v memberView) (class, text string) {
@@ -627,24 +614,9 @@ func wixBadge(v memberView) (class, text string) {
 	return "ok", "active"
 }
 
-// displayEmail is the dashboard's Email column: the Wix personal email, since
-// that's the address a human actually recognizes, falling back to the
-// generated Google email only when there's no personal email on file.
+// displayEmail is the dashboard's Email column: the member's personal email.
 func displayEmail(m *domain.Member) string {
-	if m.PersonalEmail != "" {
-		return m.PersonalEmail
-	}
-	return m.GoogleEmail
-}
-
-func googleBadge(v memberView) (class, text string) {
-	if !v.HasStatus || !v.Status.GoogleExists {
-		return "muted", "none"
-	}
-	if v.Status.GoogleSuspended {
-		return "bad", "suspended"
-	}
-	return "ok", "active"
+	return m.PersonalEmail
 }
 
 func unifiBadge(v memberView) (class, text string) {
@@ -700,14 +672,14 @@ func anyWaiverState(views []memberView) bool {
 // colspan.
 func memberColumns(showWaivers bool) string {
 	if showWaivers {
-		return "8"
+		return "7"
 	}
-	return "7"
+	return "6"
 }
 
 // dependentStatusBadge returns the (class, text) pill for a family
 // dependent's own Status on the sponsor's Dependents list (member.templ).
-// Unlike wixBadge/googleBadge/unifiBadge this reads the plain Member.Status
+// Unlike wixBadge/unifiBadge this reads the plain Member.Status
 // field directly — a dependent has no cross-system snapshot of its own to
 // weigh, since its entitlement rides on the sponsor's.
 // The Problems page reuses it for the stale_unifi_id group's Status column,
@@ -764,14 +736,14 @@ func auditViews(entries []domain.AuditEntry, memberIDs map[string]bool) []auditV
 }
 
 // memberAuditIDs lists the audit_log target ids that mean m: its own id, and
-// the Wix, Google and UniFi ids it's linked to now, since a Links page apply
+// the Wix and UniFi ids it's linked to now, since a Links page apply
 // and the unmatched list's dismiss/restore key their rows on an external id.
 // Rows written under an id the member has since been unlinked from don't
 // match. Emails aren't included: one can be reused or edited, so a failed
 // creation keyed on an email could belong to someone else.
 func memberAuditIDs(m *domain.Member) []string {
 	var out []string
-	for _, id := range []string{m.ID, m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
+	for _, id := range []string{m.ID, m.WixMemberID, m.UnifiUserID} {
 		if id != "" {
 			out = append(out, id)
 		}
@@ -780,7 +752,7 @@ func memberAuditIDs(m *domain.Member) []string {
 }
 
 // statusView adapts the plan page's member-id-keyed status cache into the
-// memberView shape googleBadge/unifiBadge expect, so a plan row can reuse the
+// memberView shape unifiBadge expects, so a plan row can reuse the
 // same badges as the member list without needing the full Member row.
 func statusView(statuses map[string]domain.MemberStatus, memberID string) memberView {
 	st, ok := statuses[memberID]
@@ -803,7 +775,7 @@ func guardReasons(messages []string) []string {
 // createOverrideConfirm is the confirmation shown before overriding the
 // mass-creation guard.
 func createOverrideConfirm(n int) string {
-	return fmt.Sprintf("This creates up to %d %s: Google accounts, UniFi door users, and welcome emails. "+
+	return fmt.Sprintf("This creates up to %d %s (UniFi door users). "+
 		"If the members database was lost or points at the wrong file, cancel and restore it first, "+
 		"or every one of them becomes a duplicate. Continue?", n, plural(n, "member", "members"))
 }
@@ -819,7 +791,7 @@ func pinOverrideConfirm(n int) string {
 // suspendOverrideConfirm is the confirmation shown before overriding the
 // mass-suspension guard.
 func suspendOverrideConfirm(n int) string {
-	return fmt.Sprintf("This suspends up to %d %s in Google and UniFi. "+
+	return fmt.Sprintf("This deactivates up to %d %s in UniFi. "+
 		"If Wix returned bad or incomplete data, cancel: this would lock real members out. Continue?",
 		n, plural(n, "member", "members"))
 }

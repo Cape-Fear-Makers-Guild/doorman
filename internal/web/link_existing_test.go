@@ -39,7 +39,7 @@ func TestHandleLinkExistingForm_ExcludesWixAndFamilyMembers(t *testing.T) {
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	otherWix := &domain.Member{
-		WixMemberID: "wix-2", GoogleEmail: "other-wix@cfmakers.com",
+		WixMemberID: "wix-2", PersonalEmail: "other-wix@example.com",
 		FirstName: "Owen", LastName: "OtherWix",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
@@ -62,7 +62,7 @@ func TestHandleLinkExistingForm_IncludesLapsedWixMember(t *testing.T) {
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	lapsed := &domain.Member{
-		WixMemberID: "wix-lapsed", GoogleEmail: "lapsed@cfmakers.com",
+		WixMemberID: "wix-lapsed", PersonalEmail: "lapsed@example.com",
 		FirstName: "Larry", LastName: "Lapsed",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended,
 	}
@@ -81,7 +81,7 @@ func TestHandleLinkExistingForm_ExcludesAlreadySponsoredWixMember(t *testing.T) 
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	otherSponsor := &domain.Member{
-		WixMemberID: "wix-other-sponsor", GoogleEmail: "other-sponsor@cfmakers.com",
+		WixMemberID: "wix-other-sponsor", PersonalEmail: "other-sponsor@example.com",
 		FirstName: "Other", LastName: "Sponsor",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
@@ -90,7 +90,7 @@ func TestHandleLinkExistingForm_ExcludesAlreadySponsoredWixMember(t *testing.T) 
 	}
 	// Suspended (so it'd otherwise qualify) but already has a sponsor fallback.
 	alreadyLinked := &domain.Member{
-		WixMemberID: "wix-already-linked", SponsorID: otherSponsor.ID, GoogleEmail: "linked@cfmakers.com",
+		WixMemberID: "wix-already-linked", SponsorID: otherSponsor.ID, PersonalEmail: "linked@example.com",
 		FirstName: "Al", LastName: "Ready",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended,
 	}

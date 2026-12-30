@@ -12,18 +12,13 @@ import (
 )
 
 // memberLabel formats a member for an audit-log detail string: "First Last
-// <email>", falling back to the Google email when there's no personal email
-// on file, or to just the name when there's neither.
+// <email>", or just the name when there's no personal email on file.
 func memberLabel(m *domain.Member) string {
-	email := m.PersonalEmail
-	if email == "" {
-		email = m.GoogleEmail
-	}
 	name := m.FirstName + " " + m.LastName
-	if email == "" {
+	if m.PersonalEmail == "" {
 		return name
 	}
-	return fmt.Sprintf("%s <%s>", name, email)
+	return fmt.Sprintf("%s <%s>", name, m.PersonalEmail)
 }
 
 // linkCandidateDetail formats a confirmed /links proposal for the audit log.

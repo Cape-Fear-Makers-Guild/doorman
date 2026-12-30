@@ -29,9 +29,8 @@ type Roles struct {
 	// listing returned them (id, name, email, status — no credentials).
 	Users []unifi.User
 
-	roles   map[string][]string // UniFi user id → role names, sorted
-	groups  map[string][]string // UniFi user id → every group name, sorted (display)
-	googles map[string]bool     // lowercased role names listed in GoogleRoles
+	roles  map[string][]string // UniFi user id → role names, sorted
+	groups map[string][]string // UniFi user id → every group name, sorted (display)
 }
 
 // Has reports whether UniFi user id is in at least one role.
@@ -43,17 +42,6 @@ func (r Roles) Names(id string) []string { return r.roles[id] }
 // Display is the member's role as the dashboard shows it: every group the
 // UniFi user is in, comma-joined — roles and plain groups alike.
 func (r Roles) Display(id string) string { return strings.Join(r.groups[id], ", ") }
-
-// WantsGoogle reports whether any of UniFi user id's roles is listed in
-// UNIFI_GOOGLE_ROLES, i.e. whether a role member should have a Google account.
-func (r Roles) WantsGoogle(id string) bool {
-	for _, n := range r.roles[id] {
-		if r.googles[strings.ToLower(n)] {
-			return true
-		}
-	}
-	return false
-}
 
 // LoadRoles reads every UniFi user group, its access policies, and its
 // members: one call for the list and two per group. Any failure returns
@@ -67,13 +55,9 @@ func (e *Engine) LoadRoles(ctx context.Context) (Roles, error) {
 		return Roles{}, fmt.Errorf("list unifi user groups failed: %w", err)
 	}
 	r := Roles{
-		OK:      true,
-		roles:   map[string][]string{},
-		groups:  map[string][]string{},
-		googles: map[string]bool{},
-	}
-	for _, n := range e.opt.GoogleRoles {
-		r.googles[strings.ToLower(strings.TrimSpace(n))] = true
+		OK:     true,
+		roles:  map[string][]string{},
+		groups: map[string][]string{},
 	}
 	seen := map[string]bool{}
 	for _, g := range groups {

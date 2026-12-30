@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package reconcile contains the desired-state engine: it reads entitlement from
-// Wix and converges Google Workspace + UniFi Access to match. Every pass is
+// Wix and UniFi roles and converges UniFi Access to match. Every pass is
 // idempotent and isolates per-member failures so one bad member never aborts the cycle.
 package reconcile
 
@@ -17,11 +17,9 @@ import (
 
 	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
-	"github.com/cfmakers/doorman/internal/onboarding"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
-	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // Consumer-defined interfaces keep the engine decoupled from the concrete clients
@@ -31,26 +29,6 @@ import (
 type WixClient interface {
 	ListEntitlementOrders(ctx context.Context) ([]domain.Order, error)
 	GetMember(ctx context.Context, memberID string) (wix.Member, error)
-}
-
-// Directory is the Google Workspace surface the engine needs.
-type Directory interface {
-	CreateUser(ctx context.Context, first, last, email, tempPassword, recoveryEmail string) (string, error)
-	SetPassword(ctx context.Context, email, password string) error
-	SuspendUser(ctx context.Context, email string) error
-	Reactivate(ctx context.Context, email string) error
-	UserExists(ctx context.Context, email string) (bool, error)
-	// LookupUserID returns the immutable id for an email; used to adopt an existing
-	// account after CreateUser returns a 409 conflict.
-	LookupUserID(ctx context.Context, email string) (string, error)
-	// ListUsers returns every domain user; used only by the read-only dashboard
-	// snapshot step, never during provisioning/deprovisioning.
-	ListUsers(ctx context.Context) ([]*admin.User, error)
-}
-
-// Mailer delivers the welcome email.
-type Mailer interface {
-	SendWelcome(ctx context.Context, toPersonal, username, tempPassword string) error
 }
 
 // DoorAccess is the UniFi Access surface the engine needs.
@@ -90,14 +68,13 @@ type DoorAccess interface {
 
 // Options configures an Engine.
 type Options struct {
-	WorkspaceDomain    string
+	// OrgEmailDomain is the optional organization email domain (e.g.
+	// cfmakers.com) flagged as org_domain_email on UniFi door users. Empty
+	// disables the check.
+	OrgEmailDomain     string
 	BaseAccessPolicyID string
 	Now                func() time.Time // injectable clock; defaults to time.Now
 
-	// WorkspaceAdminEmail is the impersonated automation account (GOOGLE_IMPERSONATE).
-	// The dashboard snapshot step excludes it from "orphan Google account" findings,
-	// since it legitimately has no members row.
-	WorkspaceAdminEmail string
 	// EndingSoonDays is how many days out a CANCELED-but-still-entitled Wix order
 	// is flagged as "ending soon" on the dashboard. Defaults to 14.
 	EndingSoonDays int
@@ -118,38 +95,11 @@ type Options struct {
 	// to 0.10.
 	MaxProvisionFraction float64
 
-	// NoGoogleProvisioning runs the loop UniFi-only (GOOGLE_PROVISIONING=off):
-	// no Google account is created for a new member, nor suspended, reactivated,
-	// or password-reset for an existing one. The snapshot still reads the
-	// directory (read-only) to report orphans and drift, but no longer flags a
-	// member for lacking an account the loop was told not to create. Negative so
-	// the zero value keeps today's behaviour.
-	NoGoogleProvisioning bool
-	// NoWelcomeEmail turns the welcome email off (WELCOME_EMAIL=off): a new
-	// member is stored as already welcomed, and no pass resets a password to
-	// retry a pending one. Implied by NoGoogleProvisioning, since the email
-	// exists to deliver a Google login.
-	NoWelcomeEmail bool
-	// GoogleRoles are the roles (UNIFI_GOOGLE_ROLES) whose role members get a
-	// Google account; see Roles.WantsGoogle.
-	GoogleRoles []string
 	// WaiverPINSync applies set_pin actions (WAIVER_PIN_SYNC): a door user
 	// with no PIN gets the one from their waiver. Off, they're only planned,
 	// so the Plan page shows who would get one.
 	WaiverPINSync bool
 }
-
-// googleOn reports whether the loop may mutate Google Workspace accounts.
-func (e *Engine) googleOn() bool { return !e.opt.NoGoogleProvisioning }
-
-// welcomeOn reports whether the loop sends (and retries) welcome emails. It
-// needs Google too: the email carries the member's Google username and a
-// temporary password, and a retry resets that password.
-func (e *Engine) welcomeOn() bool { return !e.opt.NoWelcomeEmail && e.googleOn() }
-
-// googleSkipped is appended to the plan reason of a reactivate/suspend for a
-// member who has a Google account the loop has been told to leave alone.
-const googleSkipped = "; Google account left as is (GOOGLE_PROVISIONING=off)"
 
 // suspendGuard decides whether a pass's planned suspensions look like real
 // lapses or like a bad Wix read (empty/truncated order list, schema change).
@@ -260,8 +210,6 @@ func withheldNote(reason string) string { return " (WITHHELD: " + reason + ")" }
 // Engine performs reconcile passes.
 type Engine struct {
 	wix   WixClient
-	dir   Directory
-	mail  Mailer
 	door  DoorAccess
 	store store.Store
 	log   *slog.Logger
@@ -286,7 +234,7 @@ type Engine struct {
 
 // New builds an Engine. A nil logger defaults to slog.Default; a nil clock defaults
 // to time.Now.
-func New(w WixClient, dir Directory, mail Mailer, door DoorAccess, st store.Store, log *slog.Logger, opt Options) *Engine {
+func New(w WixClient, door DoorAccess, st store.Store, log *slog.Logger, opt Options) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -308,7 +256,7 @@ func New(w WixClient, dir Directory, mail Mailer, door DoorAccess, st store.Stor
 	if opt.MaxProvisionFraction <= 0 {
 		opt.MaxProvisionFraction = 0.10
 	}
-	return &Engine{wix: w, dir: dir, mail: mail, door: door, store: st, log: log, opt: opt}
+	return &Engine{wix: w, door: door, store: st, log: log, opt: opt}
 }
 
 // Summary reports the outcome of a single reconcile pass.
@@ -317,7 +265,6 @@ type Summary struct {
 	Provisioned int
 	Reactivated int
 	Suspended   int
-	WelcomeSent int
 	Errors      int
 	// ErrorMessages holds one human-readable line per error counted above, in the
 	// order they occurred — persisted alongside the run so the dashboard can show
@@ -344,7 +291,7 @@ type Summary struct {
 // recordErr logs the error (as before) and also appends a display line to sum,
 // so the failure text — not just a count — survives into the persisted run and
 // the web dashboard. kv are additional slog-style key/value pairs for context
-// (e.g. "email", row.GoogleEmail); err is always appended last, to both the log
+// (e.g. "email", row.PersonalEmail); err is always appended last, to both the log
 // and the display line.
 func (e *Engine) recordErr(sum *Summary, msg string, err error, kv ...any) {
 	e.log.Error(msg, append(append([]any{}, kv...), "err", err)...)
@@ -361,7 +308,7 @@ func (e *Engine) recordErr(sum *Summary, msg string, err error, kv ...any) {
 // ReconcileOnce runs one pass. It always reads every system, refreshes the
 // dashboard snapshot, and records the plan of pending actions. When apply is
 // true it also performs those actions (provision/reactivate entitled, deprovision
-// Wix-managed actives no longer entitled, retry pending welcomes); when false the
+// Wix-managed actives no longer entitled); when false the
 // pass is read-only — it mutates nothing and the recorded plan describes what a
 // full pass would do. The plan is built in the same walk that applies it, so what
 // the dashboard shows is exactly what an applied pass performs.
@@ -431,7 +378,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	// Validate the base policy once per pass (ignoring the cache) before any
 	// mutation that depends on it. An invalid id withholds only the actions that
-	// create or repair door users; suspend/reactivate/drift/name/welcome don't
+	// create or repair door users; suspend/reactivate/drift/name don't
 	// depend on the policy and still run.
 	policyErr := e.revalidatePolicy(ctx)
 	if policyErr != nil {
@@ -453,11 +400,6 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			// Label is enriched with the resolved Wix name after the snapshot; the
 			// plan name is a sensible fallback if resolution fails.
 			reason := "entitled Wix member with no account yet"
-			if !e.googleOn() {
-				reason += "; UniFi door user only (GOOGLE_PROVISIONING=off)"
-			} else if !e.welcomeOn() {
-				reason += "; no welcome email (WELCOME_EMAIL=off)"
-			}
 			if policyErr != nil {
 				reason += policyWithheld
 			}
@@ -555,9 +497,6 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			case SourceRole:
 				reason = "in role " + strings.Join(ent.Roles, ", ") + " again; reactivate"
 			}
-			if row.GoogleEmail != "" && !e.googleOn() {
-				reason += googleSkipped
-			}
 			e.log.Debug("decision: reactivate", append([]any{"member_id", row.ID, "managed_by", row.ManagedBy}, entitlementAttrs(ent, now)...)...)
 			createDoor := ent.Source == SourceOwn
 			if row.UnifiUserID == "" && createDoor {
@@ -579,9 +518,6 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				reason = "no longer in a role; suspend"
 			case row.SponsorID != "":
 				reason = "sponsor no longer entitled; suspend"
-			}
-			if row.GoogleEmail != "" && !e.googleOn() {
-				reason += googleSkipped
 			}
 			withheld := blockReason
 			// A pass that can't read the role groups aborts before this walk,
@@ -621,9 +557,6 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			// user for it, but links one that's plainly theirs.
 			plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
 		}
-		if row.ManagedBy == domain.ManagedByUnifi && ent.Entitled && row.Status == domain.StatusMemberActive {
-			plan = e.planRoleGoogle(ctx, plan, row, roles, apply, &sum)
-		}
 	}
 
 	// 2b. create a role member for each door user in a role that no row
@@ -631,27 +564,9 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	sum.RoleOnly += len(unclaimedRoleUsers(all, roles))
 	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, created, &sum)
 
-	// 3. pending welcome emails (delivery failed or was deferred). With the
-	// welcome email off there is nothing to retry — and a retry resets the
-	// member's Google password — so pending rows are left untouched (and
-	// unplanned) until it's turned back on.
-	var pending []*domain.Member
-	if e.welcomeOn() {
-		pending, err = e.store.ListWelcomePending(ctx)
-		if err != nil {
-			e.recordErr(&sum, "list welcome pending failed", err)
-		}
-	}
-	for _, row := range pending {
-		plan = append(plan, planAction(domain.ActionResendWelcome, row, "welcome email not yet delivered"))
-		if apply && e.attempt(&plan[len(plan)-1], &sum, func() bool { return e.resendWelcome(ctx, row, &sum) }) {
-			sum.WelcomeSent++
-		}
-	}
-
-	// 4. refresh the cached cross-system status for the web dashboard — always,
+	// 3. refresh the cached cross-system status for the web dashboard — always,
 	// even on a read-only pass, since that cache is the whole point of reading.
-	// Entirely read-only against Wix/Google/UniFi. Returns the resolved Wix
+	// Entirely read-only against Wix and UniFi. Returns the resolved Wix
 	// members so provision-action labels can be enriched with real names, plus
 	// the entitled active rows whose UniFi door user has drifted inactive.
 	// An applied pass may have just created or changed door users, so it reads
@@ -690,7 +605,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 			if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 				return e.door.Reactivate(ctx, row.UnifiUserID)
 			}); err != nil {
-				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "email", row.GoogleEmail)
+				e.recordErr(&sum, "reactivate drifted unifi user failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 				return false
 			}
 			return true
@@ -713,7 +628,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 				if err := retryErr(ctx, e.log, "unifi.EnsurePolicy", func() error {
 					return e.door.EnsurePolicy(ctx, fix.user, e.opt.BaseAccessPolicyID)
 				}); err != nil {
-					e.recordErr(&sum, "assign missing unifi policy failed", err, "email", fix.row.GoogleEmail,
+					e.recordErr(&sum, "assign missing unifi policy failed", err, "email", fix.row.PersonalEmail,
 						"member_id", fix.row.ID, "unifi_user_id", fix.row.UnifiUserID, "policy_id", e.opt.BaseAccessPolicyID)
 					return false
 				}
@@ -757,7 +672,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	// (so the overview "recent runs" row still reads meaningfully). On an applied
 	// pass the counts above already reflect what actually happened.
 	if !apply {
-		sum.Provisioned, sum.Reactivated, sum.Suspended, sum.WelcomeSent = countPlan(plan)
+		sum.Provisioned, sum.Reactivated, sum.Suspended = countPlan(plan)
 	}
 
 	sum.Duration = e.opt.Now().Sub(start)
@@ -767,7 +682,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	e.log.Info("reconcile complete",
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
-		"welcome_sent", sum.WelcomeSent, "errors", sum.Errors,
+		"errors", sum.Errors,
 		"duration", sum.Duration.String(), "apply", apply)
 
 	setSubscriptionIDs(plan, byID, idx)
@@ -781,7 +696,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: sum.Duration, Entitled: sum.Entitled,
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
-		WelcomeSent: sum.WelcomeSent, Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
+		Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
 		WithheldPINs: sum.WithheldPINs, RoleOnly: sum.RoleOnly,
 	}, plan)
@@ -809,17 +724,22 @@ func (e *Engine) readUnifi(ctx context.Context) ([]unifi.User, Roles, error) {
 
 // planAction builds a PlannedAction for an existing member row.
 func planAction(typ string, row *domain.Member, reason string) domain.PlannedAction {
-	email := row.GoogleEmail
-	if email == "" {
-		email = row.PersonalEmail
-	}
 	return domain.PlannedAction{
 		Type:     typ,
 		MemberID: row.ID,
 		Label:    strings.TrimSpace(row.FirstName + " " + row.LastName),
-		Email:    email,
+		Email:    row.PersonalEmail,
 		Reason:   reason,
 	}
+}
+
+// memberRef returns a readable identifier for error messages (personal email if
+// set, otherwise the member's internal id).
+func memberRef(row *domain.Member) string {
+	if row.PersonalEmail != "" {
+		return row.PersonalEmail
+	}
+	return row.ID
 }
 
 // enrichProvisionLabels fills provision actions (whose members have no store row
@@ -839,7 +759,7 @@ func enrichProvisionLabels(plan []domain.PlannedAction, byWixID map[string]audit
 }
 
 // countPlan tallies planned actions by type, for a read-only pass's summary.
-func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, welcome int) {
+func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend int) {
 	for _, a := range plan {
 		switch a.Type {
 		case domain.ActionProvision:
@@ -848,23 +768,16 @@ func countPlan(plan []domain.PlannedAction) (provision, reactivate, suspend, wel
 			reactivate++
 		case domain.ActionDeprovision:
 			suspend++
-		case domain.ActionResendWelcome:
-			welcome++
 		}
 	}
 	return
 }
 
-// provisionNew creates a brand-new member across Google + UniFi + welcome email.
-// Order matters for safe partial failure (PLAN §8.3): the row is persisted right
-// after the Google account exists so a later crash leaves a recoverable state.
-// With Google provisioning off the member gets a row and a UniFi door user only,
-// and makes no Directory or Gmail call; with the welcome email off the row is
-// stored as already welcomed so no later pass resets its password to retry.
+// provisionNew creates a brand-new member row and UniFi door user.
 // Returns the new member's id on success, or "" on failure.
 func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *Summary) string {
-	// Before the first side effect: a bad policy id would otherwise leave an
-	// orphan Google account and a door user with no access.
+	// Before the first side effect: a bad policy id would otherwise leave a
+	// row and a door user with no access.
 	if err := e.requirePolicy(ctx); err != nil {
 		e.recordErr(sum, "provision withheld", err, "wix_member_id", wixID)
 		return ""
@@ -877,93 +790,22 @@ func (e *Engine) provisionNew(ctx context.Context, wixID, planName string, sum *
 		return ""
 	}
 
-	personal := wm.PersonalEmail()
-	if !e.googleOn() {
-		row := &domain.Member{
-			WixMemberID:   wixID,
-			FirstName:     wm.FirstName,
-			LastName:      wm.LastName,
-			PersonalEmail: personal,
-			PlanName:      planName,
-			ManagedBy:     domain.ManagedByWix,
-			Status:        domain.StatusMemberActive,
-			// Nothing to welcome them to: the email delivers a Google login.
-			WelcomeSent: true,
-		}
-		if err := e.store.Upsert(ctx, row); err != nil {
-			e.recordErr(sum, "persist new member failed", err, "wix_member_id", wixID)
-			return ""
-		}
-		e.log.Debug("member provisioned without google (GOOGLE_PROVISIONING=off)", "member_id", row.ID, "wix_member_id", wixID)
-		e.completeUnifi(ctx, row, sum)
-		return row.ID
-	}
-
-	email, err := PickUsername(ctx, wm.FirstName, wm.LastName, e.opt.WorkspaceDomain, e.dir.UserExists)
-	if err != nil {
-		e.recordErr(sum, "pick username failed", err, "wix_member_id", wixID)
-		return ""
-	}
-	tempPW := onboarding.GenerateRandomPassword()
-
-	// Google first; persist immediately after so a crash can't orphan the account.
-	googleID, err := e.createGoogleUser(ctx, wm.FirstName, wm.LastName, email, tempPW, personal)
-	if err != nil {
-		e.recordErr(sum, "create google user failed", err, "email", email)
-		return ""
-	}
-
 	row := &domain.Member{
 		WixMemberID:   wixID,
-		GoogleEmail:   email,
-		GoogleUserID:  googleID,
 		FirstName:     wm.FirstName,
 		LastName:      wm.LastName,
-		PersonalEmail: personal,
+		PersonalEmail: wm.PersonalEmail(),
 		PlanName:      planName,
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		// With the welcome email off the temp password is simply discarded; the
-		// dashboard's "Resend welcome email" action can still reset and send one.
-		WelcomeSent: !e.welcomeOn(),
 	}
 	if err := e.store.Upsert(ctx, row); err != nil {
-		e.recordErr(sum, "persist new member failed", err, "email", email)
+		e.recordErr(sum, "persist new member failed", err, "wix_member_id", wixID)
 		return ""
 	}
-	e.log.Debug("member provisioned in google", "member_id", row.ID, "wix_member_id", wixID, "google_user_id", googleID)
-
-	// UniFi side; recoverable next cycle if it fails (row already exists).
+	e.log.Debug("member provisioned", "member_id", row.ID, "wix_member_id", wixID)
 	e.completeUnifi(ctx, row, sum)
-
-	// Welcome email; on failure leave welcome_sent=0 for the retry path.
-	if e.welcomeOn() && e.sendWelcome(ctx, row, email, tempPW) {
-		sum.WelcomeSent++
-	}
 	return row.ID
-}
-
-// createGoogleUser creates the Workspace account, adopting an existing one on a 409
-// conflict. A conflict means a prior create already succeeded server-side but its
-// response was lost; without adoption the retry fails, no row is stored, and the
-// next pass provisions a fresh username (jsmith2) — orphaning the first account.
-func (e *Engine) createGoogleUser(ctx context.Context, first, last, email, tempPW, personal string) (string, error) {
-	id, err := retry(ctx, e.log, "google.CreateUser", func() (string, error) {
-		return e.dir.CreateUser(ctx, first, last, email, tempPW, personal)
-	})
-	if err == nil {
-		return id, nil
-	}
-	if !isConflict(err) {
-		return "", err
-	}
-	existing, lookErr := e.dir.LookupUserID(ctx, email)
-	if lookErr != nil {
-		return "", fmt.Errorf("adopt google user %s after create conflict: %w", email, lookErr)
-	}
-	e.log.Warn("adopted existing google account after create conflict",
-		"email", email, "google_user_id", existing)
-	return existing, nil
 }
 
 // createUnifiUser creates the door user. A 409 conflict is returned as is:
@@ -979,23 +821,21 @@ func (e *Engine) createUnifiUser(ctx context.Context, first, last, email string)
 // completeUnifi gives a row that lacks one a UniFi door user: it adopts an
 // existing door user with the member's personal email when one is free (see
 // findAdoptableUnifiUser), else creates one, and makes sure it has the base
-// access policy. The door user's email is the member's personal email, not their Google/org
-// address: it's the one Wix carries, it's what the audit/dashboard cross-reference
-// matches on (an org-domain UniFi email is treated as stale/unmatchable), and it
-// avoids exposing the org address on a physical door PIN/NFC credential. If
-// PersonalEmail is empty (e.g. a manual member added with no --personal-email),
-// the UniFi user is simply created with no email — better to surface that as a
-// "no email" finding than to paper over it with the org address.
+// access policy. The door user's email is the member's personal email: it's
+// the one Wix carries and what the audit/dashboard cross-reference matches on.
+// If PersonalEmail is empty (e.g. a manual member added with no personal
+// email), the UniFi user is simply created with no email — better to surface
+// that as a "no email" finding.
 func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	if err := e.requirePolicy(ctx); err != nil {
-		e.recordErr(sum, "create unifi user withheld", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "create unifi user withheld", err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	}
 	match, err := e.findAdoptableUnifiUser(ctx, row)
 	if err != nil {
 		// Creating blind could duplicate a door user the listing would have
 		// found; the next pass retries.
-		e.recordErr(sum, "look up existing unifi user failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "look up existing unifi user failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	}
 	if match.Ambiguous > 1 {
@@ -1011,7 +851,7 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 			unifiID = id
 			if err := e.door.AssignPolicy(ctx, unifiID, e.opt.BaseAccessPolicyID); err != nil {
 				e.recordErr(sum, "assign unifi policy failed; member has no door access until repaired", err,
-					"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
+					"email", row.PersonalEmail, "member_id", row.ID, "unifi_user_id", unifiID, "policy_id", e.opt.BaseAccessPolicyID)
 				// Fall through and persist the id so we don't recreate the door user next
 				// cycle; the fix_unifi_policy repair step assigns the policy later.
 			} else {
@@ -1022,7 +862,7 @@ func (e *Engine) completeUnifi(ctx context.Context, row *domain.Member, sum *Sum
 				return false
 			}
 		default:
-			e.recordErr(sum, "create unifi user failed", err, "email", row.GoogleEmail)
+			e.recordErr(sum, "create unifi user failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 			return false
 		}
 	}
@@ -1040,7 +880,7 @@ func (e *Engine) linkUnifiID(ctx context.Context, row *domain.Member, unifiID st
 	row.UnifiUserID = unifiID
 	if err := e.store.Upsert(ctx, row); err != nil {
 		row.UnifiUserID = ""
-		e.recordErr(sum, "persist unifi id failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "persist unifi id failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	}
 	e.log.Debug("unifi door user linked", "member_id", row.ID, "unifi_user_id", unifiID, "adopted", adopted)
@@ -1078,7 +918,7 @@ func (e *Engine) adoptOnly(ctx context.Context, row *domain.Member, sum *Summary
 	match, err := e.findAdoptableUnifiUser(ctx, row)
 	switch {
 	case err != nil:
-		e.recordErr(sum, "look up existing unifi user failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "look up existing unifi user failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	case match.Ambiguous > 1:
 		e.recordAmbiguous(sum, row, match.Ambiguous)
@@ -1194,7 +1034,7 @@ func (e *Engine) adoptAfterConflict(ctx context.Context, row *domain.Member, con
 	owner := match.Owner
 	switch {
 	case err != nil:
-		e.recordErr(sum, "look up unifi user after create conflict failed", err, "email", row.GoogleEmail)
+		e.recordErr(sum, "look up unifi user after create conflict failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 		return unifi.User{}, false
 	case match.Found:
 		e.log.Warn("unifi create conflict; adopting the existing door user", "member_id", row.ID, "unifi_user_id", match.User.ID)
@@ -1226,47 +1066,17 @@ func (e *Engine) adoptUnifiUser(ctx context.Context, row *domain.Member, u unifi
 		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 			return e.door.Reactivate(ctx, u.ID)
 		}); err != nil {
-			e.recordErr(sum, "reactivate adopted unifi user failed", err, "email", row.GoogleEmail, "unifi_user_id", u.ID)
+			e.recordErr(sum, "reactivate adopted unifi user failed", err, "member_id", row.ID, "email", row.PersonalEmail, "unifi_user_id", u.ID)
 			return false
 		}
 	}
 	if !u.HasPolicy(e.opt.BaseAccessPolicyID) {
 		if err := e.door.EnsurePolicy(ctx, u, e.opt.BaseAccessPolicyID); err != nil {
 			e.recordErr(sum, "add unifi policy to adopted user failed; member has no door access until repaired", err,
-				"email", row.GoogleEmail, "member_id", row.ID, "unifi_user_id", u.ID, "policy_id", e.opt.BaseAccessPolicyID)
+				"email", row.PersonalEmail, "member_id", row.ID, "unifi_user_id", u.ID, "policy_id", e.opt.BaseAccessPolicyID)
 		}
 	}
 	return true
-}
-
-// sendWelcome sends the welcome email and marks it sent on success.
-func (e *Engine) sendWelcome(ctx context.Context, row *domain.Member, username, tempPW string) bool {
-	if err := e.mail.SendWelcome(ctx, row.PersonalEmail, username, tempPW); err != nil {
-		e.log.Warn("welcome email failed; will retry", "email", row.GoogleEmail, "err", err)
-		return false
-	}
-	if err := e.store.MarkWelcomeSent(ctx, row.ID); err != nil {
-		e.log.Error("mark welcome sent failed", "email", row.GoogleEmail, "err", err)
-		return false
-	}
-	e.log.Debug("welcome email sent", "member_id", row.ID)
-	return true
-}
-
-// welcomeCreated handles the welcome for a Google account the dashboard just
-// created on an operator's explicit request (manual member, dependent). It
-// sends the email unless WELCOME_EMAIL=off, in which case the row is marked
-// welcomed so the loop never treats it as pending. Unlike welcomeOn it ignores
-// GOOGLE_PROVISIONING: the operator asked for this account, so they get its
-// login.
-func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, username, tempPW string) {
-	if !e.opt.NoWelcomeEmail {
-		e.sendWelcome(ctx, row, username, tempPW)
-		return
-	}
-	if err := e.store.MarkWelcomeSent(ctx, row.ID); err != nil {
-		e.log.Error("mark welcome sent failed", "email", row.GoogleEmail, "err", err)
-	}
 }
 
 // reactivate brings a suspended member back. Returns true on success.
@@ -1282,79 +1092,46 @@ func (e *Engine) welcomeCreated(ctx context.Context, row *domain.Member, usernam
 // marked active and the error is recorded in sum, and for own-plan members
 // the next pass's "complete UniFi" step retries.
 func (e *Engine) reactivate(ctx context.Context, row *domain.Member, sum *Summary, createDoor bool) bool {
-	// A role member's Google account comes back only if a Google role is
-	// what held it open (planRoleGoogle decides the rest).
 	var done []string // steps already carried out, for a later step's error
-	if row.GoogleEmail != "" && e.googleOn() && (row.ManagedBy != domain.ManagedByUnifi || row.GoogleFromRole) {
-		if err := retryErr(ctx, e.log, "google.Reactivate", func() error {
-			return e.dir.Reactivate(ctx, row.GoogleEmail)
-		}); err != nil {
-			e.recordErr(sum, "reactivate google failed", err, "email", row.GoogleEmail)
-			return false
-		}
-		done = append(done, "Google reactivated")
-	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Reactivate", func() error {
 			return e.door.Reactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.recordErr(sum, "reactivate unifi failed"+alreadyDone(done), err, "email", row.GoogleEmail)
+			e.recordErr(sum, "reactivate unifi failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 			return false
 		}
 		done = append(done, "UniFi reactivated")
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberActive); err != nil {
-		e.recordErr(sum, "set status active failed"+alreadyDone(done), err, "email", row.GoogleEmail)
+		e.recordErr(sum, "set status active failed"+alreadyDone(done), err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	}
 	row.Status = domain.StatusMemberActive
 	if row.UnifiUserID == "" && createDoor {
 		e.completeUnifi(ctx, row, sum)
 	}
-	e.log.Debug("member reactivated", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")
+	e.log.Debug("member reactivated", "member_id", row.ID, "unifi", row.UnifiUserID != "")
 	return true
 }
 
-// deprovision suspends (never deletes — PLAN §7) a member across both systems.
+// deprovision suspends (never deletes — PLAN §7) a member's UniFi door access.
 func (e *Engine) deprovision(ctx context.Context, row *domain.Member, sum *Summary) bool {
 	var done []string // steps already carried out, for a later step's error
-	if row.GoogleEmail != "" && e.googleOn() {
-		if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
-			return e.dir.SuspendUser(ctx, row.GoogleEmail)
-		}); err != nil {
-			e.recordErr(sum, "suspend google failed", err, "email", row.GoogleEmail)
-			return false
-		}
-		done = append(done, "Google suspended")
-	}
 	if row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {
 			return e.door.Deactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.recordErr(sum, "deactivate unifi failed"+alreadyDone(done), err, "email", row.GoogleEmail)
+			e.recordErr(sum, "deactivate unifi failed", err, "member_id", row.ID, "email", row.PersonalEmail)
 			return false
 		}
 		done = append(done, "UniFi deactivated")
 	}
 	if err := e.store.SetStatus(ctx, row.ID, domain.StatusMemberSuspended); err != nil {
-		e.recordErr(sum, "set status suspended failed"+alreadyDone(done), err, "email", row.GoogleEmail)
+		e.recordErr(sum, "set status suspended failed"+alreadyDone(done), err, "member_id", row.ID, "email", row.PersonalEmail)
 		return false
 	}
-	e.log.Debug("member suspended", "member_id", row.ID, "google", row.GoogleEmail != "" && e.googleOn(), "unifi", row.UnifiUserID != "")
+	e.log.Debug("member suspended", "member_id", row.ID, "unifi", row.UnifiUserID != "")
 	return true
-}
-
-// resendWelcome resets the Google password and re-sends the welcome email for one
-// pending row. The original temp password is gone (never persisted), so a fresh
-// one is generated. Returns true on success.
-func (e *Engine) resendWelcome(ctx context.Context, row *domain.Member, sum *Summary) bool {
-	fresh := onboarding.GenerateRandomPassword()
-	if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {
-		e.recordErr(sum, "reset password for welcome retry failed", err, "email", row.GoogleEmail)
-		return false
-	}
-	e.log.Debug("google password reset for welcome retry", "member_id", row.ID)
-	return e.sendWelcome(ctx, row, row.GoogleEmail, fresh)
 }
 
 func planNameByBuyer(orders []domain.Order) map[string]string {

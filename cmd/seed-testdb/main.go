@@ -4,13 +4,13 @@
 // Command seed-testdb populates a local SQLite database with realistic dashboard
 // data derived from the committed UniFi fixture
 // (internal/unifi/testdata/users.json), for exercising `doorman serve` without
-// any Wix/Google/UniFi credentials.
+// any Wix/UniFi credentials.
 //
 // It runs the real internal/audit classification logic against the fixture, so
 // the flagged problems are actually correct rather than hand-typed guesses. On
 // top of the 13 fixture users (one member each) it adds a manual member with a
-// missing UniFi account, a few deliberate cross-system drift scenarios (Google
-// suspended while UniFi is still active, Wix unentitled while still active, a
+// missing UniFi account, a few deliberate cross-system drift scenarios (UniFi
+// deactivated while active, Wix unentitled while still active, a
 // Wix order ending soon), a few unmatched/orphan entries, family-plan
 // dependents for the /families page (issue #57/#129 — a three-member family on
 // an entitled sponsor whose plan is ending soon, including a sponsor-fallback
@@ -136,19 +136,14 @@ func seed(dbPath, fixturePath string) error {
 		if rn, ok := realName[u.ID]; ok {
 			first, last = rn[0], rn[1]
 		}
-		googleEmail := fmt.Sprintf("user%02d@%s", i+1, orgDomain)
-		if first != "" || last != "" {
-			googleEmail = fmt.Sprintf("%c%s@%s", first[0], last, orgDomain)
-		}
 
 		entitled := u.IsActive()
 		wixStatus := "ACTIVE"
 		memberStatus := domain.StatusMemberActive
-		googleSuspended := false
+		unifiStatus := u.Status
 		if !u.IsActive() {
 			wixStatus = "CANCELED"
 			memberStatus = domain.StatusMemberSuspended
-			googleSuspended = true
 		}
 
 		var endDate *time.Time
@@ -159,18 +154,16 @@ func seed(dbPath, fixturePath string) error {
 			t := now.Add(5 * 24 * time.Hour)
 			endDate = &t
 		case "00000000-0000-0000-0000-000000000008":
-			// Demo Google/UniFi drift: suspended in Google, still active in UniFi.
-			googleSuspended = true
+			// Demo Wix/UniFi drift: active in Wix/Doorman, deactivated in UniFi.
+			unifiStatus = "DEACTIVATED"
 		case "00000000-0000-0000-0000-000000000009":
-			// Demo "unentitled but still active": Wix says no, the others say yes.
+			// Demo "unentitled but still active": Wix says no, UniFi says yes.
 			entitled = false
 			wixStatus = "ENDED"
 		}
 
 		m := &domain.Member{
 			WixMemberID:   "wix-" + u.ID[len(u.ID)-4:],
-			GoogleEmail:   googleEmail,
-			GoogleUserID:  "gid-" + u.ID,
 			UnifiUserID:   u.ID,
 			FirstName:     first,
 			LastName:      last,
@@ -178,10 +171,9 @@ func seed(dbPath, fixturePath string) error {
 			PlanName:      plans[i%len(plans)],
 			ManagedBy:     domain.ManagedByWix,
 			Status:        memberStatus,
-			WelcomeSent:   true,
 		}
 		if err := st.Upsert(ctx, m); err != nil {
-			return fmt.Errorf("upsert %s: %w", googleEmail, err)
+			return fmt.Errorf("upsert %s: %w", personalEmail[u.ID], err)
 		}
 		if u.ID == "00000000-0000-0000-0000-000000000001" {
 			aliceNguyenID = m.ID
@@ -190,7 +182,7 @@ func seed(dbPath, fixturePath string) error {
 		problems := append([]string{}, problemsByID[u.ID]...)
 		switch u.ID {
 		case "00000000-0000-0000-0000-000000000008":
-			problems = append(problems, "google_suspended_drift")
+			problems = append(problems, "unifi_inactive_drift")
 		case "00000000-0000-0000-0000-000000000009":
 			problems = append(problems, "unentitled_still_active")
 		}
@@ -205,10 +197,8 @@ func seed(dbPath, fixturePath string) error {
 			WixPlanName:       m.PlanName,
 			WixEndDate:        endDate,
 			WixEntitled:       entitled,
-			GoogleExists:      true,
-			GoogleSuspended:   googleSuspended,
 			UnifiExists:       true,
-			UnifiStatus:       u.Status,
+			UnifiStatus:       unifiStatus,
 			UnifiHasPIN:       u.HasPIN(),
 			UnifiHasNFC:       u.HasNFC(),
 			UnifiHasTouchPass: u.HasTouchPass(),
@@ -220,55 +210,44 @@ func seed(dbPath, fixturePath string) error {
 
 	// One manual member with a gap, to show the "manual" badge + missing_unifi_account.
 	manual := &domain.Member{
-		GoogleEmail:   "priya.shah@" + orgDomain,
-		GoogleUserID:  "gid-priya",
 		FirstName:     "Priya",
 		LastName:      "Shah",
 		PersonalEmail: "priya.shah@gmail.com",
 		ManagedBy:     domain.ManagedByManual,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, manual); err != nil {
 		return fmt.Errorf("upsert manual member: %w", err)
 	}
 	statuses = append(statuses, domain.MemberStatus{
-		MemberID:     manual.ID,
-		GoogleExists: true,
-		Problems:     []string{"missing_unifi_account"},
-		SnapshotAt:   now,
+		MemberID:   manual.ID,
+		Problems:   []string{"missing_unifi_account"},
+		SnapshotAt: now,
 	})
 
 	// Role members: door users in a UniFi user group carrying the base policy,
-	// added by the sync pass. Theo's Intern role gets a Google account; Sammy's
-	// mentor role is door-only. Nora left her group, so the next pass will
+	// added by the sync pass. Nora left her group, so the next pass will
 	// suspend her (the "no role" Wix badge + unentitled_still_active).
 	for _, r := range []struct {
 		first, last, user, role string
-		google                  bool
 	}{
-		{"Theo", "Baker", "tbaker", "Intern", true},
-		{"Sammy", "Lin", "slin", "Wired Wizards Mentor", false},
-		{"Nora", "Quist", "nquist", "", false},
+		{"Theo", "Baker", "tbaker", "Intern"},
+		{"Sammy", "Lin", "slin", "Wired Wizards Mentor"},
+		{"Nora", "Quist", "nquist", ""},
 	} {
 		m := &domain.Member{
-			UnifiUserID:    "uid-" + r.user,
-			FirstName:      r.first,
-			LastName:       r.last,
-			PersonalEmail:  strings.ToLower(r.first+"."+r.last) + "@gmail.com",
-			ManagedBy:      domain.ManagedByUnifi,
-			Status:         domain.StatusMemberActive,
-			WelcomeSent:    true,
-			GoogleFromRole: r.google,
-		}
-		if r.google {
-			m.GoogleEmail, m.GoogleUserID = r.user+"@"+orgDomain, "gid-"+r.user
+			UnifiUserID:   "uid-" + r.user,
+			FirstName:     r.first,
+			LastName:      r.last,
+			PersonalEmail: strings.ToLower(r.first+"."+r.last) + "@gmail.com",
+			ManagedBy:     domain.ManagedByUnifi,
+			Status:        domain.StatusMemberActive,
 		}
 		if err := st.Upsert(ctx, m); err != nil {
 			return fmt.Errorf("upsert role member %s: %w", r.user, err)
 		}
 		ms := domain.MemberStatus{
-			MemberID: m.ID, GoogleExists: r.google, UnifiExists: true, UnifiStatus: "ACTIVE",
+			MemberID: m.ID, UnifiExists: true, UnifiStatus: "ACTIVE",
 			UnifiRole: r.role, WixEntitled: r.role != "", UnifiHasNFC: true, UnifiHasPolicy: r.role != "", SnapshotAt: now,
 		}
 		if r.role == "" {
@@ -281,8 +260,6 @@ func seed(dbPath, fixturePath string) error {
 	// to a new controller, which assigns new ids) — shows stale_unifi_id.
 	stale := &domain.Member{
 		WixMemberID:   "wix-stale",
-		GoogleEmail:   "obrandt@" + orgDomain,
-		GoogleUserID:  "gid-owen",
 		UnifiUserID:   "uid-old-controller-owen",
 		FirstName:     "Owen",
 		LastName:      "Brandt",
@@ -290,7 +267,6 @@ func seed(dbPath, fixturePath string) error {
 		PlanName:      "Maker Membership",
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, stale); err != nil {
 		return fmt.Errorf("upsert stale-unifi member: %w", err)
@@ -300,7 +276,6 @@ func seed(dbPath, fixturePath string) error {
 		WixOrderStatus: "ACTIVE",
 		WixPlanName:    stale.PlanName,
 		WixEntitled:    true,
-		GoogleExists:   true,
 		Problems:       []string{"stale_unifi_id"},
 		SnapshotAt:     now,
 	})
@@ -309,8 +284,6 @@ func seed(dbPath, fixturePath string) error {
 	// or with the Problems page's Clear all) just unflags them.
 	staleFormer := &domain.Member{
 		WixMemberID:   "wix-stale-former",
-		GoogleEmail:   "pquill@" + orgDomain,
-		GoogleUserID:  "gid-petra",
 		UnifiUserID:   "uid-old-controller-petra",
 		FirstName:     "Petra",
 		LastName:      "Quill",
@@ -318,19 +291,16 @@ func seed(dbPath, fixturePath string) error {
 		PlanName:      "Maker Membership",
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberSuspended,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, staleFormer); err != nil {
 		return fmt.Errorf("upsert suspended stale-unifi member: %w", err)
 	}
 	statuses = append(statuses, domain.MemberStatus{
-		MemberID:        staleFormer.ID,
-		WixOrderStatus:  "ENDED",
-		WixPlanName:     staleFormer.PlanName,
-		GoogleExists:    true,
-		GoogleSuspended: true,
-		Problems:        []string{"stale_unifi_id"},
-		SnapshotAt:      now,
+		MemberID:       staleFormer.ID,
+		WixOrderStatus: "ENDED",
+		WixPlanName:    staleFormer.PlanName,
+		Problems:       []string{"stale_unifi_id"},
+		SnapshotAt:     now,
 	})
 
 	// A family-plan dependent (issue #57) whose access rides on Alice Nguyen's
@@ -341,15 +311,12 @@ func seed(dbPath, fixturePath string) error {
 	// separate scenario.
 	familyActive := &domain.Member{
 		SponsorID:     aliceNguyenID,
-		GoogleEmail:   "wanda.nguyen@" + orgDomain,
-		GoogleUserID:  "gid-wanda",
 		UnifiUserID:   "uid-wanda",
 		FirstName:     "Wanda",
 		LastName:      "Nguyen",
 		PersonalEmail: "wanda.nguyen@gmail.com",
 		ManagedBy:     domain.ManagedByFamily,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, familyActive); err != nil {
 		return fmt.Errorf("upsert family dependent: %w", err)
@@ -361,7 +328,6 @@ func seed(dbPath, fixturePath string) error {
 		WixPlanName:    "Maker Membership",
 		WixEndDate:     &sponsorEndDate,
 		WixEntitled:    true,
-		GoogleExists:   true,
 		UnifiExists:    true,
 		UnifiStatus:    "ACTIVE",
 		UnifiHasPolicy: true,
@@ -372,23 +338,20 @@ func seed(dbPath, fixturePath string) error {
 	// A family-plan dependent whose sponsor row no longer exists — demonstrates
 	// the sponsor_missing fallback (suspended) and problem flag.
 	familyOrphaned := &domain.Member{
-		SponsorID:    "sponsor-does-not-exist",
-		GoogleEmail:  "leo.ghost@" + orgDomain,
-		GoogleUserID: "gid-leo",
-		FirstName:    "Leo",
-		LastName:     "Ghost",
-		ManagedBy:    domain.ManagedByFamily,
-		Status:       domain.StatusMemberSuspended,
-		WelcomeSent:  true,
+		SponsorID:     "sponsor-does-not-exist",
+		FirstName:     "Leo",
+		LastName:      "Ghost",
+		PersonalEmail: "leo.ghost@gmail.com",
+		ManagedBy:     domain.ManagedByFamily,
+		Status:        domain.StatusMemberSuspended,
 	}
 	if err := st.Upsert(ctx, familyOrphaned); err != nil {
 		return fmt.Errorf("upsert orphaned family dependent: %w", err)
 	}
 	statuses = append(statuses, domain.MemberStatus{
-		MemberID:     familyOrphaned.ID,
-		GoogleExists: true,
-		Problems:     []string{"sponsor_missing"},
-		SnapshotAt:   now,
+		MemberID:   familyOrphaned.ID,
+		Problems:   []string{"sponsor_missing"},
+		SnapshotAt: now,
 	})
 
 	// A link-only member (created via /links, not full Wix contact/order sync)
@@ -400,7 +363,6 @@ func seed(dbPath, fixturePath string) error {
 		PersonalEmail: "unnamed.member@gmail.com",
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, noName); err != nil {
 		return fmt.Errorf("upsert no-name member: %w", err)
@@ -413,20 +375,17 @@ func seed(dbPath, fixturePath string) error {
 		UnifiExists:    true,
 		UnifiStatus:    "ACTIVE",
 		UnifiHasPolicy: true,
-		Problems:       []string{"missing_google_account"},
 		SnapshotAt:     now,
 	})
 
 	// Two "no longer entitled" members for the /plan page's deprovision group,
-	// demonstrating the Google/UniFi badges: Sofia is still fully active in
-	// both systems, so suspending her is a real external change; Felix was
-	// already suspended/deactivated in both long ago, so his "suspend" only
-	// catches up doorman's own record. Both are still Status=active locally —
-	// that's the state the plan is proposing to fix.
+	// demonstrating the UniFi badge: Sofia is still active in UniFi, so
+	// suspending her is a real external change; Felix was already deactivated
+	// in UniFi long ago, so his "suspend" only catches up doorman's own record.
+	// Both are still Status=active locally — that's the state the plan is
+	// proposing to fix.
 	sofia := &domain.Member{
 		ID:            "seed-sofia",
-		GoogleEmail:   "smarino@" + orgDomain,
-		GoogleUserID:  "gid-sofia",
 		UnifiUserID:   "uid-sofia",
 		FirstName:     "Sofia",
 		LastName:      "Marino",
@@ -434,7 +393,6 @@ func seed(dbPath, fixturePath string) error {
 		PlanName:      "Maker Membership",
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, sofia); err != nil {
 		return fmt.Errorf("upsert sofia: %w", err)
@@ -443,7 +401,6 @@ func seed(dbPath, fixturePath string) error {
 		MemberID:       sofia.ID,
 		WixOrderStatus: "CANCELED",
 		WixPlanName:    sofia.PlanName,
-		GoogleExists:   true,
 		UnifiExists:    true,
 		UnifiStatus:    "ACTIVE",
 		UnifiHasPolicy: true,
@@ -452,8 +409,6 @@ func seed(dbPath, fixturePath string) error {
 
 	felix := &domain.Member{
 		ID:            "seed-felix",
-		GoogleEmail:   "fito@" + orgDomain,
-		GoogleUserID:  "gid-felix",
 		UnifiUserID:   "uid-felix",
 		FirstName:     "Felix",
 		LastName:      "Ito",
@@ -461,26 +416,22 @@ func seed(dbPath, fixturePath string) error {
 		PlanName:      "Maker Membership",
 		ManagedBy:     domain.ManagedByWix,
 		Status:        domain.StatusMemberActive,
-		WelcomeSent:   true,
 	}
 	if err := st.Upsert(ctx, felix); err != nil {
 		return fmt.Errorf("upsert felix: %w", err)
 	}
 	statuses = append(statuses, domain.MemberStatus{
-		MemberID:        felix.ID,
-		WixOrderStatus:  "CANCELED",
-		WixPlanName:     felix.PlanName,
-		GoogleExists:    true,
-		GoogleSuspended: true,
-		UnifiExists:     true,
-		UnifiStatus:     "INACTIVE",
-		SnapshotAt:      now,
+		MemberID:       felix.ID,
+		WixOrderStatus: "CANCELED",
+		WixPlanName:    felix.PlanName,
+		UnifiExists:    true,
+		UnifiStatus:    "INACTIVE",
+		SnapshotAt:     now,
 	})
 
 	// More families for the /families page (issue #129). Each helper call
 	// adds one dependent row plus its cached snapshot.
 	addDependent := func(m *domain.Member, ms domain.MemberStatus) error {
-		m.WelcomeSent = true
 		if err := st.Upsert(ctx, m); err != nil {
 			return fmt.Errorf("upsert %s %s: %w", m.FirstName, m.LastName, err)
 		}
@@ -492,12 +443,12 @@ func seed(dbPath, fixturePath string) error {
 	// Hana, who joined on her own Wix plan (now ended) and is linked to Alice
 	// as a sponsor fallback — still entitled via Alice for now.
 	if err := addDependent(&domain.Member{
-		SponsorID: aliceNguyenID, GoogleEmail: "mnguyen@" + orgDomain, GoogleUserID: "gid-milo",
+		SponsorID: aliceNguyenID,
 		UnifiUserID: "uid-milo", FirstName: "Milo", LastName: "Nguyen", PersonalEmail: "milo.nguyen@gmail.com",
 		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
 	}, domain.MemberStatus{
 		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
-		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true, UnifiHasPolicy: true,
+		UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true, UnifiHasPolicy: true,
 		Problems: []string{"wix_ending_soon"},
 	}); err != nil {
 		return err
@@ -505,25 +456,25 @@ func seed(dbPath, fixturePath string) error {
 	// A dependent added from the dashboard with no door user, whose UniFi
 	// user already exists unlinked: the next sync pass adopts it by email.
 	ivy := &domain.Member{
-		SponsorID: aliceNguyenID, GoogleEmail: "inguyen@" + orgDomain, GoogleUserID: "gid-ivy",
+		SponsorID: aliceNguyenID,
 		FirstName: "Ivy", LastName: "Nguyen", PersonalEmail: "ivy.nguyen@gmail.com",
 		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive,
 	}
 	if err := addDependent(ivy, domain.MemberStatus{
 		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
-		GoogleExists: true, Problems: []string{"missing_unifi_account"},
+		Problems: []string{"missing_unifi_account"},
 	}); err != nil {
 		return err
 	}
 	ivyID = ivy.ID
 	if err := addDependent(&domain.Member{
-		SponsorID: aliceNguyenID, WixMemberID: "wix-hana", GoogleEmail: "hnguyen@" + orgDomain,
-		GoogleUserID: "gid-hana", UnifiUserID: "uid-hana", FirstName: "Hana", LastName: "Nguyen",
+		SponsorID: aliceNguyenID, WixMemberID: "wix-hana",
+		UnifiUserID: "uid-hana", FirstName: "Hana", LastName: "Nguyen",
 		PersonalEmail: "hana.nguyen@example.com", PlanName: "Student Membership",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}, domain.MemberStatus{
 		WixOrderStatus: "CANCELED", WixPlanName: "Maker Membership", WixEndDate: &sponsorEndDate, WixEntitled: true,
-		GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasNFC: true, UnifiHasPolicy: true,
+		UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasNFC: true, UnifiHasPolicy: true,
 		Problems: []string{"wix_ending_soon"},
 	}); err != nil {
 		return err
@@ -532,13 +483,11 @@ func seed(dbPath, fixturePath string) error {
 	// therefore not entitled and already suspended.
 	for _, first := range []string{"Luca", "Rosa"} {
 		if err := addDependent(&domain.Member{
-			SponsorID: sofia.ID, GoogleEmail: strings.ToLower(first[:1]) + "marino@" + orgDomain,
-			GoogleUserID: "gid-" + strings.ToLower(first), FirstName: first, LastName: "Marino",
+			SponsorID: sofia.ID, FirstName: first, LastName: "Marino",
 			PersonalEmail: strings.ToLower(first) + ".marino@gmail.com",
 			ManagedBy:     domain.ManagedByFamily, Status: domain.StatusMemberSuspended,
 		}, domain.MemberStatus{
 			WixOrderStatus: "CANCELED", WixPlanName: sofia.PlanName,
-			GoogleExists: true, GoogleSuspended: true,
 		}); err != nil {
 			return err
 		}
@@ -546,26 +495,22 @@ func seed(dbPath, fixturePath string) error {
 	// A dependent whose sponsor is Priya Shah, a manual member — she can't
 	// sponsor (domain.CanSponsor), so Ravi resolves to sponsor_missing.
 	if err := addDependent(&domain.Member{
-		SponsorID: manual.ID, GoogleEmail: "rshah@" + orgDomain, GoogleUserID: "gid-ravi",
+		SponsorID: manual.ID,
 		FirstName: "Ravi", LastName: "Shah", PersonalEmail: "ravi.shah@gmail.com",
 		ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberSuspended,
 	}, domain.MemberStatus{
-		GoogleExists: true, GoogleSuspended: true, Problems: []string{"sponsor_missing"},
+		Problems: []string{"sponsor_missing"},
 	}); err != nil {
 		return err
 	}
 
 	unmatched := []domain.UnmatchedEntry{
-		// A Google + UniFi orphan sharing Frank Mbeki's last name — the /links
+		// A UniFi orphan sharing Frank Mbeki's last name — the /links
 		// family-match tier proposes linking them as his dependent.
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Zola Mbeki", Email: "zola.mbeki@personal.com",
 			ExternalID: "cccccccc-0000-0000-0000-000000000013", FirstName: "Zola", LastName: "Mbeki", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", Label: "Zola Mbeki", Email: "zola.mbeki@personal.com",
-			ExternalID: "gid-zola", FirstName: "Zola", LastName: "Mbeki", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Nora Fields", Email: "nora.fields@personal.com",
 			ExternalID: "cccccccc-0000-0000-0000-00000000000a", FirstName: "Nora", LastName: "Fields", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", Label: "Sandbox Test", Email: "sandbox-test@" + orgDomain,
-			ExternalID: "gid-sandbox", FirstName: "Sandbox", LastName: "Test", SnapshotAt: now},
 		// The two entitled-but-unprovisioned members below are the same people the
 		// newest read-only pass plans to provision (see `pending`).
 		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Owen Brooks", Email: "owen.brooks@example.com",
@@ -579,8 +524,6 @@ func seed(dbPath, fixturePath string) error {
 		// address, so his is a name match that first corrects the UniFi email.
 		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
 			Detail: "Maker Membership", ExternalID: "wix-ivy", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
-			ExternalID: "gid-ivy", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Ivy Calderon", Email: "ivy.calderon@example.com",
 			ExternalID: "cccccccc-0000-0000-0000-00000000000b", FirstName: "Ivy", LastName: "Calderon", SnapshotAt: now},
 
@@ -591,11 +534,6 @@ func seed(dbPath, fixturePath string) error {
 
 		// A few more of each tier, so the /links page's "select all" and bulk-link
 		// controls have enough rows to be worth demonstrating.
-		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Wesley Chen", Email: "wesley.chen@example.com",
-			Detail: "Maker Membership", ExternalID: "wix-wesley", FirstName: "Wesley", LastName: "Chen", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", Label: "Wesley Chen", Email: "wesley.chen@example.com",
-			ExternalID: "gid-wesley", FirstName: "Wesley", LastName: "Chen", SnapshotAt: now},
-
 		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Naomi Ortiz", Email: "naomi.ortiz@example.com",
 			Detail: "Founding Member", ExternalID: "wix-naomi", FirstName: "Naomi", LastName: "Ortiz", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_active_door", Label: "Naomi Ortiz", Email: "naomi.ortiz@example.com",
@@ -621,8 +559,8 @@ func seed(dbPath, fixturePath string) error {
 			ExternalID: "cccccccc-0000-0000-0000-000000000010", FirstName: "Priya", LastName: "Kapoor", SnapshotAt: now},
 
 		// A resubscribed Wix member whose old door user was left deactivated (never
-		// provisioned under doorman) — linking this pair restores their door access
-		// as part of the link, instead of leaving it broken indefinitely.
+		// provisioned under doorman) — linking this pair lets the next pass restore
+		// their door access.
 		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Marcus Webb", Email: "marcus.webb@example.com",
 			Detail: "Maker Membership", ExternalID: "wix-marcus", FirstName: "Marcus", LastName: "Webb", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_inactive_door", Label: "Marcus Webb", Email: "marcus.webb@example.com",
@@ -634,17 +572,9 @@ func seed(dbPath, fixturePath string) error {
 			Detail: "Maker Membership", ExternalID: "wix-derek", FirstName: "Derek", LastName: "Holt", SnapshotAt: now},
 		{Source: "unifi", Problem: "orphan_inactive_door", Label: "Derek Holt", Email: "derek.holt@example.com",
 			ExternalID: "cccccccc-0000-0000-0000-000000000012", FirstName: "Derek", LastName: "Holt", SnapshotAt: now},
-
-		// An entitled member whose pre-existing Google account is suspended — the
-		// per-side badge flags it even though linking itself is a plain, local-only
-		// operation (nothing here needs apply mode).
-		{Source: "wix", Problem: "entitled_not_provisioned", Label: "Nadia Torres", Email: "nadia.torres@example.com",
-			Detail: "Founding Member", ExternalID: "wix-nadia", FirstName: "Nadia", LastName: "Torres", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account_suspended", Label: "Nadia Torres", Email: "nadia.torres@example.com",
-			ExternalID: "gid-nadia", FirstName: "Nadia", LastName: "Torres", SnapshotAt: now},
 	}
 	// Canceled subscribers from before the current door controller, with no
-	// Google/UniFi account left to link. The operator dismissed two of them,
+	// UniFi account left to link. The operator dismissed two of them,
 	// so the Problems page shows its Dismissed section.
 	for _, p := range []struct{ id, first, last string }{
 		{"wix-hal", "Hal", "Brennan"}, {"wix-june", "June", "Akers"}, {"wix-rosa", "Rosa", "Delgado"},
@@ -684,27 +614,25 @@ func seed(dbPath, fixturePath string) error {
 		})
 	}
 	pending = append(pending, []domain.PlannedAction{
-		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "entitled again; reactivate"},
-		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.GoogleEmail, Reason: "active but missing UniFi door user"},
-		{Type: domain.ActionAdoptUnifi, MemberID: ivyID, Label: "Ivy Nguyen", Email: "inguyen@" + orgDomain, Reason: "active but missing UniFi door user; will adopt existing UniFi user Ivy Nguyen (ivy.nguyen@gmail.com)"},
-		{Type: domain.ActionFixUnifiPolicy, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "mbell@" + orgDomain, Reason: "active but UniFi door user lacks the base access policy"},
+		{Type: domain.ActionReactivate, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "marcus.bell@example.com", Reason: "entitled again; reactivate"},
+		{Type: domain.ActionCompleteUnifi, MemberID: manual.ID, Label: "Priya Shah", Email: manual.PersonalEmail, Reason: "active but missing UniFi door user"},
+		{Type: domain.ActionAdoptUnifi, MemberID: ivyID, Label: "Ivy Nguyen", Email: "ivy.nguyen@gmail.com", Reason: "active but missing UniFi door user; will adopt existing UniFi user Ivy Nguyen (ivy.nguyen@gmail.com)"},
+		{Type: domain.ActionFixUnifiPolicy, MemberID: "seed-marcus", Label: "Marcus Bell", Email: "marcus.bell@example.com", Reason: "active but UniFi door user lacks the base access policy"},
 		{Type: domain.ActionUpdateName, MemberID: noName.ID, Label: "Nadia Torres", Email: noName.PersonalEmail, Reason: `name changed in Wix: "(no name)" → "Nadia Torres"`},
-		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "smarino@" + orgDomain, Reason: "no longer entitled; suspend"},
-		{Type: domain.ActionDeprovision, MemberID: "seed-felix", Label: "Felix Ito", Email: "fito@" + orgDomain, Reason: "no longer entitled; suspend"},
-		{Type: domain.ActionResendWelcome, MemberID: "seed-hana", Label: "Hana Berg", Email: "hberg@" + orgDomain, Reason: "welcome email not yet delivered"},
+		{Type: domain.ActionDeprovision, MemberID: "seed-sofia", Label: "Sofia Marino", Email: "sofia.marino@gmail.com", Reason: "no longer entitled; suspend"},
+		{Type: domain.ActionDeprovision, MemberID: "seed-felix", Label: "Felix Ito", Email: "felix.ito@gmail.com", Reason: "no longer entitled; suspend"},
 	}...)
 	// An earlier applied pass with its own actions, so opening a non-newest pass in
 	// the history isn't empty either.
 	appliedActions := []domain.PlannedAction{
 		{Type: domain.ActionProvision, WixMemberID: "wix-erin", Label: "Erin Johanssen", Email: "erin.johanssen@example.com", Reason: "entitled Wix member with no account yet"},
-		{Type: domain.ActionResendWelcome, MemberID: "seed-jae", Label: "Jae Park", Email: "jpark@" + orgDomain, Reason: "welcome email not yet delivered"},
 	}
 	runs := []struct {
 		run     domain.ReconcileRun
 		actions []domain.PlannedAction
 	}{
 		{run: domain.ReconcileRun{StartedAt: now.Add(-6 * time.Hour), Duration: 2050 * time.Millisecond, Entitled: 12, DryRun: true}},
-		{run: domain.ReconcileRun{StartedAt: now.Add(-5 * time.Hour), Duration: 3100 * time.Millisecond, Entitled: 12, Provisioned: 1, WelcomeSent: 1}, actions: appliedActions},
+		{run: domain.ReconcileRun{StartedAt: now.Add(-5 * time.Hour), Duration: 3100 * time.Millisecond, Entitled: 12, Provisioned: 1}, actions: appliedActions},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-4 * time.Hour), Duration: 1980 * time.Millisecond, Entitled: 12, DryRun: true}},
 		{run: domain.ReconcileRun{StartedAt: now.Add(-3 * time.Hour), Duration: 2600 * time.Millisecond, Entitled: 12, Reactivated: 1}},
 		// A pass that couldn't run at all (issue #118): no counts or plan, just why.
@@ -714,11 +642,11 @@ func seed(dbPath, fixturePath string) error {
 		}},
 		{run: domain.ReconcileRun{
 			StartedAt: now.Add(-1 * time.Hour), Duration: 4200 * time.Millisecond, Entitled: 11, Suspended: 1, Errors: 1,
-			ErrorMessages: []string{"snapshot: list google users failed: oauth2: cannot fetch token: 400 Bad Request, invalid_grant: Invalid email or User ID"},
+			ErrorMessages: []string{"unifi: deactivate user failed: HTTP 503: service unavailable"},
 		}},
 		{run: domain.ReconcileRun{
 			StartedAt: now, Duration: 2300 * time.Millisecond, Entitled: 12, Provisioned: 8, Reactivated: 1, Suspended: 2,
-			WelcomeSent: 1, DryRun: true, Errors: 1, WithheldCreations: 8,
+			DryRun: true, Errors: 1, WithheldCreations: 8,
 			ErrorMessages: []string{reconcile.CreateGuardError + ": " + guardReason},
 		}, actions: pending},
 	}
@@ -738,26 +666,24 @@ func seed(dbPath, fixturePath string) error {
 	// show: cmd/screenshot captures the first member /audit links to.
 	auditEntries := []domain.AuditEntry{
 		{At: now.Add(-30 * 24 * time.Hour), Actor: "admin", Action: "unmatched.restore", TargetID: felix.UnifiUserID,
-			Detail: "restored UniFi door user Felix Ito <fito@" + orgDomain + ">"},
+			Detail: "restored UniFi door user Felix Ito <felix.ito@gmail.com>"},
 		{At: now.Add(-20 * 24 * time.Hour), Actor: "admin", Action: "waiver.link", TargetID: felix.ID,
 			Detail: "linked Felix Ito <felix.ito@gmail.com> to the waiver Felix Ito signed"},
 		{At: now.Add(-6 * 24 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionFixUnifiPolicy),
-			TargetID: felix.ID, Detail: "Felix Ito <fito@" + orgDomain + ">: active but UniFi door user lacks the base access policy"},
+			TargetID: felix.ID, Detail: "Felix Ito <felix.ito@gmail.com>: active but UniFi door user lacks the base access policy"},
 		{At: now.Add(-2 * 24 * time.Hour), Actor: reconcile.AuditActor,
 			Action:   reconcile.AuditAction(domain.ActionDeprovision) + reconcile.AuditFailedSuffix,
-			TargetID: felix.ID, Detail: "Felix Ito <fito@" + orgDomain + ">: no longer entitled; suspend — failed: unifi: 503 Service Unavailable"},
+			TargetID: felix.ID, Detail: "Felix Ito <felix.ito@gmail.com>: no longer entitled; suspend — failed: unifi: 503 Service Unavailable"},
 		{At: now.Add(-50 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionDeprovision),
-			TargetID: "seed-sofia", Detail: "Sofia Marino <smarino@" + orgDomain + ">: no longer entitled; suspend"},
+			TargetID: "seed-sofia", Detail: "Sofia Marino <sofia.marino@gmail.com>: no longer entitled; suspend"},
 		{At: now.Add(-49 * time.Hour), Actor: reconcile.AuditActor, Action: reconcile.AuditAction(domain.ActionFixUnifiPolicy),
-			TargetID: "seed-marcus", Detail: "Marcus Bell <mbell@" + orgDomain + ">: active but UniFi door user lacks the base access policy"},
+			TargetID: "seed-marcus", Detail: "Marcus Bell <marcus.bell@example.com>: active but UniFi door user lacks the base access policy"},
 		{At: now.Add(-26 * time.Hour), Actor: "admin", Action: "member.create", TargetID: manual.ID,
 			Detail: "created manual member Priya Shah <" + manual.PersonalEmail + ">"},
 		{At: now.Add(-5 * time.Hour), Actor: "admin", Action: "link.apply", TargetID: "wix-erin",
 			Detail: "linked Wix member Erin Johanssen (email tier)"},
-		{At: now.Add(-3 * time.Hour), Actor: "admin", Action: "member.resend_welcome", TargetID: "seed-jae",
-			Detail: "resent welcome email to Jae Park <jpark@" + orgDomain + ">"},
 		{At: now.Add(-90 * time.Minute), Actor: "admin", Action: "member.deprovision", TargetID: "seed-felix",
-			Detail: "deprovisioned manual member Felix Ito <fito@" + orgDomain + ">"},
+			Detail: "deprovisioned manual member Felix Ito <felix.ito@gmail.com>"},
 		{At: now.Add(-20 * time.Minute), Actor: "admin", Action: "plan.reconcile", Detail: "triggered a full reconcile pass"},
 	}
 	// audit_log lists newest first by insertion order, so insert oldest first,

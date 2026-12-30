@@ -22,9 +22,9 @@ var ErrLinkNeedsApply = errors.New("this link corrects the UniFi user's email, w
 // the caller wait out something that can run far longer than its own request.
 var ErrBusy = errors.New("another operation is in progress — try again in a moment")
 
-// LinkAccounts adopts pre-existing Google and/or UniFi accounts into the member
-// row for a Wix member, so later passes see them as already provisioned instead
-// of creating duplicates. It re-reads Wix orders to derive the row's status from
+// LinkAccounts adopts a pre-existing UniFi account into the member
+// row for a Wix member, so later passes see it as already provisioned instead
+// of creating a duplicate. It re-reads Wix orders to derive the row's status from
 // current entitlement rather than assuming active. It never reactivates a
 // deactivated UniFi door user itself — if the member turns out to be entitled,
 // the next reconcile pass reactivates it as ordinary drift correction, same as
@@ -34,11 +34,8 @@ func (e *Engine) LinkAccounts(ctx context.Context, req domain.LinkRequest, apply
 	if req.WixMemberID == "" {
 		return errors.New("link: wix member id required")
 	}
-	if req.GoogleUserID == "" && req.GoogleEmail == "" && req.UnifiUserID == "" {
-		return errors.New("link: nothing to link (no Google or UniFi account given)")
-	}
-	if req.UnifiEmailFix != "" && req.UnifiUserID == "" {
-		return errors.New("link: email correction given without a UniFi user")
+	if req.UnifiUserID == "" {
+		return errors.New("link: nothing to link (no UniFi account given)")
 	}
 
 	// UniFi email correction first: if it fails we haven't claimed anything in
@@ -80,23 +77,12 @@ func (e *Engine) LinkAccounts(ctx context.Context, req domain.LinkRequest, apply
 			PersonalEmail: req.PersonalEmail,
 			PlanName:      req.PlanName,
 			ManagedBy:     domain.ManagedByWix,
-			// The account already exists and the member already has its password:
-			// nothing to welcome them to. Left false, ListWelcomePending would pick
-			// the row up and resendWelcome would reset a working Google password and
-			// mail out a temporary one.
-			WelcomeSent: true,
 		}
 	default:
 		return fmt.Errorf("link: look up member: %w", err)
 	}
 	row.Status = status
 
-	if req.GoogleEmail != "" {
-		row.GoogleEmail = req.GoogleEmail
-	}
-	if req.GoogleUserID != "" {
-		row.GoogleUserID = req.GoogleUserID
-	}
 	if req.UnifiUserID != "" {
 		row.UnifiUserID = req.UnifiUserID
 	}
@@ -106,12 +92,12 @@ func (e *Engine) LinkAccounts(ctx context.Context, req domain.LinkRequest, apply
 
 	e.log.Info("linked pre-existing accounts to member",
 		"wix_member_id", req.WixMemberID, "member_id", row.ID,
-		"google_email", row.GoogleEmail, "unifi_user_id", row.UnifiUserID,
+		"unifi_user_id", row.UnifiUserID,
 		"unifi_email_fix", req.UnifiEmailFix != "", "status", status)
 	return nil
 }
 
-// LinkFamily adopts pre-existing Google and/or UniFi accounts into a
+// LinkFamily adopts a pre-existing UniFi account into a
 // family-managed dependent member row, whose access rides on the sponsor's
 // entitlement rather than an order of its own (see ReconcileOnce's family
 // cascade). The sponsor must already be a ManagedByWix member — chaining a
@@ -123,8 +109,8 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 	if req.SponsorID == "" {
 		return errors.New("link family: sponsor id required")
 	}
-	if req.GoogleUserID == "" && req.GoogleEmail == "" && req.UnifiUserID == "" {
-		return errors.New("link family: nothing to link (no Google or UniFi account given)")
+	if req.UnifiUserID == "" {
+		return errors.New("link family: nothing to link (no UniFi account given)")
 	}
 
 	sponsor, err := e.store.GetByID(ctx, req.SponsorID)
@@ -160,20 +146,11 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 			FirstName: req.FirstName,
 			LastName:  req.LastName,
 			ManagedBy: domain.ManagedByFamily,
-			// The account(s) already exist and the dependent already has their
-			// password: nothing to welcome them to (same reasoning as LinkAccounts).
-			WelcomeSent: true,
 		}
 	}
 	row.Status = status
 	if req.PersonalEmail != "" {
 		row.PersonalEmail = req.PersonalEmail
-	}
-	if req.GoogleEmail != "" {
-		row.GoogleEmail = req.GoogleEmail
-	}
-	if req.GoogleUserID != "" {
-		row.GoogleUserID = req.GoogleUserID
 	}
 	if req.UnifiUserID != "" {
 		row.UnifiUserID = req.UnifiUserID
@@ -184,17 +161,17 @@ func (e *Engine) LinkFamily(ctx context.Context, req domain.FamilyLinkRequest) e
 
 	e.log.Info("linked pre-existing accounts to family dependent",
 		"sponsor_id", req.SponsorID, "member_id", row.ID,
-		"google_email", row.GoogleEmail, "unifi_user_id", row.UnifiUserID, "status", status)
+		"unifi_user_id", row.UnifiUserID, "status", status)
 	return nil
 }
 
 // LinkExistingDependent links an already-existing member row to the given
 // Wix-managed sponsor as a fallback for entitlement. Unlike LinkFamily (which
-// adopts external Google/UniFi accounts discovered via the Links page's
+// adopts external UniFi accounts discovered via the Links page's
 // family-match tier) or ProvisionDependent (which creates a brand-new row),
 // this handles the case where both people are already separate rows in
 // doorman — e.g. two members who joined independently and later turn out to
-// be family. It never creates or touches a Google/UniFi account; only the
+// be family. It never creates or touches a UniFi account; only the
 // member row's ManagedBy/SponsorID/Status change.
 //
 // A manual member becomes ManagedByFamily, same as before: it has no orders
@@ -258,7 +235,7 @@ func (e *Engine) LinkExistingDependent(ctx context.Context, sponsorID, memberID 
 
 // RemoveFromFamily detaches a member from its sponsor — the inverse of
 // LinkExistingDependent. Like it, it only changes doorman's own row and never
-// touches a Google/UniFi account:
+// touches a UniFi account:
 //
 //   - A family dependent becomes ManagedByManual with its current Status kept,
 //     so whoever had access keeps it (and whoever was suspended stays so)
@@ -286,10 +263,8 @@ func (e *Engine) RemoveFromFamily(ctx context.Context, id string) (*domain.Membe
 }
 
 // findFamilyRow looks for an existing dependent row this request should update
-// rather than duplicate: first by an identity (Google/UniFi user id) already
-// recorded against this sponsor, then — since the two sides of one dependent
-// can be proposed and confirmed separately when they didn't pair up at
-// proposal time — by the same sponsor and name with the requested side still
+// rather than duplicate: first by a UniFi user id already recorded against
+// this sponsor, then by the same sponsor and name with UnifiUserID still
 // unset. Returns (nil, nil) when nothing matches, meaning a fresh row is
 // warranted.
 func (e *Engine) findFamilyRow(ctx context.Context, req domain.FamilyLinkRequest) (*domain.Member, error) {
@@ -301,9 +276,6 @@ func (e *Engine) findFamilyRow(ctx context.Context, req domain.FamilyLinkRequest
 		if row.SponsorID != req.SponsorID {
 			continue
 		}
-		if req.GoogleUserID != "" && row.GoogleUserID == req.GoogleUserID {
-			return row, nil
-		}
 		if req.UnifiUserID != "" && row.UnifiUserID == req.UnifiUserID {
 			return row, nil
 		}
@@ -314,9 +286,6 @@ func (e *Engine) findFamilyRow(ctx context.Context, req domain.FamilyLinkRequest
 		}
 		if !strings.EqualFold(row.FirstName, req.FirstName) || !strings.EqualFold(row.LastName, req.LastName) {
 			continue
-		}
-		if req.GoogleUserID != "" && row.GoogleUserID == "" {
-			return row, nil
 		}
 		if req.UnifiUserID != "" && row.UnifiUserID == "" {
 			return row, nil

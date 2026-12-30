@@ -12,7 +12,7 @@ import (
 )
 
 // Sandbox is the control surface of sandbox mode (internal/sandbox, built only
-// with -tags sandbox): it reports the fake Wix/Google/UniFi world and changes
+// with -tags sandbox): it reports the fake Wix/UniFi world and changes
 // it between passes. Config.Sandbox is nil in every real deployment, which
 // hides the SANDBOX banner, the Sandbox nav link, and every /sandbox route.
 type Sandbox interface {
@@ -36,17 +36,15 @@ type SandboxView struct {
 	// Overdue are ACTIVE orders the fake clock has carried past their end
 	// date: the page asks whether each renewed or not.
 	Overdue []SandboxOrder
-	Google  []SandboxGoogleUser
 	Door    []SandboxDoorUser
 	Groups  []SandboxGroup
-	Welcome []SandboxWelcome
 	Discord []SandboxDiscordMessage
 	Calls   []SandboxCall
 }
 
 // SandboxFault is one system's injected failure mode.
 type SandboxFault struct {
-	System  string // "wix" | "google" | "unifi" | "mail"
+	System  string // "wix" | "unifi" | "waiverforever"
 	Label   string
 	Current string
 	Options []SandboxOption
@@ -63,12 +61,6 @@ type SandboxOrder struct {
 	EndDate                                 *time.Time
 }
 
-// SandboxGoogleUser is one fake Workspace account.
-type SandboxGoogleUser struct {
-	Email, Name string
-	Suspended   bool
-}
-
 // SandboxDoorUser is one fake UniFi door user.
 type SandboxDoorUser struct {
 	ID, Name, Email, Status string
@@ -82,13 +74,6 @@ type SandboxGroup struct {
 	ID, Name string
 	Role     bool
 	Members  int
-}
-
-// SandboxWelcome is one welcome email the fake mailer captured. The temporary
-// password is shown here only; it never reaches the database.
-type SandboxWelcome struct {
-	At                         time.Time
-	To, Username, TempPassword string
 }
 
 // SandboxDiscordMessage is one message the bot would have posted.
@@ -115,7 +100,7 @@ type SandboxCall struct {
 }
 
 // sandboxBannerText is the persistent banner every page shows in sandbox mode.
-const sandboxBannerText = "SANDBOX: fake Wix, Google, UniFi, and Discord. Nothing here touches production."
+const sandboxBannerText = "SANDBOX: fake Wix, UniFi, and Discord. Nothing here touches production."
 
 func (s *Server) handleSandbox(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.Sandbox == nil {

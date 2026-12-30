@@ -29,7 +29,7 @@ templ (s *Server) MembersPage(members []memberView, canWrite, showWaivers bool) 
 		<table id="members" class="sortable">
 			<thead>
 				<tr>
-					<th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>Google</th><th>UniFi</th>
+					<th>Name</th><th>Email</th><th>Plan</th><th>Wix</th><th>UniFi</th>
 					if showWaivers {
 						<th>Waiver</th>
 					}
@@ -77,7 +77,6 @@ templ MemberRows(members []memberView, empty string, showWaivers bool) {
 				}
 			</td>
 			<td>@badge(wixBadge(v))</td>
-			<td>@badge(googleBadge(v))</td>
 			<td>@badge(unifiBadge(v))</td>
 			if showWaivers {
 				<td>@badge(waiverListBadge(v.Status.WaiverState))</td>

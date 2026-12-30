@@ -21,7 +21,7 @@ import (
 func TestSandboxBuild(t *testing.T) {
 	t.Setenv("WEB_ADDR", ":0")
 	t.Setenv("WEB_PASSWORD", "x")
-	t.Setenv("WORKSPACE_DOMAIN", "env.example")
+	t.Setenv("ORG_EMAIL_DOMAIN", "env.example")
 	t.Setenv("HEARTBEAT_URL", "https://hc.example/ping/secret")
 	t.Setenv("STATE_DB_PATH", "")
 	cfg, err := config.LoadForServe(config.ServeFlags{Sandbox: true})
@@ -40,11 +40,11 @@ func TestSandboxBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.cfg.WorkspaceDomain != "env.example" {
-		t.Errorf("domain = %q, want the env value", a.cfg.WorkspaceDomain)
+	if a.cfg.OrgEmailDomain != "env.example" {
+		t.Errorf("domain = %q, want the env value", a.cfg.OrgEmailDomain)
 	}
-	if a.cfg.UnifiBaseAccessPolicyID != "policy-members" || len(a.cfg.UnifiGoogleRoles) != 1 {
-		t.Errorf("scenario settings not applied: policy=%q roles=%v", a.cfg.UnifiBaseAccessPolicyID, a.cfg.UnifiGoogleRoles)
+	if a.cfg.UnifiBaseAccessPolicyID != "policy-members" {
+		t.Errorf("scenario settings not applied: policy=%q", a.cfg.UnifiBaseAccessPolicyID)
 	}
 	if a.cfg.HeartbeatURL != "" {
 		t.Error("heartbeat not ignored")

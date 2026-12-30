@@ -19,7 +19,7 @@ import (
 func seedManualMember(t *testing.T, st *store.Memory, status string) *domain.Member {
 	t.Helper()
 	m := &domain.Member{
-		GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "gid-1", UnifiUserID: "uid-1",
+		UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Doe", PersonalEmail: "jane@personal.com",
 		ManagedBy: domain.ManagedByManual, Status: status,
 	}
@@ -65,7 +65,7 @@ func assertNoAudit(t *testing.T, st *store.Memory) {
 func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
 	t.Helper()
 	m := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "wix@cfmakers.com",
+		WixMemberID: "wix-1", PersonalEmail: "wix@example.com",
 		FirstName: "Wanda", LastName: "Wix",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
@@ -78,7 +78,7 @@ func seedWixMember(t *testing.T, st *store.Memory) *domain.Member {
 func seedFamilyMember(t *testing.T, st *store.Memory, sponsorID, status string) *domain.Member {
 	t.Helper()
 	m := &domain.Member{
-		SponsorID: sponsorID, GoogleEmail: "kid@cfmakers.com",
+		SponsorID: sponsorID,
 		FirstName: "Kid", LastName: "Doe", PersonalEmail: "kid@personal.com",
 		ManagedBy: domain.ManagedByFamily, Status: status,
 	}
@@ -96,7 +96,7 @@ func TestHandleCreateManualMember_Success(t *testing.T) {
 
 	req, _ := http.NewRequest("POST", ts.URL+"/members/new", strings.NewReader(url.Values{
 		"first": {"Jane"}, "last": {"Doe"}, "personal_email": {"jane@personal.com"},
-		"with_google": {"on"}, "with_unifi": {"on"},
+		"with_unifi": {"on"},
 	}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth("admin", "secret")
@@ -117,7 +117,7 @@ func TestHandleCreateManualMember_Success(t *testing.T) {
 		t.Fatalf("createCalls = %d, want 1", len(calls))
 	}
 	got := calls[0]
-	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || !got.WithGoogle || !got.WithUnifi {
+	if got.First != "Jane" || got.Last != "Doe" || got.PersonalEmail != "jane@personal.com" || !got.WithUnifi {
 		t.Errorf("CreateManualMember called with %+v", got)
 	}
 	assertOneAudit(t, st, "member.create", "new-member-id", "admin")
@@ -331,47 +331,6 @@ func TestHandleDeprovisionReactivateManualMember_RejectFamilyMember(t *testing.T
 	}
 }
 
-func TestHandleResendWelcomeManualMember(t *testing.T) {
-	fr := &fakeReconciler{}
-	ts, st := newTestServerWith(t, fr)
-	m := seedManualMember(t, st, domain.StatusMemberActive)
-
-	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", status)
-	}
-	if calls := fr.resendCalls(); len(calls) != 1 || calls[0] != m.ID {
-		t.Errorf("resends = %v, want [%s]", calls, m.ID)
-	}
-	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
-}
-
-func TestHandleResendWelcomeMember_WorksForWixMember(t *testing.T) {
-	// Unlike deprovision/reactivate/delete, resend-welcome isn't manual-only.
-	fr := &fakeReconciler{}
-	ts, st := newTestServerWith(t, fr)
-	m := seedWixMember(t, st)
-
-	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", status)
-	}
-	if calls := fr.resendCalls(); len(calls) != 1 || calls[0] != m.ID {
-		t.Errorf("resends = %v, want [%s]", calls, m.ID)
-	}
-	assertOneAudit(t, st, "member.resend_welcome", m.ID, "admin")
-}
-
-func TestHandleResendWelcomeMember_UnknownID(t *testing.T) {
-	fr := &fakeReconciler{}
-	ts, _ := newTestServerWith(t, fr)
-
-	status, _ := postForm(t, ts.URL, "/members/nope/resend-welcome", nil)
-	if status != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", status)
-	}
-}
-
 func TestHandleManualMemberActions_RejectNonManual(t *testing.T) {
 	// None of these are pre-checked in web anymore — reconcile.Engine enforces
 	// the managed_by rule via domain.Allow — so the fake stands in for it here.
@@ -400,23 +359,11 @@ func TestHandleManualMemberActions_BusyReconciler(t *testing.T) {
 	assertNoAudit(t, st)
 }
 
-func TestHandleResendWelcomeManualMember_BusyReconciler(t *testing.T) {
-	fr := &fakeReconciler{resendErr: reconcile.ErrBusy}
-	ts, st := newTestServerWith(t, fr)
-	m := seedManualMember(t, st, domain.StatusMemberActive)
-
-	status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/resend-welcome", nil)
-	if status != http.StatusConflict {
-		t.Errorf("status = %d, want 409", status)
-	}
-	assertNoAudit(t, st)
-}
-
 func TestHandleManualMemberActions_NilReconciler(t *testing.T) {
 	ts, st := newTestServer(t)
 	m := seedManualMember(t, st, domain.StatusMemberActive)
 
-	for _, action := range []string{"deprovision", "reactivate", "delete", "resend-welcome"} {
+	for _, action := range []string{"deprovision", "reactivate", "delete"} {
 		status, _ := postForm(t, ts.URL, "/members/"+m.ID+"/"+action, nil)
 		if status != http.StatusForbidden {
 			t.Errorf("%s without reconciler: status = %d, want 403", action, status)
@@ -442,11 +389,6 @@ func TestMemberPage_ShowsActionsOnlyWhenWritable(t *testing.T) {
 	}
 	if strings.Contains(body, ">Reactivate<") {
 		t.Error("active member should not show Reactivate")
-	}
-	// No snapshot saved for this member, so GoogleExists is false — resend
-	// welcome has nothing to reset and shouldn't render.
-	if strings.Contains(body, ">Resend welcome email<") {
-		t.Error("member with no Google account should not show Resend welcome email")
 	}
 
 	// dashboard-only mode: no reconciler, so no action buttons at all.
@@ -482,41 +424,14 @@ func TestMemberPage_FamilyMemberShowsEditAndDeleteButNotDeprovisionReactivate(t 
 	}
 }
 
-func TestMemberPage_ShowsResendWelcomeOnlyWhenGoogleAccountExists(t *testing.T) {
-	fr := &fakeReconciler{}
-	ts, st := newTestServerWith(t, fr)
-	m := seedManualMember(t, st, domain.StatusMemberActive)
-	if err := st.SaveSnapshot(context.Background(), []domain.MemberStatus{
-		{MemberID: m.ID, GoogleExists: true},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	status, body := getBody(t, ts.URL, "/members/"+m.ID)
-	if status != http.StatusOK {
-		t.Fatalf("status = %d, want 200", status)
-	}
-	if !strings.Contains(body, ">Resend welcome email<") {
-		t.Error("member with a Google account should show Resend welcome email")
-	}
-}
-
-func TestMemberPage_WixMemberShowsOnlyResendWelcome(t *testing.T) {
+func TestMemberPage_WixMemberHidesManualActions(t *testing.T) {
 	fr := &fakeReconciler{}
 	ts, st := newTestServerWith(t, fr)
 	m := seedWixMember(t, st)
-	if err := st.SaveSnapshot(context.Background(), []domain.MemberStatus{
-		{MemberID: m.ID, GoogleExists: true},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
 
 	status, body := getBody(t, ts.URL, "/members/"+m.ID)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
-	}
-	if !strings.Contains(body, ">Resend welcome email<") {
-		t.Error("Wix member with a Google account should show Resend welcome email")
 	}
 	for _, unwanted := range []string{">Edit<", ">Deprovision<", ">Reactivate<", ">Delete<"} {
 		if strings.Contains(body, unwanted) {
@@ -570,7 +485,7 @@ func TestMemberPage_ShowsWixMemberWithSponsorFallbackAsDependent(t *testing.T) {
 	ts, st := newTestServerWith(t, fr)
 	sponsor := seedWixMember(t, st)
 	fallback := &domain.Member{
-		WixMemberID: "wix-fallback", SponsorID: sponsor.ID, GoogleEmail: "fallback@cfmakers.com",
+		WixMemberID: "wix-fallback", SponsorID: sponsor.ID, PersonalEmail: "fallback@example.com",
 		FirstName: "Fallback", LastName: "Wixer",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}

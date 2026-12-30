@@ -55,8 +55,6 @@ type fakeReconciler struct {
 	reactivErr      error
 	deletes         []string
 	deleteErr       error
-	resends         []string
-	resendErr       error
 	removeFamily    []string
 	removeFamilyErr error
 	clearUnifi      []string
@@ -170,10 +168,6 @@ func (f *fakeReconciler) Do(_ context.Context, op reconcile.Op) (*domain.Member,
 		f.clearUnifiMany = append(f.clearUnifiMany, args.IDs)
 		*args.Out = f.clearManyResult
 		return nil, f.clearManyErr
-	case reconcile.OpResendWelcome:
-		id := op.Args.(string)
-		f.resends = append(f.resends, id)
-		return nil, f.resendErr
 	default:
 		panic(fmt.Sprintf("fakeReconciler.Do: unhandled op kind %q", op.Kind))
 	}
@@ -225,12 +219,6 @@ func (f *fakeReconciler) deleteCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.deletes...)
-}
-
-func (f *fakeReconciler) resendCalls() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.resends...)
 }
 
 func (f *fakeReconciler) linkCalls() []domain.LinkRequest {
@@ -331,9 +319,10 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 	ts, st := newTestServer(t)
 
 	member := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1",
+		WixMemberID: "wix-1",
 		UnifiUserID: "uid-1", FirstName: "Jane", LastName: "Smith",
-		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+		PersonalEmail: "jane@example.com",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, member); err != nil {
 		t.Fatal(err)
@@ -341,7 +330,7 @@ func TestPagesRenderWithValidAuth(t *testing.T) {
 	if err := st.SaveSnapshot(ctx,
 		[]domain.MemberStatus{{
 			MemberID: member.ID, WixEntitled: true, WixOrderStatus: "ACTIVE", WixPlanName: "Maker",
-			GoogleExists: true, UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true,
+			UnifiExists: true, UnifiStatus: "ACTIVE", UnifiHasPIN: true,
 			Problems: []string{"org_domain_email"}, SnapshotAt: time.Now(),
 		}},
 		[]domain.UnmatchedEntry{{Source: "unifi", Problem: "orphan_active_door", Label: "Stray Door", SnapshotAt: time.Now()}},

@@ -3,7 +3,7 @@ services:
   # container's network namespace and publishes no host port, so the LAN
   # can't reach it; `tailscale serve` (tailscale/serve.json) terminates HTTPS
   # at https://doorman.<tailnet>.ts.net and proxies to doorman on loopback.
-  # Outbound traffic (UniFi on the LAN, Wix, Google) leaves through this
+  # Outbound traffic (UniFi on the LAN, Wix) leaves through this
   # container's normal Docker network, as before. See README "Tailscale access".
   tailscale:
     image: tailscale/tailscale:v1.104.4
@@ -40,9 +40,9 @@ services:
     environment:
       # --- non-secret config (safe to commit) ---
       WIX_SITE_ID: ${WIX_SITE_ID:?set WIX_SITE_ID}
-      WORKSPACE_DOMAIN: ${WORKSPACE_DOMAIN:?set WORKSPACE_DOMAIN}
-      GOOGLE_IMPERSONATE: ${GOOGLE_IMPERSONATE:?set GOOGLE_IMPERSONATE}
-      GOOGLE_SA_JSON_PATH: /secrets/sa.json
+      # Optional: organization email domain to flag in UniFi (e.g. cfmakers.com).
+      # Empty disables the org-domain-email audit check.
+      ORG_EMAIL_DOMAIN: ${ORG_EMAIL_DOMAIN:-}
       UNIFI_BASE_URL: ${UNIFI_BASE_URL:?set UNIFI_BASE_URL}
       # The console's certificate, pinned (README "Pinning the UniFi console
       # certificate"); mounted below from secrets/unifi-console.pem.
@@ -62,10 +62,6 @@ services:
       RECONCILE_APPLY: ${RECONCILE_APPLY:-false}
       LINKS_APPLY: ${LINKS_APPLY:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      # Provisioning switches (see README "Provisioning switches"): on|off, both
-      # default on. Set in .env, e.g. WELCOME_EMAIL=off.
-      GOOGLE_PROVISIONING: ${GOOGLE_PROVISIONING:-on}
-      WELCOME_EMAIL: ${WELCOME_EMAIL:-on}
       # Loopback only: just `tailscale serve`, in the same network namespace,
       # can reach it — not the LAN, and not other containers on this host.
       WEB_ADDR: 127.0.0.1:8080
@@ -103,7 +99,6 @@ services:
       MAX_SUSPEND_PER_PASS: ${MAX_SUSPEND_PER_PASS:-}
     volumes:
       - doorman-data:/data
-      - ./secrets/sa.json:/secrets/sa.json:ro
       - ./secrets/unifi-console.pem:/secrets/unifi-console.pem:ro
 
   # Rotating backups of doorman's database, taken live (see backup/backup.sh

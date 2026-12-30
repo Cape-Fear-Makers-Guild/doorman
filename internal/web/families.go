@@ -171,7 +171,7 @@ func (fv *familiesView) filter(q string, problemsOnly bool) {
 			return true
 		}
 		hay := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " +
-			v.Member.PersonalEmail + " " + v.Member.GoogleEmail)
+			v.Member.PersonalEmail)
 		return strings.Contains(hay, q)
 	}
 	fams := fv.Families[:0:0]
@@ -237,7 +237,7 @@ func memberName(v memberView) string {
 	return "(no name)"
 }
 
-// accessBadge is the (class, text) pill for a member's own Google/UniFi
+// accessBadge is the (class, text) pill for a member's own UniFi
 // access state (Member.Status), shown beside the entitlement badge on
 // /families so "entitled but still suspended" (or the reverse) reads as two
 // distinct facts rather than two ambiguous "active" pills.

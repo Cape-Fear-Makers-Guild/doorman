@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package link proposes links between unmatched Wix/Google/UniFi entries so an
+// Package link proposes links between unmatched Wix and UniFi entries so an
 // operator can adopt accounts that were created out-of-band (before doorman, or
 // by hand) instead of letting the next reconcile pass create duplicates.
 //
@@ -19,14 +19,10 @@ import (
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
-// Confidence tiers for a proposal. Tiering is driven entirely by the UniFi
-// side: Google's address is expected to differ from Wix's (it's the org
-// address; audit.Classify flags that same shape as a problem on a UniFi
-// door user, see EmailFix), so a Google-only name match is the normal case
-// and doesn't affect the tier — only whether UniFi needed one does.
+// Confidence tiers for a proposal.
 const (
-	// TierEmail means UniFi's email (if present at all) already agrees with
-	// Wix's, so linking is a local-only operation: nothing gets corrected.
+	// TierEmail means UniFi's email already agrees with Wix's, so linking is a
+	// local-only operation: nothing gets corrected.
 	TierEmail = "email"
 	// TierName means UniFi matched by name, its email differing from Wix's.
 	// Adopting it corrects the door user's email as part of the link (see
@@ -46,12 +42,11 @@ type EmailFix struct {
 }
 
 // Candidate is one proposed link: an unmatched, entitled Wix member plus the
-// Google and/or UniFi orphan believed to be the same person.
+// UniFi orphan believed to be the same person.
 type Candidate struct {
 	ID       string // stable across snapshots; the value a confirmation posts back
 	Tier     string // TierEmail | TierName
 	Wix      domain.UnmatchedEntry
-	Google   *domain.UnmatchedEntry
 	Unifi    *domain.UnmatchedEntry
 	EmailFix *EmailFix // set only when the UniFi side matched by name
 }
@@ -74,10 +69,6 @@ func (c Candidate) Request() domain.LinkRequest {
 		PersonalEmail: c.Wix.Email,
 		PlanName:      c.Wix.Detail,
 	}
-	if c.Google != nil {
-		req.GoogleEmail = c.Google.Email
-		req.GoogleUserID = c.Google.ExternalID
-	}
 	if c.Unifi != nil {
 		req.UnifiUserID = c.Unifi.ExternalID
 	}
@@ -87,20 +78,15 @@ func (c Candidate) Request() domain.LinkRequest {
 	return req
 }
 
-// Propose pairs each unmatched, entitled Wix entry with the Google and/or UniFi
-// orphan that is the same person, preferring an exact email match and falling
-// back to a name match when the addresses differ.
-//
-// Every proposal is anchored on a Wix entry: linking Google to UniFi with no
-// entitlement behind it would mint a manual member row, which is structurally
-// exempt from auto-deprovisioning, so that is deliberately out of scope.
+// Propose pairs each unmatched, entitled Wix entry with the UniFi orphan that
+// is the same person, preferring an exact email match and falling back to a
+// name match when the addresses differ.
 //
 // Ambiguity is dropped rather than guessed: if a key matches more than one entry
-// on either side, that side is left out (and a proposal with neither side left is
-// discarded). Entries lacking an ExternalID can't be linked and are ignored.
+// on either side, no proposal is made. Entries lacking an ExternalID can't be
+// linked and are ignored.
 func Propose(entries []domain.UnmatchedEntry) []Candidate {
-	var wixEntries []domain.UnmatchedEntry
-	var google, unifi []domain.UnmatchedEntry
+	var wixEntries, unifi []domain.UnmatchedEntry
 	for _, e := range entries {
 		if e.ExternalID == "" {
 			continue
@@ -108,14 +94,11 @@ func Propose(entries []domain.UnmatchedEntry) []Candidate {
 		switch e.Source {
 		case "wix":
 			wixEntries = append(wixEntries, e)
-		case "google":
-			google = append(google, e)
 		case "unifi":
 			unifi = append(unifi, e)
 		}
 	}
 
-	googleByEmail, googleByName := index(google)
 	unifiByEmail, unifiByName := index(unifi)
 	// The anchor side has to be unambiguous too: two entitled Wix members sharing
 	// an email or a name must not both claim the same orphan.
@@ -123,13 +106,12 @@ func Propose(entries []domain.UnmatchedEntry) []Candidate {
 
 	out := make([]Candidate, 0, len(wixEntries))
 	for _, w := range wixEntries {
-		g, _ := match(w, googleByEmail, googleByName, wixByEmail, wixByName)
 		u, uTier := match(w, unifiByEmail, unifiByName, wixByEmail, wixByName)
-		if g == nil && u == nil {
+		if u == nil {
 			continue
 		}
 
-		c := Candidate{Tier: TierEmail, Wix: w, Google: g, Unifi: u}
+		c := Candidate{Tier: TierEmail, Wix: w, Unifi: u}
 		if uTier == TierName {
 			c.Tier = TierName
 			c.EmailFix = &EmailFix{UnifiUserID: u.ExternalID, Current: u.Email, Wanted: w.Email}
@@ -212,12 +194,10 @@ func nameKey(e domain.UnmatchedEntry) string {
 // operator never saw.
 func candidateID(c Candidate) string {
 	parts := []string{c.Tier, c.Wix.ExternalID}
-	for _, e := range []*domain.UnmatchedEntry{c.Google, c.Unifi} {
-		if e == nil {
-			parts = append(parts, "")
-			continue
-		}
-		parts = append(parts, e.ExternalID)
+	if c.Unifi != nil {
+		parts = append(parts, c.Unifi.ExternalID)
+	} else {
+		parts = append(parts, "")
 	}
 	if c.EmailFix != nil {
 		parts = append(parts, c.EmailFix.Current, c.EmailFix.Wanted)

@@ -20,9 +20,9 @@ import (
 // empty-database tripwire, the mass-suspension guard, and a person's
 // override of each.
 
-func newGuardEngine(w WixClient, dir Directory, door DoorAccess, st store.Store) *Engine {
-	return New(w, dir, &fakeMail{}, door, st, discardLogger(), Options{
-		WorkspaceDomain:    "cfmakers.com",
+func newGuardEngine(w WixClient, door DoorAccess, st store.Store) *Engine {
+	return New(w, door, st, discardLogger(), Options{
+		OrgEmailDomain:     "cfmakers.com",
 		BaseAccessPolicyID: "policy-base",
 		Now:                func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
 	})
@@ -44,8 +44,8 @@ func guardFixture(t *testing.T, existing, fresh int) (*fakeWix, store.Store) {
 		add(id)
 		if err := st.Upsert(ctx, &domain.Member{
 			WixMemberID: id, FirstName: "First" + id, LastName: "Last", PersonalEmail: id + "@personal.com",
-			GoogleEmail: id + "@cfmakers.com", GoogleUserID: "g-" + id, UnifiUserID: "u-" + id,
-			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+			UnifiUserID: "u-" + id,
+			ManagedBy:   domain.ManagedByWix, Status: domain.StatusMemberActive,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func hasError(msgs []string, prefix string) bool {
 }
 
 func TestCreateGuard(t *testing.T) {
-	e := newGuardEngine(&fakeWix{}, newFakeDir(), &fakeDoor{}, store.NewMemory())
+	e := newGuardEngine(&fakeWix{}, &fakeDoor{}, store.NewMemory())
 	cases := []struct {
 		name                           string
 		rows, planned, entitled, allow int
@@ -120,7 +120,7 @@ func TestCreateGuard(t *testing.T) {
 }
 
 func TestSuspendGuard(t *testing.T) {
-	e := newGuardEngine(&fakeWix{}, newFakeDir(), &fakeDoor{}, store.NewMemory())
+	e := newGuardEngine(&fakeWix{}, &fakeDoor{}, store.NewMemory())
 	cases := []struct {
 		name                           string
 		orders, planned, active, allow int
@@ -151,8 +151,8 @@ func TestSuspendGuard(t *testing.T) {
 // limit is the floor of 5, so 5 new members are created.
 func TestCreateGuard_AtLimitApplies(t *testing.T) {
 	w, st := guardFixture(t, 10, 5)
-	dir, door := newFakeDir(), &fakeDoor{}
-	eng := newGuardEngine(w, dir, door, st)
+	door := &fakeDoor{}
+	eng := newGuardEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
@@ -161,8 +161,8 @@ func TestCreateGuard_AtLimitApplies(t *testing.T) {
 	if sum.Provisioned != 5 || sum.WithheldCreations != 0 {
 		t.Errorf("provisioned=%d withheld=%d, want 5/0", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.Created) != 5 {
-		t.Errorf("google creates = %d, want 5", len(dir.Created))
+	if len(door.Created) != 5 {
+		t.Errorf("unifi creates = %d, want 5", len(door.Created))
 	}
 	run, _ := latestRun(t, st)
 	if hasError(run.ErrorMessages, CreateGuardError) {
@@ -174,8 +174,8 @@ func TestCreateGuard_AtLimitApplies(t *testing.T) {
 // creation, records an error, and marks each planned provision WITHHELD.
 func TestCreateGuard_OverLimitWithholdsAll(t *testing.T) {
 	w, st := guardFixture(t, 10, 6)
-	dir, door := newFakeDir(), &fakeDoor{}
-	eng := newGuardEngine(w, dir, door, st)
+	door := &fakeDoor{}
+	eng := newGuardEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
@@ -184,8 +184,8 @@ func TestCreateGuard_OverLimitWithholdsAll(t *testing.T) {
 	if sum.Provisioned != 0 || sum.WithheldCreations != 6 {
 		t.Errorf("provisioned=%d withheld=%d, want 0/6", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.Created) != 0 || len(door.Created) != 0 {
-		t.Errorf("creates google=%v unifi=%v, want none", dir.Created, door.Created)
+	if len(door.Created) != 0 {
+		t.Errorf("creates unifi=%v, want none", door.Created)
 	}
 	run, actions := latestRun(t, st)
 	if planned, withheld := countWithheld(actions, domain.ActionProvision); planned != 6 || withheld != 6 {
@@ -204,7 +204,7 @@ func TestCreateGuard_OverLimitWithholdsAll(t *testing.T) {
 // applies anything.
 func TestCreateGuard_ReadOnlyPassRecordsWithheld(t *testing.T) {
 	w, st := guardFixture(t, 10, 6)
-	eng := newGuardEngine(w, newFakeDir(), &fakeDoor{}, st)
+	eng := newGuardEngine(w, &fakeDoor{}, st)
 	if _, err := eng.ReconcileOnce(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
@@ -219,26 +219,26 @@ func TestCreateGuard_ReadOnlyPassRecordsWithheld(t *testing.T) {
 func TestCreateGuard_OverrideApplies(t *testing.T) {
 	t.Run("covers", func(t *testing.T) {
 		w, st := guardFixture(t, 10, 6)
-		dir := newFakeDir()
-		eng := newGuardEngine(w, dir, &fakeDoor{}, st)
+		door := &fakeDoor{}
+		eng := newGuardEngine(w, door, st)
 		sum, err := eng.Reconcile(context.Background(), PassOptions{Apply: true, AllowCreations: 6})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sum.Provisioned != 6 || sum.WithheldCreations != 0 || len(dir.Created) != 6 {
-			t.Errorf("provisioned=%d withheld=%d creates=%d, want 6/0/6", sum.Provisioned, sum.WithheldCreations, len(dir.Created))
+		if sum.Provisioned != 6 || sum.WithheldCreations != 0 || len(door.Created) != 6 {
+			t.Errorf("provisioned=%d withheld=%d creates=%d, want 6/0/6", sum.Provisioned, sum.WithheldCreations, len(door.Created))
 		}
 	})
 	t.Run("too small", func(t *testing.T) {
 		w, st := guardFixture(t, 10, 7)
-		dir := newFakeDir()
-		eng := newGuardEngine(w, dir, &fakeDoor{}, st)
+		door := &fakeDoor{}
+		eng := newGuardEngine(w, door, st)
 		sum, err := eng.Reconcile(context.Background(), PassOptions{Apply: true, AllowCreations: 6})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sum.Provisioned != 0 || sum.WithheldCreations != 7 || len(dir.Created) != 0 {
-			t.Errorf("provisioned=%d withheld=%d creates=%d, want 0/7/0", sum.Provisioned, sum.WithheldCreations, len(dir.Created))
+		if sum.Provisioned != 0 || sum.WithheldCreations != 7 || len(door.Created) != 0 {
+			t.Errorf("provisioned=%d withheld=%d creates=%d, want 0/7/0", sum.Provisioned, sum.WithheldCreations, len(door.Created))
 		}
 	})
 }
@@ -254,7 +254,7 @@ func TestCreateGuard_CountsRoleMembers(t *testing.T) {
 			Email: fmt.Sprintf("role%d@gmail.com", i), Status: unifi.StatusActive,
 		})
 	}
-	eng := newGuardEngine(w, newFakeDir(), door, st)
+	eng := newGuardEngine(w, door, st)
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
@@ -276,8 +276,8 @@ func TestCreateGuard_CountsRoleMembers(t *testing.T) {
 // mutated anywhere.
 func TestCreateGuard_EmptyDatabaseTripwire(t *testing.T) {
 	w, st := guardFixture(t, 0, 1)
-	dir, door := newFakeDir(), &fakeDoor{}
-	eng := newGuardEngine(w, dir, door, st)
+	door := &fakeDoor{}
+	eng := newGuardEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
@@ -286,9 +286,9 @@ func TestCreateGuard_EmptyDatabaseTripwire(t *testing.T) {
 	if sum.Provisioned != 0 || sum.WithheldCreations != 1 {
 		t.Errorf("provisioned=%d withheld=%d, want 0/1", sum.Provisioned, sum.WithheldCreations)
 	}
-	if len(dir.Created)+len(dir.Suspended)+len(door.Created)+len(door.Deactivated) != 0 {
-		t.Errorf("mutations: google created=%v suspended=%v, unifi created=%v deactivated=%v; want none",
-			dir.Created, dir.Suspended, door.Created, door.Deactivated)
+	if len(door.Created)+len(door.Deactivated) != 0 {
+		t.Errorf("mutations: unifi created=%v deactivated=%v; want none",
+			door.Created, door.Deactivated)
 	}
 	if all, _ := st.ListAll(context.Background()); len(all) != 0 {
 		t.Errorf("rows = %d, want 0", len(all))
@@ -306,8 +306,8 @@ func TestCreateGuard_EmptyDatabaseTripwire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Provisioned != 1 || len(dir.Created) != 1 {
-		t.Errorf("after override: provisioned=%d creates=%d, want 1/1", sum.Provisioned, len(dir.Created))
+	if sum.Provisioned != 1 || len(door.Created) != 1 {
+		t.Errorf("after override: provisioned=%d creates=%d, want 1/1", sum.Provisioned, len(door.Created))
 	}
 }
 
@@ -323,8 +323,8 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 		}
 	}
 	w.Orders = keep
-	dir := newFakeDir()
-	eng := newGuardEngine(w, dir, &fakeDoor{}, st)
+	door := &fakeDoor{}
+	eng := newGuardEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
@@ -342,9 +342,9 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 6 || sum.WithheldSuspensions != 0 || len(dir.Suspended) != 6 {
-		t.Errorf("after override: suspended=%d withheld=%d google suspends=%d, want 6/0/6",
-			sum.Suspended, sum.WithheldSuspensions, len(dir.Suspended))
+	if sum.Suspended != 6 || sum.WithheldSuspensions != 0 || len(door.Deactivated) != 6 {
+		t.Errorf("after override: suspended=%d withheld=%d unifi deactivations=%d, want 6/0/6",
+			sum.Suspended, sum.WithheldSuspensions, len(door.Deactivated))
 	}
 }
 
@@ -356,17 +356,16 @@ func TestSuspendGuard_OverrideApplies(t *testing.T) {
 func TestSuspendGuard_UnknownOrderStatus(t *testing.T) {
 	w, st := guardFixture(t, 10, 1)
 	w.Orders[0].Status = "SUSPENDED_BY_WIX" // old0: entitled no more, as far as doorman can tell
-	dir := newFakeDir()
 	door := &fakeDoor{}
-	eng := newGuardEngine(w, dir, door, st)
+	eng := newGuardEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 0 || sum.WithheldSuspensions != 1 || len(dir.Suspended) != 0 {
-		t.Fatalf("suspended=%d withheld=%d google suspends=%v, want 0/1/none",
-			sum.Suspended, sum.WithheldSuspensions, dir.Suspended)
+	if sum.Suspended != 0 || sum.WithheldSuspensions != 1 || len(door.Deactivated) != 0 {
+		t.Fatalf("suspended=%d withheld=%d unifi deactivations=%v, want 0/1/none",
+			sum.Suspended, sum.WithheldSuspensions, door.Deactivated)
 	}
 	if sum.Provisioned != 1 {
 		t.Errorf("provisioned=%d, want 1 (only suspensions are withheld)", sum.Provisioned)
@@ -396,7 +395,7 @@ func TestSuspendGuard_UnknownOrderStatus(t *testing.T) {
 func TestUnknownOrderStatus_NothingToSuspend(t *testing.T) {
 	w, st := guardFixture(t, 3, 0)
 	w.Orders = append(w.Orders, domain.Order{ID: "o-x", Status: "MYSTERY", BuyerMemberID: "nobody"})
-	eng := newGuardEngine(w, newFakeDir(), &fakeDoor{}, st)
+	eng := newGuardEngine(w, &fakeDoor{}, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {
@@ -418,8 +417,7 @@ func TestBadEndDate_RecordsError(t *testing.T) {
 	w, st := guardFixture(t, 3, 0)
 	w.Orders[0].Status = domain.StatusCanceled
 	w.Orders[0].BadEndDate = "next tuesday"
-	dir := newFakeDir()
-	eng := newGuardEngine(w, dir, &fakeDoor{}, st)
+	eng := newGuardEngine(w, &fakeDoor{}, st)
 
 	sum, err := eng.ReconcileOnce(context.Background(), true)
 	if err != nil {

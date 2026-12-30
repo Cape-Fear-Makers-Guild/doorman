@@ -1,5 +1,5 @@
 #!/bin/sh
-# Serve a sandbox-mode doorman (issue #145): fake Wix, Google, UniFi, and
+# Serve a sandbox-mode doorman (issue #145): fake Wix, UniFi, and
 # Discord, built from a scenario, on a fresh temp database. Nothing touches
 # production. See the README's "Sandbox mode".
 #

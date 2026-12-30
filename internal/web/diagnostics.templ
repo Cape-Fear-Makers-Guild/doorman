@@ -4,15 +4,15 @@
 package web
 
 // DiagnosticsPage shows the read-only connectivity probes formerly behind
-// `doorman doctor` — Wix, Google Directory, and UniFi Access — run on demand.
+// `doorman doctor` — Wix and UniFi Access — run on demand.
 templ (s *Server) DiagnosticsPage(dv diagnosticsView) {
 	@s.layout("doorman — diagnostics", "diagnostics") {
 		<h1>Diagnostics</h1>
 		<p class="muted">
-			Read-only connectivity probes against Wix, Google Directory, and UniFi
-			Access, plus a check that the configured UniFi base access policy exists —
-			useful for confirming credentials and network access are working without
-			waiting for a full sync pass.
+			Read-only connectivity probes against Wix and UniFi Access, plus a check
+			that the configured UniFi base access policy exists — useful for
+			confirming credentials and network access are working without waiting on
+			a full sync pass.
 		</p>
 		@DiagnosticsResults(dv)
 	}

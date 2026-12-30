@@ -66,17 +66,6 @@ func (s *Memory) GetByWixID(_ context.Context, wixID string) (*domain.Member, er
 	return nil, ErrNotFound
 }
 
-func (s *Memory) GetByEmail(_ context.Context, email string) (*domain.Member, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, m := range s.rows {
-		if m.GoogleEmail == email {
-			return s.clone(m), nil
-		}
-	}
-	return nil, ErrNotFound
-}
-
 func (s *Memory) GetByID(_ context.Context, id string) (*domain.Member, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -162,31 +151,6 @@ func (s *Memory) ClearStaleUnifiID(_ context.Context, id string) error {
 		s.statuses[id] = st
 	}
 	return nil
-}
-
-func (s *Memory) MarkWelcomeSent(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if m, ok := s.rows[id]; ok {
-		m.WelcomeSent = true
-		m.UpdatedAt = time.Now().UTC()
-	}
-	return nil
-}
-
-func (s *Memory) ListWelcomePending(_ context.Context) ([]*domain.Member, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []*domain.Member
-	for _, m := range s.rows {
-		// Mirror the SQLite filter (issue #24): a welcome retry resets the Google
-		// password and emails the personal address, so both must be present.
-		if m.Status == domain.StatusMemberActive && !m.WelcomeSent &&
-			m.GoogleUserID != "" && m.PersonalEmail != "" {
-			out = append(out, s.clone(m))
-		}
-	}
-	return out, nil
 }
 
 func (s *Memory) ListAll(_ context.Context) ([]*domain.Member, error) {

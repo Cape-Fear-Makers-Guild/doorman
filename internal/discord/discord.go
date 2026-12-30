@@ -126,7 +126,7 @@ var subcommands = []subcommand{{
 	spec: &discordgo.ApplicationCommandOption{
 		Type:        discordgo.ApplicationCommandOptionSubCommand,
 		Name:        "sync",
-		Description: "Run a full sync pass now: apply changes to Google and UniFi",
+		Description: "Run a full sync pass now: apply changes to UniFi Access",
 	},
 	handle: (*Bot).syncCommand,
 }}

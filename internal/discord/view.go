@@ -120,9 +120,9 @@ func completedRunLine(s Snapshot) string {
 	if run.Errors > 0 {
 		errs = plural(run.Errors, "error")
 	}
-	return fmt.Sprintf("%s ago · %s · %s\n%d entitled · %d provisioned · %d reactivated · %d suspended · %d welcomed\n%s",
+	return fmt.Sprintf("%s ago · %s · %s\n%d entitled · %d provisioned · %d reactivated · %d suspended\n%s",
 		humanDuration(s.LastRunAge), kind, errs,
-		run.Entitled, run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent,
+		run.Entitled, run.Provisioned, run.Reactivated, run.Suspended,
 		plural(s.PendingActions, "pending action"))
 }
 

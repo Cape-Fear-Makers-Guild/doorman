@@ -24,13 +24,13 @@ func TestRemoveFromFamily(t *testing.T) {
 		{"sponsor-fallback Wix member stays Wix", domain.ManagedByWix, domain.StatusMemberActive, domain.ManagedByWix},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			eng, dir, door, st := newManualTestEngine()
+			eng, door, st := newManualTestEngine()
 			sponsor := &domain.Member{WixMemberID: "wix-s", FirstName: "S", LastName: "P",
 				ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 			if err := st.Upsert(ctx, sponsor); err != nil {
 				t.Fatal(err)
 			}
-			m := &domain.Member{SponsorID: sponsor.ID, GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "P",
+			m := &domain.Member{SponsorID: sponsor.ID, PersonalEmail: "kid@personal.com", FirstName: "Kid", LastName: "P",
 				ManagedBy: tc.managedBy, Status: tc.status}
 			if tc.managedBy == domain.ManagedByWix {
 				m.WixMemberID = "wix-kid"
@@ -53,15 +53,15 @@ func TestRemoveFromFamily(t *testing.T) {
 						r.SponsorID, r.ManagedBy, r.Status, tc.wantManagedBy, tc.status)
 				}
 			}
-			if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
-				t.Errorf("touched external accounts: suspended=%v deactivated=%v", dir.Suspended, door.Deactivated)
+			if len(door.Deactivated) != 0 {
+				t.Errorf("touched external accounts: deactivated=%v", door.Deactivated)
 			}
 		})
 	}
 }
 
 func TestRemoveFromFamily_RejectsMemberWithoutSponsor(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
+	eng, _, st := newManualTestEngine()
 	m := &domain.Member{FirstName: "Solo", ManagedBy: domain.ManagedByWix, WixMemberID: "wix-1", Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), m); err != nil {
 		t.Fatal(err)

@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package sandbox runs doorman against fake Wix, Google Workspace, UniFi
+// Package sandbox runs doorman against fake Wix, UniFi
 // Access, and Discord (issue #145). A Scenario describes the fake world; World
 // holds it, live, in the shared fakes (internal/fakes) the reconcile engine is
-// wired to, along with a fake clock, failure injection, and outboxes for what
+// wired to, along with a fake clock, failure injection, and outbox for what
 // the fakes would have sent. The /sandbox dashboard page changes the world
 // between passes through World's web.Sandbox implementation.
 //
@@ -30,7 +30,6 @@ import (
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
-	"google.golang.org/api/googleapi"
 )
 
 // callLogSize is how many fake calls the /sandbox page keeps.
@@ -44,10 +43,8 @@ type World struct {
 	Clock    *Clock
 	Calls    *fakes.CallLog
 
-	Wix    *fakes.Wix
-	Google *fakes.Directory
-	Mail   *fakes.Mailer
-	Door   *fakes.Door
+	Wix  *fakes.Wix
+	Door *fakes.Door
 	// Waivers is the fake WaiverForever. The engine is wired to it only
 	// when WaiversOn.
 	Waivers *fakes.Waivers
@@ -81,8 +78,6 @@ func New(name string, sc *Scenario, log *slog.Logger) (*World, error) {
 	}
 	w.Calls = fakes.NewCallLog(callLogSize, w.Clock.Now)
 	w.Wix = &fakes.Wix{Strict: true, Hook: w.hook, Log: w.Calls}
-	w.Google = &fakes.Directory{Strict: true, Hook: w.hook, Log: w.Calls}
-	w.Mail = &fakes.Mailer{Now: w.Clock.Now, Hook: w.hook, Log: w.Calls}
 	w.Door = &fakes.Door{Strict: true, Hook: w.hook, Log: w.Calls, NewID: w.newDoorID}
 	w.Waivers = &fakes.Waivers{Hook: w.hook, Log: w.Calls}
 	if err := w.load(); err != nil {
@@ -101,15 +96,6 @@ func (w *World) load() error {
 	w.Wix.Mu.Lock()
 	w.Wix.Orders, w.Wix.Members, w.Wix.ZeroOrders = st.orders, st.wixMembers, false
 	w.Wix.Mu.Unlock()
-
-	w.Google.Mu.Lock()
-	w.Google.Users = st.googleUsers
-	w.Google.Created, w.Google.Suspended, w.Google.Reactivated, w.Google.PwReset = nil, nil, nil, nil
-	w.Google.Mu.Unlock()
-
-	w.Mail.Mu.Lock()
-	w.Mail.Sent, w.Mail.Outbox = nil, nil
-	w.Mail.Mu.Unlock()
 
 	w.Door.Mu.Lock()
 	w.Door.Users, w.Door.Groups, w.Door.KnownPolicies = st.doorUsers, st.groups, st.policies
@@ -196,9 +182,7 @@ var faultModes = []struct {
 	modes         [][2]string // value, label
 }{
 	{"wix", "Wix", [][2]string{{"ok", "working"}, {"zero_orders", "returns zero orders"}, {"error", "500 on every call"}}},
-	{"google", "Google", [][2]string{{"ok", "working"}, {"conflict", "409 on every create"}, {"error", "503 on every call"}}},
 	{"unifi", "UniFi", [][2]string{{"ok", "working"}, {"down", "unreachable"}, {"error", "500 on every call"}}},
-	{"mail", "Welcome email", [][2]string{{"ok", "working"}, {"error", "every send fails"}}},
 	{"waiverforever", "WaiverForever", [][2]string{{"ok", "working"}, {"shrink", "returns one waiver"}, {"error", "500 on every call"}}},
 }
 
@@ -253,16 +237,10 @@ func (w *World) hook(op string) error {
 		switch system {
 		case "wix":
 			return &wix.APIError{Op: method, Status: http.StatusInternalServerError, Body: "sandbox: injected failure"}
-		case "google", "mail":
-			return &googleapi.Error{Code: http.StatusServiceUnavailable, Message: "sandbox: injected failure"}
 		case "unifi":
 			return &unifi.APIError{Op: method, Status: http.StatusInternalServerError, Code: "CODE_SYSTEM_ERROR", Body: "sandbox: injected failure"}
 		case "waiverforever":
 			return &waiverforever.APIError{Op: method, Status: http.StatusInternalServerError, Body: "sandbox: injected failure"}
-		}
-	case "conflict":
-		if method == "CreateUser" {
-			return &googleapi.Error{Code: http.StatusConflict, Message: "Entity already exists. (sandbox: injected)"}
 		}
 	case "down":
 		return errors.New("dial tcp 192.0.2.1:12445: connect: connection refused (sandbox: injected)")
@@ -420,39 +398,6 @@ func (w *World) ResolveOverdue(orderID, choice string) (string, error) {
 	default:
 		return who + ": renewed for a month", nil
 	}
-}
-
-// AddGoogle adds a Workspace account doorman didn't create.
-func (w *World) AddGoogle(first, last, email string) (string, error) {
-	email = strings.TrimSpace(email)
-	if email == "" {
-		return "", errors.New("a Workspace account needs an email")
-	}
-	w.Google.Mu.Lock()
-	defer w.Google.Mu.Unlock()
-	for _, u := range w.Google.Users {
-		if strings.EqualFold(u.PrimaryEmail, email) {
-			return "", fmt.Errorf("%s already exists", email)
-		}
-	}
-	w.Google.Users = append(w.Google.Users, googleUser(fmt.Sprintf("gid-added-%d", w.nextSeq()), email, first, last, "", false))
-	return "added Workspace account " + email, nil
-}
-
-// SetGoogleSuspended suspends or unsuspends a Workspace account.
-func (w *World) SetGoogleSuspended(email string, suspended bool) (string, error) {
-	w.Google.Mu.Lock()
-	defer w.Google.Mu.Unlock()
-	for _, u := range w.Google.Users {
-		if strings.EqualFold(u.PrimaryEmail, email) {
-			u.Suspended = suspended
-			if suspended {
-				return email + " suspended in Google", nil
-			}
-			return email + " unsuspended in Google", nil
-		}
-	}
-	return "", fmt.Errorf("no Workspace account %q", email)
 }
 
 // AddDoor adds a door user doorman didn't create, optionally in a group.

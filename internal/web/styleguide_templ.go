@@ -114,7 +114,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div><h2>Typography</h2><div class=\"sg-panel\"><h1>Heading 1 — 1.55rem</h1><h2 style=\"margin-top:0\">Heading 2 — 1.15rem</h2><h3>Heading 3 — 0.95rem</h3><p>Body text — 15px / 1.5. The system font stack is used throughout; no web fonts are loaded so the dashboard works fully offline.</p><p class=\"muted\">Muted text carries secondary information.</p><p><a class=\"rowlink\" href=\"/styleguide\">A row link</a> and <a href=\"/styleguide\">a plain link</a>.</p><p><a class=\"rowlink\" href=\"/styleguide\" target=\"_blank\" rel=\"noopener noreferrer\">An external console link ↗</a> — the member detail page's \"open in Wix/Google/UniFi\" affordance: same rowlink styling, opens in a new tab.</p></div><h2>Spacing &amp; radius</h2><div class=\"sg-scale\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "</div><h2>Typography</h2><div class=\"sg-panel\"><h1>Heading 1 — 1.55rem</h1><h2 style=\"margin-top:0\">Heading 2 — 1.15rem</h2><h3>Heading 3 — 0.95rem</h3><p>Body text — 15px / 1.5. The system font stack is used throughout; no web fonts are loaded so the dashboard works fully offline.</p><p class=\"muted\">Muted text carries secondary information.</p><p><a class=\"rowlink\" href=\"/styleguide\">A row link</a> and <a href=\"/styleguide\">a plain link</a>.</p><p><a class=\"rowlink\" href=\"/styleguide\" target=\"_blank\" rel=\"noopener noreferrer\">An external console link ↗</a> — the member detail page's \"open in Wix/UniFi\" affordance: same rowlink styling, opens in a new tab.</p></div><h2>Spacing &amp; radius</h2><div class=\"sg-scale\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -166,7 +166,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><h2>Tiles</h2><div class=\"tiles\"><div class=\"tile\"><div class=\"n\">128</div><div class=\"l\">entitled</div></div><div class=\"tile\"><div class=\"n\">4</div><div class=\"l\">problems flagged</div></div><div class=\"tile\"><div class=\"n\">1</div><div class=\"l\">unmatched entries</div></div><div class=\"tile\"><div class=\"n\">0</div><div class=\"l\">errors (last pass)</div></div></div><h2>Buttons</h2><div class=\"actions-bar\"><button class=\"primary\" type=\"button\">Primary</button> <button type=\"button\">Secondary</button> <button class=\"danger\" type=\"button\">Danger</button> <button class=\"primary\" type=\"button\" disabled title=\"unavailable here\">Disabled</button></div><h2>Link card</h2><p class=\"muted\">The side-by-side comparison card the Links page uses to propose joining unmatched Wix/Google/UniFi entries into one member.</p><div class=\"link-card\"><div class=\"link-sides\"><div class=\"link-side\"><div class=\"link-system\">Wix</div><div class=\"link-name\">Ivy Calderon</div><div class=\"muted\">ivy.calderon@example.com</div><div class=\"muted\">Maker Membership</div></div><div class=\"link-side\"><div class=\"link-system\">Google</div><div class=\"link-name\">Ivy Calderon</div><div class=\"muted\">ivy.calderon@example.com</div></div><div class=\"link-side\"><div class=\"link-system\">UniFi</div><div class=\"empty\">nothing to link</div></div></div><div class=\"link-confirm\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><h2>Tiles</h2><div class=\"tiles\"><div class=\"tile\"><div class=\"n\">128</div><div class=\"l\">entitled</div></div><div class=\"tile\"><div class=\"n\">4</div><div class=\"l\">problems flagged</div></div><div class=\"tile\"><div class=\"n\">1</div><div class=\"l\">unmatched entries</div></div><div class=\"tile\"><div class=\"n\">0</div><div class=\"l\">errors (last pass)</div></div></div><h2>Buttons</h2><div class=\"actions-bar\"><button class=\"primary\" type=\"button\">Primary</button> <button type=\"button\">Secondary</button> <button class=\"danger\" type=\"button\">Danger</button> <button class=\"primary\" type=\"button\" disabled title=\"unavailable here\">Disabled</button></div><h2>Link card</h2><p class=\"muted\">The side-by-side comparison card the Links page uses to propose joining unmatched Wix and UniFi entries into one member.</p><div class=\"link-card\"><div class=\"link-sides\"><div class=\"link-side\"><div class=\"link-system\">Wix</div><div class=\"link-name\">Ivy Calderon</div><div class=\"muted\">ivy.calderon@example.com</div><div class=\"muted\">Maker Membership</div></div><div class=\"link-side\"><div class=\"link-system\">UniFi</div><div class=\"link-name\">Ivy Calderon</div><div class=\"muted\">ivy.calderon@example.com</div></div></div><div class=\"link-confirm\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -174,7 +174,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<button class=\"primary\" type=\"button\">Link</button></div></div><h2>Input</h2><input type=\"search\" placeholder=\"search name, email, plan…\"><h2>Table</h2><p class=\"muted\">Data tables are <code>class=\"sortable\"</code>: click a header to sort by that column (see <code>static/tablesort.js</code>). The active column shows its direction; the rest carry a faint ↕. Empty tables render an italic <code>.empty</code> row instead.</p><table class=\"sortable\"><thead><tr><th>Name</th><th>Plan</th><th>Wix</th><th>Google</th><th>Problems</th></tr></thead> <tbody><tr><td><a class=\"rowlink\" href=\"/styleguide\">Ada Lovelace</a></td><td>Monthly</td><td>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<button class=\"primary\" type=\"button\">Link</button></div></div><h2>Input</h2><input type=\"search\" placeholder=\"search name, email, plan…\"><h2>Table</h2><p class=\"muted\">Data tables are <code>class=\"sortable\"</code>: click a header to sort by that column (see <code>static/tablesort.js</code>). The active column shows its direction; the rest carry a faint ↕. Empty tables render an italic <code>.empty</code> row instead.</p><table class=\"sortable\"><thead><tr><th>Name</th><th>Plan</th><th>Wix</th><th>UniFi</th><th>Problems</th></tr></thead> <tbody><tr><td><a class=\"rowlink\" href=\"/styleguide\">Ada Lovelace</a></td><td>Monthly</td><td>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -186,7 +186,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = badge("ok", "provisioned").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = badge("ok", "active").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -210,7 +210,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = badge("bad", "missing").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = badge("bad", "deactivated").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -218,7 +218,7 @@ func (s *Server) StyleGuidePage() templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = badge("warn", "no google account").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = badge("warn", "no access method").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -266,7 +266,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var4 string
 		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.SanitizeStyleAttributeValues("background:" + value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 166, Col: 52}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 162, Col: 52}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var4))
 		if templ_7745c5c3_Err != nil {
@@ -279,7 +279,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var5 string
 		templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(token)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 167, Col: 15}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 163, Col: 15}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 		if templ_7745c5c3_Err != nil {
@@ -292,7 +292,7 @@ func swatch(token, value, note string) templ.Component {
 		var templ_7745c5c3_Var6 string
 		templ_7745c5c3_Var6, templ_7745c5c3_Err = templ.JoinStringErrs(note)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 168, Col: 28}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 164, Col: 28}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var6))
 		if templ_7745c5c3_Err != nil {
@@ -335,7 +335,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var8 string
 		templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(token)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 175, Col: 15}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 171, Col: 15}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 		if templ_7745c5c3_Err != nil {
@@ -348,7 +348,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var9 string
 		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.SanitizeStyleAttributeValues("width:" + value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 176, Col: 47}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 172, Col: 47}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
 		if templ_7745c5c3_Err != nil {
@@ -361,7 +361,7 @@ func scaleBox(token, value string) templ.Component {
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(value)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 177, Col: 29}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `internal/web/styleguide.templ`, Line: 173, Col: 29}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
 		if templ_7745c5c3_Err != nil {

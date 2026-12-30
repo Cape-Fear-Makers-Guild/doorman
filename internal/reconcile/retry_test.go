@@ -11,7 +11,6 @@ import (
 
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
-	"google.golang.org/api/googleapi"
 )
 
 func TestRetryable(t *testing.T) {
@@ -28,10 +27,7 @@ func TestRetryable(t *testing.T) {
 		{"wix 409", &wix.APIError{Status: 409}, false},
 		{"unifi 503", &unifi.APIError{Status: 503}, true},
 		{"unifi 403", &unifi.APIError{Status: 403}, false},
-		{"google 502", &googleapi.Error{Code: 502}, true},
-		{"google 409", &googleapi.Error{Code: 409}, false},
-		{"google 404", &googleapi.Error{Code: 404}, false},
-		{"wrapped google 500", fmt.Errorf("create: %w", &googleapi.Error{Code: 500}), true},
+		{"wrapped unifi 500", fmt.Errorf("create: %w", &unifi.APIError{Status: 500}), true},
 	}
 	for _, c := range cases {
 		if got := retryable(c.err); got != c.want {
@@ -48,9 +44,8 @@ func TestIsConflict(t *testing.T) {
 	}{
 		{"wix 409", &wix.APIError{Status: 409}, true},
 		{"unifi 409", &unifi.APIError{Status: 409}, true},
-		{"google 409", &googleapi.Error{Code: 409}, true},
-		{"wrapped google 409", fmt.Errorf("create: %w", &googleapi.Error{Code: 409}), true},
-		{"google 400", &googleapi.Error{Code: 400}, false},
+		{"wrapped unifi 409", fmt.Errorf("create: %w", &unifi.APIError{Status: 409}), true},
+		{"unifi 400", &unifi.APIError{Status: 400}, false},
 		{"transport error", errors.New("boom"), false},
 	}
 	for _, c := range cases {

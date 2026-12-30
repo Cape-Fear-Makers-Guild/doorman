@@ -22,7 +22,7 @@ func newRunnerTestEngine(st store.Store) *Engine {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	return newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	return newTestEngine(w, &fakeDoor{}, st)
 }
 
 func TestRunner_RunSyncRuns(t *testing.T) {
@@ -112,7 +112,7 @@ func TestRunner_TriggerUsesBaseContext(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
+	eng := newTestEngine(w, &fakeDoor{}, store.NewMemory())
 
 	baseCtx, cancel := context.WithCancel(context.Background())
 	cancel() // already cancelled: stands in for a shutdown in progress
@@ -236,7 +236,7 @@ func TestRunnerDoFailsFastDuringAPass(t *testing.T) {
 	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-1", domain.StatusMemberActive)
 	manual := &domain.Member{
-		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		PersonalEmail: "manual@personal.com", FirstName: "Manual", LastName: "Member",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, manual); err != nil {
