@@ -1106,3 +1106,19 @@ func TestSQLite_Migration023DropGoogle(t *testing.T) {
 		t.Errorf("waiver_pin_rejections = %+v, err=%v", rej, err)
 	}
 }
+
+func TestSQLite_TempStoreIsMemory(t *testing.T) {
+	s, err := OpenSQLite(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	defer s.Close()
+
+	var tempStore int
+	if err := s.db.QueryRowContext(context.Background(), `PRAGMA temp_store`).Scan(&tempStore); err != nil {
+		t.Fatalf("PRAGMA temp_store: %v", err)
+	}
+	if tempStore != 2 { // 2 = MEMORY
+		t.Errorf("PRAGMA temp_store = %d, want 2 (MEMORY)", tempStore)
+	}
+}

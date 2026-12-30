@@ -36,8 +36,10 @@ func OpenSQLite(path string) (*SQLite, error) {
 	// opens, not just the first. busy_timeout matters because other processes
 	// open this file too (deploy/sqlite-shell.sh, the backup sidecar): when one
 	// of them holds the write lock, a write here waits up to 5s for it instead
-	// of failing at once with SQLITE_BUSY.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	// of failing at once with SQLITE_BUSY. temp_store(MEMORY) keeps transient
+	// B-trees (sorts, ALTER TABLE ... DROP COLUMN) off disk so SQLite works on
+	// read-only container filesystems without hitting SQLITE_IOERR_GETTEMPPATH.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", path, err)

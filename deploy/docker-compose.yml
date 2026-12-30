@@ -31,6 +31,8 @@ services:
     command: ["serve"]
     restart: unless-stopped
     read_only: true
+    tmpfs:
+      - /tmp
     # No `ports:` — doorman is reachable only over Tailscale (see above).
     # Compose forbids `ports` with this network_mode anyway. If the tailscale
     # container is recreated, recreate doorman too (`docker compose up -d`).
