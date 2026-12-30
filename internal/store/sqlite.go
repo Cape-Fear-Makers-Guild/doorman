@@ -192,19 +192,13 @@ func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
 
 func (s *SQLite) Close() error { return s.db.Close() }
 
-const memberColumns = `id, wix_member_id, google_email, google_user_id, unifi_user_id,
-	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, google_from_role, status, welcome_sent,
+const memberColumns = `id, wix_member_id, unifi_user_id,
+	first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, status,
 	created_at, updated_at`
 
 func (s *SQLite) GetByWixID(ctx context.Context, wixID string) (*domain.Member, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT `+memberColumns+` FROM members WHERE wix_member_id = ?`, wixID)
-	return scanMember(row)
-}
-
-func (s *SQLite) GetByEmail(ctx context.Context, email string) (*domain.Member, error) {
-	row := s.db.QueryRowContext(ctx,
-		`SELECT `+memberColumns+` FROM members WHERE google_email = ?`, email)
 	return scanMember(row)
 }
 
@@ -226,11 +220,9 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO members (`+memberColumns+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			wix_member_id  = excluded.wix_member_id,
-			google_email   = excluded.google_email,
-			google_user_id = excluded.google_user_id,
 			unifi_user_id  = excluded.unifi_user_id,
 			first_name     = excluded.first_name,
 			last_name      = excluded.last_name,
@@ -238,14 +230,12 @@ func (s *SQLite) Upsert(ctx context.Context, m *domain.Member) error {
 			plan_name      = excluded.plan_name,
 			managed_by     = excluded.managed_by,
 			sponsor_id     = excluded.sponsor_id,
-			google_from_role = excluded.google_from_role,
 			status         = excluded.status,
-			welcome_sent   = excluded.welcome_sent,
 			updated_at     = excluded.updated_at
 	`,
-		m.ID, nullable(m.WixMemberID), m.GoogleEmail, m.GoogleUserID, m.UnifiUserID,
-		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, boolToInt(m.GoogleFromRole), m.Status,
-		boolToInt(m.WelcomeSent), m.CreatedAt.Format(time.RFC3339), m.UpdatedAt.Format(time.RFC3339),
+		m.ID, nullable(m.WixMemberID), m.UnifiUserID,
+		m.FirstName, m.LastName, m.PersonalEmail, m.PlanName, m.ManagedBy, m.SponsorID, m.Status,
+		m.CreatedAt.Format(time.RFC3339), m.UpdatedAt.Format(time.RFC3339),
 	)
 	if err != nil {
 		return fmt.Errorf("upsert member %s: %w", m.ID, err)
@@ -341,28 +331,6 @@ func (s *SQLite) BackupTo(ctx context.Context, path string) error {
 	return os.Chmod(path, 0o600)
 }
 
-func (s *SQLite) MarkWelcomeSent(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE members SET welcome_sent = 1, updated_at = ? WHERE id = ?`,
-		time.Now().UTC().Format(time.RFC3339), id)
-	return err
-}
-
-func (s *SQLite) ListWelcomePending(ctx context.Context) ([]*domain.Member, error) {
-	// A welcome retry resets the Google password and emails the personal address,
-	// so both must be present — otherwise every pass fails forever (see issue #24).
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+memberColumns+` FROM members
-		 WHERE status = ? AND welcome_sent = 0
-		   AND google_user_id IS NOT NULL AND google_user_id != ''
-		   AND personal_email IS NOT NULL AND personal_email != ''`,
-		domain.StatusMemberActive)
-	if err != nil {
-		return nil, err
-	}
-	return scanMembers(rows)
-}
-
 func (s *SQLite) ListAll(ctx context.Context) ([]*domain.Member, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+memberColumns+` FROM members`)
 	if err != nil {
@@ -386,13 +354,13 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 	for _, st := range statuses {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO member_status (member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
-				wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
+				wix_entitled, unifi_exists, unifi_status,
 				unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at,
 				waiver_state, waiver_id, waiver_signed_at, waiver_via)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		`,
 			st.MemberID, st.WixOrderStatus, st.WixSubscriptionID, st.WixPlanName, nullableTime(st.WixEndDate),
-			boolToInt(st.WixEntitled), boolToInt(st.GoogleExists), boolToInt(st.GoogleSuspended),
+			boolToInt(st.WixEntitled),
 			boolToInt(st.UnifiExists), st.UnifiStatus,
 			boolToInt(st.UnifiHasPIN), boolToInt(st.UnifiHasNFC), boolToInt(st.UnifiHasTouchPass), boolToInt(st.UnifiHasPolicy),
 			st.UnifiRole, strings.Join(st.Problems, ","), st.SnapshotAt.UTC().Format(time.RFC3339),
@@ -433,7 +401,7 @@ func (s *SQLite) SaveSnapshot(ctx context.Context, statuses []domain.MemberStatu
 }
 
 const memberStatusColumns = `member_id, wix_order_status, wix_subscription_id, wix_plan_name, wix_end_date,
-	wix_entitled, google_exists, google_suspended, unifi_exists, unifi_status,
+	wix_entitled, unifi_exists, unifi_status,
 	unifi_has_pin, unifi_has_nfc, unifi_has_touchpass, unifi_has_policy, unifi_role, problems, snapshot_at,
 	waiver_state, waiver_id, waiver_signed_at, waiver_via`
 
@@ -449,15 +417,13 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 		var (
 			st                       domain.MemberStatus
 			endDate, waiverSigned    sql.NullString
-			entitled, googleExists   int
-			googleSuspended          int
-			unifiExists              int
+			entitled, unifiExists    int
 			hasPIN, hasNFC, hasTouch int
 			hasPolicy                int
 			problems, snapshotAt     string
 		)
 		if err := rows.Scan(&st.MemberID, &st.WixOrderStatus, &st.WixSubscriptionID, &st.WixPlanName, &endDate,
-			&entitled, &googleExists, &googleSuspended, &unifiExists, &st.UnifiStatus,
+			&entitled, &unifiExists, &st.UnifiStatus,
 			&hasPIN, &hasNFC, &hasTouch, &hasPolicy, &st.UnifiRole, &problems, &snapshotAt,
 			&st.WaiverState, &st.WaiverID, &waiverSigned, &st.WaiverVia,
 		); err != nil {
@@ -474,8 +440,6 @@ func (s *SQLite) ListMemberStatus(ctx context.Context) (map[string]domain.Member
 			}
 		}
 		st.WixEntitled = entitled != 0
-		st.GoogleExists = googleExists != 0
-		st.GoogleSuspended = googleSuspended != 0
 		st.UnifiExists = unifiExists != 0
 		st.UnifiHasPIN = hasPIN != 0
 		st.UnifiHasNFC = hasNFC != 0
@@ -548,12 +512,12 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
-			suspended, welcome_sent, errors, error_detail, dry_run, failed, withheld_creations,
+			suspended, errors, error_detail, dry_run, failed, withheld_creations,
 			withheld_suspensions, role_only, withheld_pins)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
-		run.Provisioned, run.Reactivated, run.Suspended, run.WelcomeSent, run.Errors,
+		run.Provisioned, run.Reactivated, run.Suspended, run.Errors,
 		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun), boolToInt(run.Failed),
 		run.WithheldCreations, run.WithheldSuspensions, run.RoleOnly, run.WithheldPINs,
 	)
@@ -591,7 +555,7 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors,
+		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, errors,
 			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only, withheld_pins
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
@@ -611,7 +575,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 			failed      int
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
-			&r.Suspended, &r.WelcomeSent, &r.Errors, &errorDetail, &dryRun, &failed,
+			&r.Suspended, &r.Errors, &errorDetail, &dryRun, &failed,
 			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly, &r.WithheldPINs); err != nil {
 			return nil, err
 		}
@@ -721,15 +685,14 @@ type scanner interface{ Scan(dest ...any) error }
 
 func scanMember(row scanner) (*domain.Member, error) {
 	var (
-		m                                      domain.Member
-		wixID, googleUserID, unifiID, personal sql.NullString
-		planName                               sql.NullString
-		welcomeSent, googleFromRole            int
-		createdAt, updatedAt                   string
+		m                           domain.Member
+		wixID, unifiID, personal    sql.NullString
+		planName                    sql.NullString
+		createdAt, updatedAt        string
 	)
-	err := row.Scan(&m.ID, &wixID, &m.GoogleEmail, &googleUserID, &unifiID,
-		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &googleFromRole, &m.Status,
-		&welcomeSent, &createdAt, &updatedAt)
+	err := row.Scan(&m.ID, &wixID, &unifiID,
+		&m.FirstName, &m.LastName, &personal, &planName, &m.ManagedBy, &m.SponsorID, &m.Status,
+		&createdAt, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -737,12 +700,9 @@ func scanMember(row scanner) (*domain.Member, error) {
 		return nil, err
 	}
 	m.WixMemberID = wixID.String
-	m.GoogleUserID = googleUserID.String
 	m.UnifiUserID = unifiID.String
 	m.PersonalEmail = personal.String
 	m.PlanName = planName.String
-	m.WelcomeSent = welcomeSent != 0
-	m.GoogleFromRole = googleFromRole != 0
 	m.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
 	m.UpdatedAt, _ = time.Parse(time.RFC3339, updatedAt)
 	return &m, nil

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Serve a sandbox-mode doorman (issue #145) against a copy of the newest
-# backup in deploy/backups/: fake Wix, Google, UniFi, and Discord, built to
+# backup in deploy/backups/: fake Wix, UniFi, and Discord, built to
 # match the copy (--scenario mirror). Nothing touches production, and the
 # copy, which holds real member data, is deleted when this exits.
 #
 # Pass production's switches through the environment so the first pass plans
 # what production would, e.g.:
-#   WELCOME_EMAIL=off ./sandbox-from-backup.sh
+#   WAIVER_PIN_SYNC=on ./sandbox-from-backup.sh
 set -eu
 cd "$(dirname "$0")"
 

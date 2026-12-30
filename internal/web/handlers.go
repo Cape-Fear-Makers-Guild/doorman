@@ -195,7 +195,7 @@ func (s *Server) handleMemberRows(w http.ResponseWriter, r *http.Request) {
 	if q != "" {
 		filtered := views[:0:0]
 		for _, v := range views {
-			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.GoogleEmail + " " + v.Member.PersonalEmail + " " + planCell(v))
+			haystack := strings.ToLower(v.Member.FirstName + " " + v.Member.LastName + " " + v.Member.PersonalEmail + " " + planCell(v))
 			if showWaivers {
 				_, text := waiverBadge(v.Status.WaiverState)
 				haystack += " " + text
@@ -497,7 +497,7 @@ func (s *Server) linkCandidates(r *http.Request) ([]link.Candidate, []link.Famil
 	memberEmail := make(map[string]bool, len(members))
 	var sponsors []*domain.Member
 	for _, m := range members {
-		for _, id := range []string{m.WixMemberID, m.GoogleUserID, m.UnifiUserID} {
+		for _, id := range []string{m.WixMemberID, m.UnifiUserID} {
 			if id != "" {
 				linked[id] = true
 			}
@@ -778,7 +778,7 @@ type problemsView struct {
 
 // unmatchedGroupLabels fixes the display order and heading text for each
 // unmatched-entry problem code (see internal/reconcile/snapshot.go). The
-// Google/UniFi orphan codes say "member or sponsor" because an entry that
+// UniFi orphan codes say "member or sponsor" because an entry that
 // matches exactly one existing sponsor's last name is excluded from these
 // groups below — it already has a family-match proposal on the Links page,
 // so listing it again here as a bare, actionless orphan would be redundant.
@@ -786,9 +786,7 @@ var unmatchedGroupOrder = []struct{ code, label string }{
 	{"entitled_not_provisioned", "Entitled Wix member, not yet provisioned"},
 	{"orphan_active_door", "Active UniFi door user with no matching member or sponsor"},
 	{"orphan_inactive_door", "Deactivated UniFi door user with no matching member or sponsor"},
-	{"orphan_account", "Google account with no matching member or sponsor"},
-	{"orphan_account_suspended", "Suspended Google account with no matching member or sponsor"},
-	{"wix_canceled_unlinked", "Canceled Wix subscriber, UniFi/Google account not linked"},
+	{"wix_canceled_unlinked", "Canceled Wix subscriber, UniFi account not linked"},
 }
 
 func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
@@ -817,11 +815,8 @@ func (s *Server) handleProblems(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	sponsored := make(map[string]bool, len(familyCandidates)*2)
+	sponsored := make(map[string]bool, len(familyCandidates))
 	for _, c := range familyCandidates {
-		if c.Google != nil {
-			sponsored[c.Google.ExternalID] = true
-		}
 		if c.Unifi != nil {
 			sponsored[c.Unifi.ExternalID] = true
 		}

@@ -56,7 +56,7 @@ func TestCompleteUnifi_AmbiguousCreatesAndAdoptsNothing(t *testing.T) {
 		{ID: "u1", Email: "jane@personal.com"}, {ID: "u2", Email: "jane@personal.com"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{}, door, st)
 
 	sum := &Summary{}
 	if eng.completeUnifi(ctx, m, sum) {
@@ -75,7 +75,7 @@ func TestCompleteUnifi_ConflictAmbiguousLinksNothing(t *testing.T) {
 		{ID: "u1", Email: "jane@personal.com"}, {ID: "u2", Email: "jane@personal.com"}}}
 	st := store.NewMemory()
 	m := staleRow(t, st, "", domain.StatusMemberActive)
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{}, door, st)
 
 	if eng.completeUnifi(ctx, m, &Summary{}) {
 		t.Fatal("completeUnifi linked a user despite two candidates")
@@ -98,7 +98,7 @@ func planReasons(t *testing.T, door *fakeDoor, rows ...*domain.Member) map[strin
 		}
 		orders = append(orders, domain.Order{Status: domain.StatusActive, BuyerMemberID: r.WixMemberID})
 	}
-	eng := newTestEngine(&fakeWix{Orders: orders}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{Orders: orders}, door, st)
 	if _, err := eng.ReconcileOnce(ctx, false); err != nil {
 		t.Fatal(err)
 	}
@@ -115,9 +115,9 @@ func planReasons(t *testing.T, door *fakeDoor, rows ...*domain.Member) map[strin
 }
 
 func callum(status string) *domain.Member {
-	return &domain.Member{WixMemberID: "wix-c", GoogleEmail: "cbranwell@cfmakers.com", FirstName: "Callum",
+	return &domain.Member{WixMemberID: "wix-c", FirstName: "Callum",
 		LastName: "Branwell", PersonalEmail: "dougbranwell@example.com", ManagedBy: domain.ManagedByWix,
-		Status: status, WelcomeSent: true}
+		Status: status}
 }
 
 // The plan says whether the pass will adopt an existing door user or create
@@ -150,7 +150,7 @@ func TestPlan_SaysAdoptOrCreate(t *testing.T) {
 // The plan names the member who already has the user with this email.
 func TestPlan_NamesOwnerOfMatchingUser(t *testing.T) {
 	doug := &domain.Member{WixMemberID: "wix-d", FirstName: "Doug", LastName: "Branwell", UnifiUserID: "u-doug",
-		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true}
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	door := &fakeDoor{Users: []unifi.User{{ID: "u-doug", Email: "dougbranwell@example.com", Status: unifi.StatusActive}}}
 	got := planReasons(t, door, doug, callum(domain.StatusMemberActive))[domain.ActionCompleteUnifi]
 	if !strings.Contains(got, "belongs to Doug Branwell") {
@@ -183,7 +183,7 @@ func adoptPass(t *testing.T, door *fakeDoor, sponsorEntitled bool, rows ...*doma
 	if sponsorEntitled {
 		orders = []domain.Order{{Status: domain.StatusActive, BuyerMemberID: sp.WixMemberID}}
 	}
-	eng := newTestEngine(&fakeWix{Orders: orders}, newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{Orders: orders}, door, st)
 	eng.opt.MaxSuspendPerPass = 10 // let the unentitled case suspend
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -201,12 +201,12 @@ func adoptPass(t *testing.T, door *fakeDoor, sponsorEntitled bool, rows ...*doma
 }
 
 func corbin() *domain.Member {
-	return &domain.Member{GoogleEmail: "cpell@cfmakers.com", FirstName: "Corbin", LastName: "Pell",
+	return &domain.Member{FirstName: "Corbin", LastName: "Pell",
 		PersonalEmail: "corbinpell@example.com", ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
 }
 
 func rocco() *domain.Member {
-	return &domain.Member{GoogleEmail: "rquint@cfmakers.com", FirstName: "Rocco", LastName: "Quint",
+	return &domain.Member{FirstName: "Rocco", LastName: "Quint",
 		PersonalEmail: "roccoquint@example.com", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
 }
 
@@ -262,7 +262,7 @@ func TestReconcile_AdoptsDoorUserForDependentAndManual(t *testing.T) {
 func TestReconcile_AdoptSkipsNoMatchAndClaimed(t *testing.T) {
 	ctx := context.Background()
 	other := &domain.Member{WixMemberID: "wix-o", FirstName: "Other", LastName: "Person", UnifiUserID: "u-taken",
-		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended, WelcomeSent: true}
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended}
 	door := &fakeDoor{Users: []unifi.User{{ID: "u-taken", Email: "roccoquint@example.com", Status: unifi.StatusDeactivated}}}
 	c, m := corbin(), rocco()
 	st, plan := adoptPass(t, door, true, other, c, m)

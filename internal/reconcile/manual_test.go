@@ -12,22 +12,16 @@ import (
 	"github.com/cfmakers/doorman/internal/store"
 )
 
-func newManualTestEngine() (*Engine, *fakeDir, *fakeDoor, store.Store) {
-	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, dir, &fakeMail{}, door, st)
-	return eng, dir, door, st
-}
-
-func newManualTestEngineWithMail() (*Engine, *fakeDir, *fakeMail, store.Store) {
-	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
-	eng := newTestEngine(&fakeWix{}, dir, mail, &fakeDoor{}, st)
-	return eng, dir, mail, st
+func newManualTestEngine() (*Engine, *fakeDoor, store.Store) {
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(&fakeWix{}, door, st)
+	return eng, door, st
 }
 
 func mustProvisionManual(t *testing.T, eng *Engine) *domain.Member {
 	t.Helper()
 	m, err := eng.ProvisionManual(context.Background(), ManualOptions{
-		First: "Jane", Last: "Doe", PersonalEmail: "jane@personal.com", WithGoogle: true, WithUnifi: true,
+		First: "Jane", Last: "Doe", PersonalEmail: "jane@personal.com", WithUnifi: true,
 	})
 	if err != nil {
 		t.Fatalf("ProvisionManual: %v", err)
@@ -36,7 +30,7 @@ func mustProvisionManual(t *testing.T, eng *Engine) *domain.Member {
 }
 
 func TestUpdateManual(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
+	eng, _, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
 	updated, err := eng.UpdateManual(context.Background(), m.ID, ManualUpdateOptions{
@@ -48,8 +42,8 @@ func TestUpdateManual(t *testing.T) {
 	if updated.FirstName != "Janet" || updated.LastName != "Doerson" || updated.PersonalEmail != "janet@personal.com" {
 		t.Errorf("updated = %+v, want Janet Doerson janet@personal.com", updated)
 	}
-	// GoogleEmail/GoogleUserID/UnifiUserID must be untouched by an edit.
-	if updated.GoogleEmail != m.GoogleEmail || updated.GoogleUserID != m.GoogleUserID || updated.UnifiUserID != m.UnifiUserID {
+	// UnifiUserID must be untouched by an edit.
+	if updated.UnifiUserID != m.UnifiUserID {
 		t.Errorf("edit must not touch account ids: got %+v, original %+v", updated, m)
 	}
 
@@ -63,7 +57,7 @@ func TestUpdateManual(t *testing.T) {
 }
 
 func TestUpdateManual_RequiresFirstAndLast(t *testing.T) {
-	eng, _, _, _ := newManualTestEngine()
+	eng, _, _ := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
 	if _, err := eng.UpdateManual(context.Background(), m.ID, ManualUpdateOptions{First: "", Last: "Doe"}); err == nil {
@@ -75,8 +69,8 @@ func TestUpdateManual_RequiresFirstAndLast(t *testing.T) {
 }
 
 func TestUpdateManual_RejectsNonManual(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
-	row := &domain.Member{GoogleEmail: "wix@cfmakers.com", FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	eng, _, st := newManualTestEngine()
+	row := &domain.Member{PersonalEmail: "wix@personal.com", FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), row); err != nil {
 		t.Fatal(err)
 	}
@@ -86,12 +80,12 @@ func TestUpdateManual_RejectsNonManual(t *testing.T) {
 }
 
 func TestUpdateManual_WorksForFamilyMember(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
-	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	eng, _, st := newManualTestEngine()
+	sponsor := &domain.Member{PersonalEmail: "sponsor@personal.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), sponsor); err != nil {
 		t.Fatal(err)
 	}
-	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	dep := &domain.Member{PersonalEmail: "kid@personal.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), dep); err != nil {
 		t.Fatal(err)
 	}
@@ -106,14 +100,11 @@ func TestUpdateManual_WorksForFamilyMember(t *testing.T) {
 }
 
 func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
-	eng, dir, door, st := newManualTestEngine()
+	eng, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
 	if _, err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("DeprovisionManual: %v", err)
-	}
-	if len(dir.Suspended) != 1 || dir.Suspended[0] != m.GoogleEmail {
-		t.Errorf("dir.Suspended = %v, want [%s]", dir.Suspended, m.GoogleEmail)
 	}
 	if len(door.Deactivated) != 1 {
 		t.Errorf("door.Deactivated = %v, want 1 entry", door.Deactivated)
@@ -128,7 +119,7 @@ func TestDeprovisionManual_LeavesRowSuspended(t *testing.T) {
 }
 
 func TestReactivateManual_RestoresAccess(t *testing.T) {
-	eng, dir, door, st := newManualTestEngine()
+	eng, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 	if _, err := eng.DeprovisionManual(context.Background(), m.ID); err != nil {
 		t.Fatal(err)
@@ -136,9 +127,6 @@ func TestReactivateManual_RestoresAccess(t *testing.T) {
 
 	if _, err := eng.ReactivateManual(context.Background(), m.ID); err != nil {
 		t.Fatalf("ReactivateManual: %v", err)
-	}
-	if len(dir.Reactivated) != 1 || dir.Reactivated[0] != m.GoogleEmail {
-		t.Errorf("dir.Reactivated = %v, want [%s]", dir.Reactivated, m.GoogleEmail)
 	}
 	if len(door.Reactivated) != 1 {
 		t.Errorf("door.Reactivated = %v, want 1 entry", door.Reactivated)
@@ -153,7 +141,7 @@ func TestReactivateManual_RestoresAccess(t *testing.T) {
 }
 
 func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
-	eng, dir, door, st := newManualTestEngine()
+	eng, door, st := newManualTestEngine()
 	m := mustProvisionManual(t, eng)
 
 	deleted, err := eng.DeleteManual(context.Background(), m.ID)
@@ -162,9 +150,6 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 	}
 	if deleted == nil || deleted.ID != m.ID {
 		t.Errorf("DeleteManual returned %+v, want the row it removed (id %s)", deleted, m.ID)
-	}
-	if len(dir.Suspended) != 0 {
-		t.Errorf("dir.Suspended = %v, want none — delete must not touch Google", dir.Suspended)
 	}
 	if len(door.Deactivated) != 0 {
 		t.Errorf("door.Deactivated = %v, want none — delete must not touch UniFi", door.Deactivated)
@@ -175,12 +160,12 @@ func TestDeleteManual_RemovesRowWithoutTouchingAccounts(t *testing.T) {
 }
 
 func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
-	eng, dir, door, st := newManualTestEngine()
-	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	eng, door, st := newManualTestEngine()
+	sponsor := &domain.Member{PersonalEmail: "sponsor@personal.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), sponsor); err != nil {
 		t.Fatal(err)
 	}
-	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	dep := &domain.Member{PersonalEmail: "kid@personal.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), dep); err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +173,8 @@ func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
 	if _, err := eng.DeleteManual(context.Background(), dep.ID); err != nil {
 		t.Fatalf("DeleteManual on family row: %v", err)
 	}
-	if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
-		t.Errorf("delete must not touch Google/UniFi: dir.Suspended=%v door.Deactivated=%v", dir.Suspended, door.Deactivated)
+	if len(door.Deactivated) != 0 {
+		t.Errorf("delete must not touch UniFi: door.Deactivated=%v", door.Deactivated)
 	}
 	if _, err := st.GetByID(context.Background(), dep.ID); err == nil {
 		t.Error("expected family row to be gone after delete")
@@ -197,12 +182,12 @@ func TestDeleteManual_WorksForFamilyMember(t *testing.T) {
 }
 
 func TestDeprovisionReactivate_RejectFamilyMember(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
-	sponsor := &domain.Member{GoogleEmail: "sponsor@cfmakers.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	eng, _, st := newManualTestEngine()
+	sponsor := &domain.Member{PersonalEmail: "sponsor@personal.com", FirstName: "S", LastName: "P", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), sponsor); err != nil {
 		t.Fatal(err)
 	}
-	dep := &domain.Member{GoogleEmail: "kid@cfmakers.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
+	dep := &domain.Member{PersonalEmail: "kid@personal.com", FirstName: "Kid", LastName: "Doe", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), dep); err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +201,8 @@ func TestDeprovisionReactivate_RejectFamilyMember(t *testing.T) {
 }
 
 func TestDeprovisionReactivateDelete_RejectNonManual(t *testing.T) {
-	eng, _, _, st := newManualTestEngine()
-	row := &domain.Member{GoogleEmail: "wix@cfmakers.com", FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
+	eng, _, st := newManualTestEngine()
+	row := &domain.Member{PersonalEmail: "wix@personal.com", FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 	if err := st.Upsert(context.Background(), row); err != nil {
 		t.Fatal(err)
 	}
@@ -232,46 +217,8 @@ func TestDeprovisionReactivateDelete_RejectNonManual(t *testing.T) {
 	}
 }
 
-func TestResendWelcome_ResetsPasswordAndSendsEmail(t *testing.T) {
-	eng, dir, mail, _ := newManualTestEngineWithMail()
-	m := mustProvisionManual(t, eng)
-
-	if err := eng.ResendWelcome(context.Background(), m.ID); err != nil {
-		t.Fatalf("ResendWelcome: %v", err)
-	}
-	if len(dir.PwReset) != 1 || dir.PwReset[0] != m.GoogleEmail {
-		t.Errorf("dir.PwReset = %v, want [%s]", dir.PwReset, m.GoogleEmail)
-	}
-	// mustProvisionManual already sends the initial welcome email; resend adds a second.
-	if len(mail.Sent) != 2 || mail.Sent[1] != m.PersonalEmail {
-		t.Errorf("mail.Sent = %v, want a second send to [%s]", mail.Sent, m.PersonalEmail)
-	}
-}
-
-func TestResendWelcome_WorksForNonManual(t *testing.T) {
-	// Unlike edit/deprovision/reactivate/delete, resend-welcome isn't
-	// manual-only: it doesn't touch status or the entitlement diff.
-	eng, dir, mail, st := newManualTestEngineWithMail()
-	row := &domain.Member{
-		GoogleEmail: "wix@cfmakers.com", PersonalEmail: "wix-personal@example.com",
-		FirstName: "A", LastName: "B", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
-	}
-	if err := st.Upsert(context.Background(), row); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.ResendWelcome(context.Background(), row.ID); err != nil {
-		t.Fatalf("ResendWelcome on a Wix-managed row: %v", err)
-	}
-	if len(dir.PwReset) != 1 || dir.PwReset[0] != row.GoogleEmail {
-		t.Errorf("dir.PwReset = %v, want [%s]", dir.PwReset, row.GoogleEmail)
-	}
-	if len(mail.Sent) != 1 || mail.Sent[0] != row.PersonalEmail {
-		t.Errorf("mail.Sent = %v, want [%s]", mail.Sent, row.PersonalEmail)
-	}
-}
-
 func TestManualOps_UnknownID(t *testing.T) {
-	eng, _, _, _ := newManualTestEngine()
+	eng, _, _ := newManualTestEngine()
 	if _, err := eng.UpdateManual(context.Background(), "nope", ManualUpdateOptions{First: "A", Last: "B"}); err == nil {
 		t.Error("expected error for unknown id")
 	}
@@ -282,9 +229,6 @@ func TestManualOps_UnknownID(t *testing.T) {
 		t.Error("expected error for unknown id")
 	}
 	if _, err := eng.DeleteManual(context.Background(), "nope"); err == nil {
-		t.Error("expected error for unknown id")
-	}
-	if err := eng.ResendWelcome(context.Background(), "nope"); err == nil {
 		t.Error("expected error for unknown id")
 	}
 }

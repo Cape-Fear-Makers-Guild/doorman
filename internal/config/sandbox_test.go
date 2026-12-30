@@ -61,7 +61,7 @@ func TestDescribe_RedactsSecretsAndNamesSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.SetSource("WORKSPACE_DOMAIN", "sandbox scenario")
+	c.SetSource("ORG_EMAIL_DOMAIN", "sandbox scenario")
 	got := map[string]Setting{}
 	for _, s := range c.Describe() {
 		got[s.Name] = s
@@ -78,7 +78,7 @@ func TestDescribe_RedactsSecretsAndNamesSources(t *testing.T) {
 		"WEB_ADDR":         {Value: ":8080", Source: "env"},
 		"POLL_INTERVAL":    {Value: "10m0s", Source: "default"},
 		"RECONCILE_MODE":   {Value: "viewer", Source: "--mode flag"},
-		"WORKSPACE_DOMAIN": {Value: "", Source: "sandbox scenario"},
+		"ORG_EMAIL_DOMAIN": {Value: "", Source: "sandbox scenario"},
 	} {
 		g := got[name]
 		if g.Value != want.Value || g.Source != want.Source || g.Secret != want.Secret {

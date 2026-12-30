@@ -20,7 +20,7 @@ type Runner struct {
 	engine     *Engine
 	log        *slog.Logger
 	baseCtx    context.Context // process-lifecycle context for triggered passes
-	apply      bool            // whether this process is allowed to mutate Google/UniFi
+	apply      bool            // whether this process is allowed to mutate UniFi
 	linksApply bool            // whether the /links page may mutate UniFi, independent of apply
 	mu         sync.Mutex      // held for the duration of a pass; one pass at a time
 	busy       atomic.Bool     // observable "is a pass running right now"
@@ -126,7 +126,7 @@ type Status struct {
 	// Running reports whether the runner's lock is held right now — by a
 	// reconcile pass or by an in-flight Do.
 	Running bool
-	// ApplyEnabled reports whether this process may mutate Google/UniFi via
+	// ApplyEnabled reports whether this process may mutate UniFi via
 	// the periodic/triggered reconcile loop.
 	ApplyEnabled bool
 	// LinkApplyEnabled reports whether the /links page may mutate UniFi

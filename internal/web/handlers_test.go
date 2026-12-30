@@ -36,7 +36,7 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 	ts, st := newTestServer(t)
 
 	m := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "aa@cfmakers.com", GoogleUserID: "g1",
+		WixMemberID: "wix-1", PersonalEmail: "aa@example.com",
 		FirstName: "Ann", LastName: "Adams", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive,
 	}
@@ -49,7 +49,6 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 		}},
 		[]domain.UnmatchedEntry{
 			{Source: "unifi", Problem: "orphan_active_door", Label: "Stray Fob", SnapshotAt: time.Now()},
-			{Source: "google", Problem: "orphan_account", Label: "ghost@cfmakers.com", SnapshotAt: time.Now()},
 			{Source: "wix", Problem: "wix_canceled_unlinked", Label: "Cal Cancelled", SnapshotAt: time.Now()},
 		},
 	); err != nil {
@@ -62,8 +61,8 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 	}
 	// Member problem code rendered via its friendly label.
 	for _, want := range []string{
-		"No access method", "Ann Adams", "Stray Fob", "ghost@cfmakers.com",
-		"Canceled Wix subscriber, UniFi/Google account not linked", "Cal Cancelled",
+		"No access method", "Ann Adams", "Stray Fob",
+		"Canceled Wix subscriber, UniFi account not linked", "Cal Cancelled",
 	} {
 		if !contains(body, want) {
 			t.Errorf("/problems body missing %q; body:\n%s", want, body)
@@ -71,7 +70,7 @@ func TestHandleProblems_GroupsMemberAndUnmatched(t *testing.T) {
 	}
 }
 
-// A UniFi/Google orphan sharing a last name with exactly one existing
+// A UniFi orphan sharing a last name with exactly one existing
 // Wix-managed member already has a family-match proposal on the Links page,
 // so it's excluded from the Problems page's bare orphan groups rather than
 // listed twice with no extra information.
@@ -80,7 +79,7 @@ func TestHandleProblems_ExcludesEntriesWithACandidateSponsor(t *testing.T) {
 	ts, st := newTestServer(t)
 
 	sponsor := &domain.Member{
-		WixMemberID: "wix-sponsor", GoogleEmail: "alice.nguyen@cfmakers.com",
+		WixMemberID: "wix-sponsor", PersonalEmail: "alice.nguyen@example.com",
 		FirstName: "Alice", LastName: "Nguyen", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive,
 	}
@@ -91,7 +90,7 @@ func TestHandleProblems_ExcludesEntriesWithACandidateSponsor(t *testing.T) {
 		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-bao",
 			Label: "Bao Nguyen", FirstName: "Bao", LastName: "Nguyen",
 			Email: "bao.nguyen@personal.com", SnapshotAt: time.Now()},
-		{Source: "google", Problem: "orphan_account", ExternalID: "g-nomatch",
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-nomatch",
 			Label: "No Match", FirstName: "No", LastName: "Match", SnapshotAt: time.Now()},
 	}); err != nil {
 		t.Fatal(err)
@@ -117,7 +116,7 @@ func TestHandleOverview_CountsProblems(t *testing.T) {
 	ts, st := newTestServer(t)
 
 	m := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "bb@cfmakers.com", GoogleUserID: "g2",
+		WixMemberID: "wix-1", PersonalEmail: "bb@example.com",
 		FirstName: "Bea", LastName: "Bell", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive,
 	}
@@ -151,8 +150,8 @@ func TestHandleMemberRows_FiltersServerSide(t *testing.T) {
 	ts, st := newTestServer(t)
 
 	for _, m := range []*domain.Member{
-		{WixMemberID: "wix-1", GoogleEmail: "jane@cfmakers.com", GoogleUserID: "g1", FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
-		{WixMemberID: "wix-2", GoogleEmail: "bob@cfmakers.com", GoogleUserID: "g2", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
+		{WixMemberID: "wix-1", PersonalEmail: "jane@example.com", FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
+		{WixMemberID: "wix-2", PersonalEmail: "bob@example.com", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive},
 	} {
 		if err := st.Upsert(ctx, m); err != nil {
 			t.Fatal(err)
@@ -186,8 +185,8 @@ func TestHandleMemberRows_ShowsAndSearchesUnifiRole(t *testing.T) {
 	ctx := context.Background()
 	ts, st := newTestServer(t)
 
-	mentor := &domain.Member{GoogleEmail: "sam@cfmakers.com", GoogleUserID: "g1", UnifiUserID: "u1", FirstName: "Sam", LastName: "Mentor", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
-	other := &domain.Member{GoogleEmail: "bob@cfmakers.com", GoogleUserID: "g2", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	mentor := &domain.Member{PersonalEmail: "sam@example.com", UnifiUserID: "u1", FirstName: "Sam", LastName: "Mentor", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	other := &domain.Member{PersonalEmail: "bob@example.com", FirstName: "Bob", LastName: "Jones", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
 	for _, m := range []*domain.Member{mentor, other} {
 		if err := st.Upsert(ctx, m); err != nil {
 			t.Fatal(err)
@@ -217,7 +216,7 @@ func TestPagesRenderSortableTables(t *testing.T) {
 
 	// Seed one member + one recorded pass so members/overview/plan tables render.
 	m := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "cc@cfmakers.com", GoogleUserID: "g1",
+		WixMemberID: "wix-1", PersonalEmail: "cc@example.com",
 		FirstName: "Cy", LastName: "Case", ManagedBy: domain.ManagedByWix,
 		Status: domain.StatusMemberActive,
 	}

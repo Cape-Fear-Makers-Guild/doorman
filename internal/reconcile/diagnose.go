@@ -18,11 +18,6 @@ func (e *Engine) Diagnose(ctx context.Context) []domain.Check {
 			_, err := e.wix.ListEntitlementOrders(ctx)
 			return "", err
 		}),
-		diagnoseCheck("Google Directory", func() (string, error) {
-			// a benign existence check exercises auth + the directory scope
-			_, err := e.dir.UserExists(ctx, "doctor-noexist@"+e.opt.WorkspaceDomain)
-			return "", err
-		}),
 		diagnoseCheck("UniFi Access", func() (string, error) {
 			return "", e.pingUnifi(ctx)
 		}),

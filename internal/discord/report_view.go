@@ -45,11 +45,7 @@ var actionVerbs = []struct{ typ, done, pending string }{
 	{domain.ActionFixUnifiPolicy, "assigned missing UniFi access policy", "assign missing UniFi access policy"},
 	{domain.ActionUpdateName, "updated name from Wix", "update name from Wix"},
 	{domain.ActionSetPIN, "set door PIN from waiver", "set door PIN from waiver"},
-	{domain.ActionCreateGoogle, "created Google account for role", "create Google account for role"},
-	{domain.ActionRestoreGoogle, "reactivated Google account for role", "reactivate Google account for role"},
-	{domain.ActionSuspendGoogle, "suspended Google account (role, door kept)", "suspend Google account (role, door kept)"},
 	{domain.ActionDeprovision, "suspended", "suspend"},
-	{domain.ActionResendWelcome, "resent welcome email", "resend welcome email"},
 }
 
 // listLimits are the list lengths reportEmbed tries in turn: maxListed, then

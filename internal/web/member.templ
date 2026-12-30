@@ -19,7 +19,6 @@ templ (s *Server) MemberPage(v memberView) {
 		<p class="muted">{ v.Member.ManagedBy } · { v.Member.Status } · created { v.Member.CreatedAt.Local().Format("2006-01-02") }</p>
 		@memberActions(v)
 		<table>
-			<tr><th>Google email</th><td>{ v.Member.GoogleEmail }</td></tr>
 			<tr><th>Personal email</th><td>{ v.Member.PersonalEmail }</td></tr>
 			<tr><th>Plan</th><td>{ v.Status.WixPlanName }</td></tr>
 			if v.Status.UnifiRole != "" {
@@ -50,7 +49,6 @@ templ (s *Server) MemberPage(v memberView) {
 					}
 				</td>
 			</tr>
-			<tr><th>Google</th><td>@badge(googleBadge(v))</td></tr>
 			<tr>
 				<th>UniFi</th>
 				<td>
@@ -85,7 +83,6 @@ templ (s *Server) MemberPage(v memberView) {
 					</td>
 				</tr>
 			}
-			<tr><th>Welcome sent</th><td>{ strconv.FormatBool(v.Member.WelcomeSent) }</td></tr>
 			<tr>
 				<th>Last snapshot</th>
 				<td>
@@ -157,11 +154,9 @@ templ memberActivity(v memberView) {
 // domain.Allow (see its doc comment for the managed_by matrix this used to
 // spell out here); this template just asks it, one Mutation per action.
 // Deprovision and Reactivate are additionally mutually exclusive by current
-// status (Member.Status, not a permission the row lacks); Resend welcome
-// additionally requires v.Status.GoogleExists (a snapshot fact, not a
-// permission either) — an account has to exist before its password can be
-// reset. Clear stale UniFi id likewise requires the snapshot's
-// stale_unifi_id problem (see canClearStaleUnifi).
+// status (Member.Status, not a permission the row lacks). Clear stale UniFi
+// id likewise requires the snapshot's stale_unifi_id problem (see
+// canClearStaleUnifi).
 //
 // These are plain HTML forms (full-page POST + redirect), not htmx: unlike
 // the Links page's in-place swaps, each action here ends by navigating to a
@@ -184,11 +179,6 @@ templ memberActions(v memberView) {
 				<a href={ templ.URL("/members/" + v.Member.ID + "/edit") }>
 					<button type="button">Edit</button>
 				</a>
-			}
-			if v.Status.GoogleExists && domain.Allows(v.Member, domain.MutateResendWelcome) {
-				<form method="post" action={ templ.URL("/members/" + v.Member.ID + "/resend-welcome") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), resendWelcomeConfirm(v.Member.FirstName+" "+v.Member.LastName)) }>
-					<button type="submit">Resend welcome email</button>
-				</form>
 			}
 			if domain.Allows(v.Member, domain.MutateDeprovision) {
 				if v.Member.Status == domain.StatusMemberActive {

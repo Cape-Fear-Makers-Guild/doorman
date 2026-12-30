@@ -7,8 +7,8 @@
     ]
   },
   "people": [
-    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
-    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com", "wix": {}, "google": {}, "unifi": {}, "member": {}},
+    {"first": "Alice", "last": "Nguyen", "email": "alice.nguyen@example.com", "wix": {}, "unifi": {}, "member": {}},
+    {"first": "Bob", "last": "Okafor", "email": "bob.okafor@example.com", "wix": {}, "unifi": {}, "member": {}},
     {"first": "Mason", "last": "Reyes", "email": "mason.reyes@example.com",
      "unifi": {"groups": ["Wired Wizards Mentor"]}, "member": {"managed_by": "unifi"}},
     {"first": "Nadia", "last": "Fischer", "email": "nadia.fischer@example.com",

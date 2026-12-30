@@ -28,7 +28,6 @@ func (f *fakeSandbox) SandboxView(context.Context) SandboxView {
 		ClockOffset: 72 * time.Hour,
 		Orders:      []SandboxOrder{{ID: "o1", Name: "Ann Adams", Status: "ACTIVE", Plan: "Maker"}},
 		Overdue:     []SandboxOrder{{ID: "o1", Name: "Ann Adams", Status: "ACTIVE", Plan: "Maker", EndDate: &past}},
-		Welcome:     []SandboxWelcome{{To: "ann@example.com", Username: "aadams@x", TempPassword: "pw-123"}},
 		Discord:     []SandboxDiscordMessage{{Kind: "report", Title: "Sync pass", Color: "#2ecc71"}},
 	}
 }
@@ -76,7 +75,7 @@ func TestSandbox_BannerAndPage(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("/sandbox = %d", code)
 	}
-	for _, want := range []string{"Ann Adams", "pw-123", "3d ahead", "border-left-color: #2ecc71", "a test world",
+	for _, want := range []string{"Ann Adams", "3d ahead", "border-left-color: #2ecc71", "a test world",
 		"1 active Wix order is past its end date", `action="/sandbox/wix-overdue"`, `value="renew-month"`, `value="cancel"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/sandbox lacks %q", want)

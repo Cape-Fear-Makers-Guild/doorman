@@ -19,8 +19,7 @@ import (
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
-		"WIX_API_KEY", "WIX_SITE_ID",
-		"GOOGLE_SA_JSON_PATH", "GOOGLE_IMPERSONATE", "WORKSPACE_DOMAIN",
+		"WIX_API_KEY", "WIX_SITE_ID", "ORG_EMAIL_DOMAIN",
 		"UNIFI_BASE_URL", "UNIFI_BEARER_TOKEN", "UNIFI_BASE_ACCESS_POLICY_ID", "UNIFI_TLS_INSECURE", "UNIFI_TLS_PIN_CERT_PATH", "UNIFI_TLS_INSECURE_SKIP_VERIFY",
 		"STATE_DB_PATH", "POLL_INTERVAL", "RECONCILE_APPLY", "RECONCILE_MODE", "LOG_LEVEL",
 		"WEB_ADDR", "WEB_USERNAME", "WEB_PASSWORD", "WEB_ENDING_SOON_DAYS", "MAX_SUSPEND_PER_PASS", "MAX_PROVISION_PER_PASS", "DASHBOARD_URL",
@@ -134,7 +133,7 @@ func TestRunStub_SkipsConfigAndPrintsRemovalMessage(t *testing.T) {
 }
 
 // TestServe_ReadOnlyConfigLoads confirms the read-only serve path: with WEB_ADDR +
-// WEB_PASSWORD set but no Wix/Google/UniFi vars, PersistentPreRunE's LoadForServe
+// WEB_PASSWORD set but no Wix/UniFi vars, PersistentPreRunE's LoadForServe
 // must succeed (no integration config required) and stash the web settings on the
 // app. We drive PersistentPreRunE directly so RunE never tries to bind a socket.
 func TestServe_ReadOnlyConfigLoads(t *testing.T) {
@@ -164,7 +163,7 @@ func TestServe_ReadOnlyConfigLoads(t *testing.T) {
 
 // TestServe_DefaultsToViewerEvenWithCredentials is the cli-level regression
 // test for the requested behavior change: `doorman serve` with every
-// Wix/Google/UniFi env var set, but no --mode flag and no RECONCILE_MODE,
+// Wix/UniFi env var set, but no --mode flag and no RECONCILE_MODE,
 // still resolves to viewer mode rather than silently reconciling.
 func TestServe_DefaultsToViewerEvenWithCredentials(t *testing.T) {
 	clearConfigEnv(t)
@@ -172,7 +171,6 @@ func TestServe_DefaultsToViewerEvenWithCredentials(t *testing.T) {
 	t.Setenv("WEB_PASSWORD", "hunter2")
 	for _, kv := range [][2]string{
 		{"WIX_API_KEY", "x"}, {"WIX_SITE_ID", "x"},
-		{"GOOGLE_SA_JSON_PATH", "x"}, {"GOOGLE_IMPERSONATE", "x"}, {"WORKSPACE_DOMAIN", "x"},
 		{"UNIFI_BASE_URL", "x"}, {"UNIFI_BEARER_TOKEN", "x"}, {"UNIFI_BASE_ACCESS_POLICY_ID", "x"},
 	} {
 		t.Setenv(kv[0], kv[1])
@@ -243,23 +241,5 @@ func TestMissingDiscordConfig(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestLiveIntegrations(t *testing.T) {
-	cases := []struct {
-		google, welcome bool
-		want            string
-	}{
-		{true, true, "wix, unifi, google, welcome_email"},
-		{true, false, "wix, unifi, google"},
-		{false, true, "wix, unifi"},
-		{false, false, "wix, unifi"},
-	}
-	for _, tc := range cases {
-		cfg := &config.Config{GoogleProvisioning: tc.google, WelcomeEmail: tc.welcome}
-		if got := liveIntegrations(cfg); got != tc.want {
-			t.Errorf("google=%v welcome=%v: got %q, want %q", tc.google, tc.welcome, got, tc.want)
-		}
 	}
 }

@@ -82,7 +82,7 @@ func TestMembersPage_WaiverColumn(t *testing.T) {
 		t.Error("search for \"no waiver\" didn't match")
 	}
 	_, rows = getBody(t, ts.URL, "/members/rows?q=zzz")
-	if !strings.Contains(rows, `colspan="8"`) {
+	if !strings.Contains(rows, `colspan="7"`) {
 		t.Errorf("empty search row = %s", rows)
 	}
 }

@@ -4,7 +4,7 @@ services:
       context: ..
       dockerfile: Dockerfile
     image: doorman:latest
-    command: ["serve"] # read-only dashboard: no Wix/Google/UniFi env vars set below
+    command: ["serve"] # read-only dashboard: no Wix/UniFi env vars set below
     restart: unless-stopped
     read_only: true
     ports:

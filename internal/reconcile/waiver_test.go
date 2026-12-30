@@ -222,9 +222,9 @@ func waiverEngine(t *testing.T, buf *bytes.Buffer) (*Engine, *fakes.Waivers, sto
 	}
 	st := store.NewMemory()
 	seedBystander(st)
-	eng := New(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st,
+	eng := New(w, &fakeDoor{}, st,
 		slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), Options{
-			WorkspaceDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
+			OrgEmailDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
 			Now: func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
 		})
 	wf := &fakes.Waivers{}

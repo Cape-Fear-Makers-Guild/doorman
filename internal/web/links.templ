@@ -9,7 +9,7 @@ import (
 	"github.com/cfmakers/doorman/internal/link"
 )
 
-// LinksPage proposes links between unmatched Wix/Google/UniFi entries, so
+// LinksPage proposes links between unmatched Wix and UniFi entries, so
 // accounts created out-of-band can be adopted into a member row instead of being
 // duplicated by the next reconcile pass.
 templ (s *Server) LinksPage(lv linksView) {
@@ -17,7 +17,7 @@ templ (s *Server) LinksPage(lv linksView) {
 		<h1>Proposed links</h1>
 		<p class="muted">
 			Unmatched entries that look like the same person. Confirming one records the
-			existing Google/UniFi accounts against a member row, so the next pass sees them
+			existing UniFi account against a member row, so the next pass sees it
 			as already provisioned instead of planning duplicates.
 		</p>
 		if lv.Notice != "" {
@@ -84,7 +84,7 @@ templ LinkList(lv linksView) {
 	<div id="link-list">
 		if !lv.HasRunner {
 			<p class="muted">
-				This viewer has no Wix/Google/UniFi credentials and doesn't own the state
+				This viewer has no Wix/UniFi credentials and doesn't own the state
 				database, so it can show proposals but not apply them.
 			</p>
 		} else if !lv.ApplyEnabled {
@@ -101,9 +101,8 @@ templ LinkList(lv linksView) {
 
 		<h2>Email matches ({ strconv.Itoa(len(lv.EmailMatches)) })</h2>
 		<p class="muted">
-			UniFi's address (if any) already agrees with Wix's, so linking calls nothing out to
-			Google or UniFi — a Google account here may still show its own org address; that's
-			expected and doesn't need correcting.
+			UniFi's address already agrees with Wix's, so linking calls nothing out to
+			UniFi — it only updates doorman's own records.
 		</p>
 		@linkBulkBar("email-matches", lv, lv.EmailMatches)
 		<div id="email-matches-list">
@@ -123,7 +122,7 @@ templ LinkList(lv linksView) {
 
 		<h2>Family matches ({ strconv.Itoa(len(lv.FamilyMatches)) })</h2>
 		<p class="muted">
-			A Google/UniFi account sharing a last name with exactly one existing Wix-managed
+			A UniFi account sharing a last name with exactly one existing Wix-managed
 			member. Confirming one doesn't create a fresh Wix-matched row — it ties the
 			account's access to that member's plan as a dependent, active while the sponsor is
 			entitled and suspended the moment they aren't.

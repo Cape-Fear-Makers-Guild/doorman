@@ -17,7 +17,6 @@ func TestAllow(t *testing.T) {
 		MutateDelete:          {ManagedByManual: true, ManagedByFamily: true},
 		MutateDeprovision:     {ManagedByManual: true},
 		MutateReactivate:      {ManagedByManual: true},
-		MutateResendWelcome:   {ManagedByWix: true, ManagedByManual: true, ManagedByFamily: true},
 		MutateSponsor:         {ManagedByWix: true},
 		MutateBecomeDependent: {ManagedByWix: true, ManagedByManual: true},
 	}

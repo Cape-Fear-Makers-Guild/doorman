@@ -13,7 +13,7 @@ import (
 
 // Dismissing an unmatched entry hides it from the Problems page and the
 // Overview/Discord counts. It writes only the dismissed_entries table; nothing
-// in Wix, Google, UniFi, or the members table changes, and the Links page still
+// in Wix, UniFi, or the members table changes, and the Links page still
 // matches against dismissed entries. Only problem codes allowed by
 // domain.CanDismissUnmatched can be dismissed, and that is checked here, not
 // just by hiding the button.

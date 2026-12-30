@@ -2,8 +2,8 @@
 
 Guidance for Claude Code when working in this repository.
 
-Doorman keeps CF Makers membership in sync across Wix (billing source of truth),
-Google Workspace, and UniFi Access. It's a single dependency-light Go binary; see
+Doorman keeps CF Makers membership in sync between Wix (billing source of truth)
+and UniFi Access. It's a single dependency-light Go binary; see
 [README.md](README.md) for architecture, the CLI, and configuration.
 
 ## CLI scope: no member-mutating subcommands
@@ -39,7 +39,7 @@ gh api graphql -H "GraphQL-Features: issue_fields" -f query='mutation{setIssueFi
 ## Sandbox scenarios for new features
 
 Sandbox mode (`deploy/run-sandbox.sh [scenario]`; see the
-README's "Sandbox mode") runs doorman against fake Wix/Google/UniFi/Discord.
+README's "Sandbox mode") runs doorman against fake Wix/UniFi/Discord.
 When a change adds or alters a feature or guardrail, write a scenario that sets
 it up, so either of us can try it in a browser. Add it to
 `internal/sandbox/scenarios/<name>.json` when it's worth keeping (the
@@ -56,7 +56,7 @@ chat.** The web dashboard lives in `internal/web` (templ + htmx). Whenever you
 touch a page, layout, or style there, capture the affected page(s) and attach the
 PNG(s) so the change can be reviewed visually, not just described.
 
-Capture with the existing tooling (no Wix/Google/UniFi credentials needed):
+Capture with the existing tooling (no Wix/UniFi credentials needed):
 
 ```sh
 go run ./cmd/seed-testdb -force -db-path /tmp/shot.db          # synthetic data

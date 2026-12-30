@@ -94,17 +94,6 @@ func (w *World) SandboxView(context.Context) web.SandboxView {
 	}
 	w.Wix.Mu.Unlock()
 
-	w.Google.Mu.Lock()
-	for _, u := range w.Google.Users {
-		g := web.SandboxGoogleUser{Email: u.PrimaryEmail, Suspended: u.Suspended}
-		if u.Name != nil {
-			g.Name = u.Name.FullName
-		}
-		v.Google = append(v.Google, g)
-	}
-	w.Google.Mu.Unlock()
-	sort.Slice(v.Google, func(i, j int) bool { return v.Google[i].Email < v.Google[j].Email })
-
 	w.Door.Mu.Lock()
 	groupsOf := map[string][]string{}
 	for _, g := range w.Door.Groups {
@@ -134,13 +123,6 @@ func (w *World) SandboxView(context.Context) web.SandboxView {
 	}
 	w.Door.Mu.Unlock()
 	sort.Slice(v.Door, func(i, j int) bool { return strings.ToLower(v.Door[i].Name) < strings.ToLower(v.Door[j].Name) })
-
-	w.Mail.Mu.Lock()
-	for i := len(w.Mail.Outbox) - 1; i >= 0; i-- {
-		m := w.Mail.Outbox[i]
-		v.Welcome = append(v.Welcome, web.SandboxWelcome{At: m.At, To: m.To, Username: m.Username, TempPassword: m.TempPassword})
-	}
-	w.Mail.Mu.Unlock()
 
 	w.mu.Lock()
 	for i := len(w.discord) - 1; i >= 0; i-- {
@@ -198,10 +180,6 @@ func (w *World) SandboxAction(ctx context.Context, action string, f url.Values) 
 			return "", err
 		}
 		return w.SetOrder(get("order"), get("status"), days)
-	case "google-add":
-		return w.AddGoogle(get("first"), get("last"), get("email"))
-	case "google-suspend":
-		return w.SetGoogleSuspended(get("email"), get("suspended") == "true")
 	case "door-add":
 		return w.AddDoor(get("first"), get("last"), get("email"), get("group"))
 	case "door-status":

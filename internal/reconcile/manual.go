@@ -9,16 +9,14 @@ import (
 	"fmt"
 
 	"github.com/cfmakers/doorman/internal/domain"
-	"github.com/cfmakers/doorman/internal/onboarding"
 	"github.com/cfmakers/doorman/internal/store"
 )
 
-// ManualOptions controls which systems a manual member is provisioned into.
+// ManualOptions controls how a manual member is provisioned.
 type ManualOptions struct {
 	First         string
 	Last          string
 	PersonalEmail string
-	WithGoogle    bool
 	WithUnifi     bool
 }
 
@@ -37,29 +35,12 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 		}
 	}
 
-	email, err := PickUsername(ctx, opt.First, opt.Last, e.opt.WorkspaceDomain, e.dir.UserExists)
-	if err != nil {
-		return nil, err
-	}
-	tempPW := onboarding.GenerateRandomPassword()
-
 	row := &domain.Member{
-		GoogleEmail:   email,
 		FirstName:     opt.First,
 		LastName:      opt.Last,
 		PersonalEmail: opt.PersonalEmail,
 		ManagedBy:     domain.ManagedByManual,
 		Status:        domain.StatusMemberActive,
-	}
-
-	if opt.WithGoogle {
-		googleID, err := retry(ctx, e.log, "google.CreateUser", func() (string, error) {
-			return e.dir.CreateUser(ctx, opt.First, opt.Last, email, tempPW, opt.PersonalEmail)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("create google user: %w", err)
-		}
-		row.GoogleUserID = googleID
 	}
 
 	if err := e.store.Upsert(ctx, row); err != nil {
@@ -74,15 +55,11 @@ func (e *Engine) ProvisionManual(ctx context.Context, opt ManualOptions) (*domai
 		}
 	}
 
-	if opt.WithGoogle && opt.PersonalEmail != "" {
-		e.welcomeCreated(ctx, row, email, tempPW)
-	}
 	return row, nil
 }
 
 // ManualUpdateOptions carries the editable fields for an existing manual member.
-// It never touches GoogleEmail/GoogleUserID/UnifiUserID — renaming the
-// underlying Google account is out of scope for an edit.
+// It never touches UnifiUserID.
 type ManualUpdateOptions struct {
 	First         string
 	Last          string
@@ -109,23 +86,23 @@ func (e *Engine) UpdateManual(ctx context.Context, id string, opt ManualUpdateOp
 	return row, nil
 }
 
-// DeprovisionManual suspends a manual member's Google account and removes
-// UniFi door access, but leaves the member row in the store (status becomes
-// suspended). It returns the row for the caller's audit trail.
+// DeprovisionManual deactivates a manual member's UniFi door access, but leaves
+// the member row in the store (status becomes suspended). It returns the row
+// for the caller's audit trail.
 func (e *Engine) DeprovisionManual(ctx context.Context, id string) (*domain.Member, error) {
 	row, err := e.lookupAllowed(ctx, id, domain.MutateDeprovision)
 	if err != nil {
 		return nil, err
 	}
 	if !e.deprovision(ctx, row, &Summary{}) {
-		return nil, fmt.Errorf("deprovision %s failed (see logs)", row.GoogleEmail)
+		return nil, fmt.Errorf("deprovision %s failed (see logs)", memberRef(row))
 	}
 	return row, nil
 }
 
-// ReactivateManual restores a deprovisioned manual member's Google account
-// and UniFi door access, without touching the store row otherwise. It
-// returns the row for the caller's audit trail.
+// ReactivateManual restores a deprovisioned manual member's UniFi door access,
+// without touching the store row otherwise. It returns the row for the caller's
+// audit trail.
 func (e *Engine) ReactivateManual(ctx context.Context, id string) (*domain.Member, error) {
 	row, err := e.lookupAllowed(ctx, id, domain.MutateReactivate)
 	if err != nil {
@@ -133,20 +110,19 @@ func (e *Engine) ReactivateManual(ctx context.Context, id string) (*domain.Membe
 	}
 	sum := &Summary{}
 	if !e.reactivate(ctx, row, sum, true) {
-		return nil, fmt.Errorf("reactivate %s failed (see logs)", row.GoogleEmail)
+		return nil, fmt.Errorf("reactivate %s failed (see logs)", memberRef(row))
 	}
 	if sum.Errors > 0 {
-		return row, fmt.Errorf("reactivated %s, but setting up their UniFi door user failed (see logs)", row.GoogleEmail)
+		return row, fmt.Errorf("reactivated %s, but setting up their UniFi door user failed (see logs)", memberRef(row))
 	}
 	return row, nil
 }
 
 // DeleteManual permanently removes a manual- or family-managed member's row
-// from the store. It does NOT touch Google or UniFi — a still-active
-// member's accounts are left behind by design; deprovision first if those
-// should be removed too. It returns the row as it was, so the caller can name
-// what it deleted in the audit trail — the row no longer exists in the store
-// by the time this returns.
+// from the store. It does NOT touch UniFi — a still-active member's door user
+// is left behind by design; deprovision first if it should be removed too. It
+// returns the row as it was, so the caller can name what it deleted in the
+// audit trail — the row no longer exists in the store by the time this returns.
 func (e *Engine) DeleteManual(ctx context.Context, id string) (*domain.Member, error) {
 	row, err := e.lookupAllowed(ctx, id, domain.MutateDelete)
 	if err != nil {
@@ -183,24 +159,4 @@ func (e *Engine) lookupAllowed(ctx context.Context, id string, mut domain.Mutati
 		return nil, err
 	}
 	return row, nil
-}
-
-// ResendWelcome resets a member's Google password and re-sends the welcome
-// email on demand. Unlike edit/deprovision/reactivate/delete, this isn't
-// manual-only: resetting a password and re-sending an email doesn't touch
-// status or the entitlement diff, so it's safe to offer for a Wix-managed
-// member too.
-func (e *Engine) ResendWelcome(ctx context.Context, id string) error {
-	row, err := e.lookupByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	fresh := onboarding.GenerateRandomPassword()
-	if err := e.dir.SetPassword(ctx, row.GoogleEmail, fresh); err != nil {
-		return fmt.Errorf("reset password: %w", err)
-	}
-	if !e.sendWelcome(ctx, row, row.GoogleEmail, fresh) {
-		return fmt.Errorf("resend welcome to %s failed (see logs)", row.GoogleEmail)
-	}
-	return nil
 }

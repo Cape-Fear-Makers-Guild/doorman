@@ -20,13 +20,10 @@ const (
 	MutateEdit Mutation = "edit"
 	// MutateDelete permanently removes a member row.
 	MutateDelete Mutation = "delete"
-	// MutateDeprovision suspends a member's Google/UniFi access.
+	// MutateDeprovision suspends a member's UniFi access.
 	MutateDeprovision Mutation = "deprovision"
-	// MutateReactivate restores a deprovisioned member's Google/UniFi access.
+	// MutateReactivate restores a deprovisioned member's UniFi access.
 	MutateReactivate Mutation = "reactivate"
-	// MutateResendWelcome resets a member's Google password and re-sends the
-	// welcome email.
-	MutateResendWelcome Mutation = "resend_welcome"
 	// MutateSponsor is whether a member may sponsor a family dependent's
 	// entitlement — either a brand-new one (ProvisionDependent) or an
 	// existing member row being linked under it (LinkExistingDependent).
@@ -62,9 +59,6 @@ var ErrNotAllowed = errors.New("mutation not allowed for this member")
 //     reconcile.Engine.ReconcileOnce), so a manual toggle here would just get
 //     overridden by the next pass. A Wix row's status is driven by the
 //     entitlement diff the same way.
-//   - ResendWelcome applies to any managed_by: resetting a password and
-//     re-sending an email doesn't touch status or the entitlement diff, so
-//     it's safe to offer for a Wix-managed member too.
 //   - Sponsor requires a Wix-managed member — a dependent can't sponsor
 //     another dependent (issue #57) — the same rule as CanSponsor, which this
 //     delegates to.
@@ -91,8 +85,6 @@ func Allow(m *Member, mut Mutation) error {
 		if m.ManagedBy != ManagedByManual {
 			return fmt.Errorf("%w: member %s is not manually managed", ErrNotAllowed, m.ID)
 		}
-	case MutateResendWelcome:
-		// Any managed_by may have its welcome email resent.
 	case MutateSponsor:
 		if err := CanSponsor(m); err != nil {
 			return fmt.Errorf("%w: %s", ErrNotAllowed, err)

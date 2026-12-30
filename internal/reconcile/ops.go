@@ -24,7 +24,6 @@ const (
 	OpDeprovisionManual     OpKind = "deprovision_manual"
 	OpReactivateManual      OpKind = "reactivate_manual"
 	OpDeleteManual          OpKind = "delete_manual"
-	OpResendWelcome         OpKind = "resend_welcome"
 	OpClearStaleUnifi       OpKind = "clear_stale_unifi"
 	OpClearStaleUnifiMany   OpKind = "clear_stale_unifi_many"
 )
@@ -32,7 +31,7 @@ const (
 // Op is one engine mutation, described well enough to assert on and deferred
 // so the Runner decides when it runs (see Runner.Do). Kind and Args exist for
 // tests, audit detail and logging; run does the work. Only LinkAccounts,
-// LinkFamily, ResendWelcome and ClearStaleUnifiMany return a nil member —
+// LinkFamily and ClearStaleUnifiMany return a nil member —
 // every other op returns the row it acted on (DeleteManual returns it as it
 // was, since the row no longer exists in the store by the time run returns),
 // so a caller can build an audit label without a lookup of its own.
@@ -56,7 +55,7 @@ type LinkExistingArgs struct {
 	MemberID  string
 }
 
-// LinkAccounts adopts pre-existing Google/UniFi accounts into a Wix member's
+// LinkAccounts adopts a pre-existing UniFi account into a Wix member's
 // row (see Engine.LinkAccounts). The optional UniFi email correction is
 // gated on the Runner's LINKS_APPLY setting, not on Args.
 func LinkAccounts(req domain.LinkRequest) Op {
@@ -66,7 +65,7 @@ func LinkAccounts(req domain.LinkRequest) Op {
 		}}
 }
 
-// LinkFamily adopts pre-existing Google/UniFi accounts into a family-managed
+// LinkFamily adopts a pre-existing UniFi account into a family-managed
 // dependent row (see Engine.LinkFamily).
 func LinkFamily(req domain.FamilyLinkRequest) Op {
 	return Op{Kind: OpLinkFamily, Args: req,
@@ -121,7 +120,7 @@ func UpdateManual(id string, opt ManualUpdateOptions) Op {
 		}}
 }
 
-// DeprovisionManual suspends a manual member's Google/UniFi access (see
+// DeprovisionManual deactivates a manual member's UniFi access (see
 // Engine.DeprovisionManual).
 func DeprovisionManual(id string) Op {
 	return Op{Kind: OpDeprovisionManual, Args: id,
@@ -130,7 +129,7 @@ func DeprovisionManual(id string) Op {
 		}}
 }
 
-// ReactivateManual restores a deprovisioned manual member's Google/UniFi
+// ReactivateManual restores a deprovisioned manual member's UniFi
 // access (see Engine.ReactivateManual).
 func ReactivateManual(id string) Op {
 	return Op{Kind: OpReactivateManual, Args: id,
@@ -145,15 +144,6 @@ func DeleteManual(id string) Op {
 	return Op{Kind: OpDeleteManual, Args: id,
 		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
 			return e.DeleteManual(ctx, id)
-		}}
-}
-
-// ResendWelcome resets a member's Google password and re-sends the welcome
-// email on demand (see Engine.ResendWelcome).
-func ResendWelcome(id string) Op {
-	return Op{Kind: OpResendWelcome, Args: id,
-		run: func(ctx context.Context, e *Engine, _ bool) (*domain.Member, error) {
-			return nil, e.ResendWelcome(ctx, id)
 		}}
 }
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/cfmakers/doorman/internal/config"
-	"github.com/cfmakers/doorman/internal/google"
 	"github.com/cfmakers/doorman/internal/reconcile"
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
@@ -41,7 +40,7 @@ func newRootCmd() (*cobra.Command, *app) {
 
 	root := &cobra.Command{
 		Use:           "doorman",
-		Short:         "Sync Wix membership into Google Workspace and UniFi Access",
+		Short:         "Sync Wix membership into UniFi Access",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -91,7 +90,6 @@ func newLogger(level string) *slog.Logger {
 type deps struct {
 	store  store.Store
 	wix    *wix.HTTPClient
-	google *google.Services
 	unifi  *unifi.HTTPClient
 	engine *reconcile.Engine
 	runner *reconcile.Runner
@@ -102,12 +100,6 @@ type deps struct {
 // server rather than a second SQLite connection to the same file (the store is
 // configured for exactly one connection — see store.OpenSQLite).
 func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error) {
-	gsvc, err := google.NewServices(ctx, a.cfg.GoogleSAJSONPath, a.cfg.GoogleImpersonate)
-	if err != nil {
-		return nil, err
-	}
-
-	gsvc.Log = a.log
 	wc := wix.New(a.cfg.WixAPIKey, a.cfg.WixSiteID)
 	wc.Log = a.log
 	tlsCfg, err := a.cfg.UnifiTLS.Config()
@@ -124,17 +116,13 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 	uc := unifi.New(a.cfg.UnifiBaseURL, a.cfg.UnifiBearerToken, tlsCfg)
 	uc.Log = a.log
 
-	eng := reconcile.New(wc, gsvc, gsvc, uc, st, a.log, reconcile.Options{
-		WorkspaceDomain:      a.cfg.WorkspaceDomain,
-		BaseAccessPolicyID:   a.cfg.UnifiBaseAccessPolicyID,
-		WorkspaceAdminEmail:  a.cfg.GoogleImpersonate,
-		EndingSoonDays:       a.cfg.WebEndingSoonDays,
-		MaxSuspendPerPass:    a.cfg.MaxSuspendPerPass,
-		MaxProvisionPerPass:  a.cfg.MaxProvisionPerPass,
-		NoGoogleProvisioning: !a.cfg.GoogleProvisioning,
-		NoWelcomeEmail:       !a.cfg.WelcomeEmail,
-		GoogleRoles:          a.cfg.UnifiGoogleRoles,
-		WaiverPINSync:        a.cfg.WaiverPINSync,
+	eng := reconcile.New(wc, uc, st, a.log, reconcile.Options{
+		OrgEmailDomain:      a.cfg.OrgEmailDomain,
+		BaseAccessPolicyID:  a.cfg.UnifiBaseAccessPolicyID,
+		EndingSoonDays:      a.cfg.WebEndingSoonDays,
+		MaxSuspendPerPass:   a.cfg.MaxSuspendPerPass,
+		MaxProvisionPerPass: a.cfg.MaxProvisionPerPass,
+		WaiverPINSync:       a.cfg.WaiverPINSync,
 	})
 	if a.cfg.WaiversOn() {
 		wf := waiverforever.New(a.cfg.WaiverForeverAPIKey, a.cfg.WaiverForeverTemplateID, a.cfg.WaiverFields)
@@ -145,5 +133,5 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 	}
 	runner := reconcile.NewRunner(eng, a.log, ctx, a.cfg.Apply, a.cfg.LinksApply)
 
-	return &deps{store: st, wix: wc, google: gsvc, unifi: uc, engine: eng, runner: runner}, nil
+	return &deps{store: st, wix: wc, unifi: uc, engine: eng, runner: runner}, nil
 }

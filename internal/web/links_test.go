@@ -28,7 +28,7 @@ func seedLinkable(t *testing.T, st *store.Memory) {
 		{Source: "wix", Problem: "entitled_not_provisioned", ExternalID: "wix-jane",
 			Label: "Jane Doe", FirstName: "Jane", LastName: "Doe",
 			Email: "jane.doe@example.com", Detail: "Maker", SnapshotAt: now},
-		{Source: "google", Problem: "orphan_account", ExternalID: "g-jane",
+		{Source: "unifi", Problem: "orphan_active_door", ExternalID: "u-jane",
 			Label: "Jane Doe", FirstName: "Jane", LastName: "Doe",
 			Email: "jane.doe@example.com", SnapshotAt: now},
 
@@ -208,9 +208,9 @@ func TestHandleLinks_HidesAlreadyLinkedEntries(t *testing.T) {
 	// Jane has since been linked; the snapshot won't catch up until the next pass,
 	// so the page has to drop her proposal itself.
 	if err := st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-jane", GoogleEmail: "jane.doe@example.com", GoogleUserID: "g-jane",
-		FirstName: "Jane", LastName: "Doe", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		WixMemberID: "wix-jane", UnifiUserID: "u-jane",
+		FirstName: "Jane", LastName: "Doe", PersonalEmail: "jane.doe@example.com",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestHandleLinkApply_ForwardsTheProposal(t *testing.T) {
 	want := domain.LinkRequest{
 		WixMemberID: "wix-jane", FirstName: "Jane", LastName: "Doe",
 		PersonalEmail: "jane.doe@example.com", PlanName: "Maker",
-		GoogleEmail: "jane.doe@example.com", GoogleUserID: "g-jane",
+		UnifiUserID: "u-jane",
 	}
 	if calls[0] != want {
 		t.Errorf("link request = %+v, want %+v", calls[0], want)
@@ -497,9 +497,9 @@ func TestHandleLinkApplyBulk_RejectsEmptySelection(t *testing.T) {
 func seedFamilyMatch(t *testing.T, st *store.Memory) (sponsorID string) {
 	t.Helper()
 	sponsor := &domain.Member{
-		WixMemberID: "wix-sponsor", GoogleEmail: "alice.nguyen@cfmakers.com",
+		WixMemberID: "wix-sponsor", PersonalEmail: "alice.nguyen@example.com",
 		FirstName: "Alice", LastName: "Nguyen", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(context.Background(), sponsor); err != nil {
 		t.Fatal(err)

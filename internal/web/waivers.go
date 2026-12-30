@@ -17,7 +17,7 @@ import (
 
 // Waiver links and exemptions (docs/plans/waivers.md, step 3). They write
 // only doorman's own tables (waiver_links, waiver_exemptions); nothing in
-// WaiverForever, Wix, Google, or UniFi changes. The member's Waiver status
+// WaiverForever, Wix, or UniFi changes. The member's Waiver status
 // and the Problems page catch up on the next sync pass; the confirmation
 // says to run a check from the Plan page for that.
 

@@ -76,9 +76,9 @@ func pinEngine(t *testing.T, logs *bytes.Buffer, sync bool) (*Engine, *fakes.Wai
 	st := store.NewMemory()
 	seedBystander(st)
 	door := &fakeDoor{}
-	eng := New(w, newFakeDir(), &fakeMail{}, door, st,
+	eng := New(w, door, st,
 		slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})), Options{
-			WorkspaceDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base", WaiverPINSync: sync,
+			OrgEmailDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base", WaiverPINSync: sync,
 			Now: func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
 		})
 	wf := &fakes.Waivers{}

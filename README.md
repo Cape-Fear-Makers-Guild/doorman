@@ -4,8 +4,7 @@
 
 Doorman keeps **CF Makers** membership in sync across systems. [Wix](https://www.wix.com)
 is the billing source of truth; Doorman syncs who is *entitled* into
-**Google Workspace** (account create/suspend) and **UniFi Access** (door user
-create/deactivate + base policy), and emails each new member a one-time temp password.
+**UniFi Access** (door user create/deactivate + base policy).
 
 It is a single, dependency-light Go binary that runs on-prem as a daemon. (The
 optional [Discord bot](#discord-bot) adds the only substantial dependency,
@@ -14,10 +13,10 @@ optional [Discord bot](#discord-bot) adds the only substantial dependency,
 ## How it works
 
 Every `POLL_INTERVAL` (default 10m) Doorman runs an idempotent sync pass.
-A pass is **read-only by default**: it reads Wix, Google, and UniFi, refreshes the
+A pass is **read-only by default**: it reads Wix and UniFi, refreshes the
 dashboard's cached cross-system status, and records the **plan** — the list of
 pending actions a full sync would take — but mutates nothing. It converges
-the downstream systems only when told to **apply** (`--mode=sync` on `serve` —
+the downstream system only when told to **apply** (`--mode=sync` on `serve` —
 see [Run modes](#run-modes); or the "Run full sync" button on the
 dashboard).
 
@@ -35,17 +34,10 @@ Each pass:
    who is leaving. Wix exposes no resume date, so a pause lasts until someone
    resumes or cancels it.
 2. Plan (and, when applying, perform) **provision / reactivate** for everyone
-   entitled: create a Google account (temp password, change-on-first-login,
-   recovery email = personal email), create the UniFi door user + assign the base
-   access policy, then email the welcome message.
+   entitled: create the UniFi door user + assign the base access policy.
 3. Plan (and, when applying, perform) **deprovision** for Wix-managed members no
-   longer entitled by **suspending** (never deleting) both the Google and UniFi
-   accounts. A future entitled cycle reactivates them.
-4. Plan (and, when applying, perform) a retry of any welcome emails that failed to send.
-
-Steps 2–4 touch Google only while `GOOGLE_PROVISIONING` is on, and send the
-welcome email only while `WELCOME_EMAIL` is on — see
-[Provisioning switches](#provisioning-switches).
+   longer entitled by **suspending** (never deleting) their UniFi door user. A
+   future entitled cycle reactivates them.
 
 The plan of each pass is saved so it's visible in the web dashboard (see the
 **Plan** page), whether or not the pass applied it.
@@ -58,12 +50,11 @@ that whole kind of action: the plan marks each one WITHHELD with the reason,
 and the pass records an error (posted to Discord, if the bot is set up).
 
 - **Mass creation:** a lost, empty, or wrong-path members database makes every
-  entitled person look new, and a pass would create them all again: new Google
-  accounts under fresh usernames, welcome emails, duplicate door users. If a
-  pass plans more creations (new Wix members plus new role members) than
-  `MAX_PROVISION_PER_PASS` (default 5) or 10% of the entitled members with
-  rows, whichever is more, it creates none of them. If the members table has
-  **no rows at all**, it creates nothing, however few are planned.
+  entitled person look new, and a pass would create them all again as duplicate
+  door users. If a pass plans more creations (new Wix members plus new role
+  members) than `MAX_PROVISION_PER_PASS` (default 5) or 10% of the entitled
+  members with rows, whichever is more, it creates none of them. If the members
+  table has **no rows at all**, it creates nothing, however few are planned.
 - **Mass suspension:** a bad Wix read (an empty or truncated order list) looks
   like everyone lapsed. If a pass plans more suspensions than
   `MAX_SUSPEND_PER_PASS` (default 5) or 10% of active members, whichever is
@@ -101,9 +92,8 @@ is only on the dashboard; `/doorman sync` in Discord points you there.
 > relied on automatic provisioning must run `doorman serve --mode=sync` (or set
 > `RECONCILE_MODE=sync`). This replaces the old `DRY_RUN`/`--dry-run` flag.
 
-A correlation row per person lives in a local SQLite store — the join table across
-Wix, Google, and UniFi. Temp passwords are random, held only in memory, emailed once,
-and **never persisted**.
+A correlation row per person lives in a local SQLite store — the join table
+between Wix and UniFi.
 
 **Manual members** (created via the web dashboard) are flagged `managed_by=manual`
 and are structurally excluded from the deprovision diff — they are never
@@ -118,16 +108,10 @@ an active Wix subscription does:
   record of, linked to that door user (doorman never creates a door user for
   them). A manual member in a role group is converted to a role member.
 - **Leaving every role group suspends them** on the next sync pass (door user
-  deactivated, Google suspended), unless a Wix subscription still covers them.
+  deactivated), unless a Wix subscription still covers them.
   These count toward the mass-suspension guard. To revoke a role member's
   access, remove them from the group; deactivating their door user in the
   console is undone by the next pass, since they're still entitled.
-- **Google is per role:** only roles listed in `UNIFI_GOOGLE_ROLES`
-  (comma-separated, e.g. `Intern`) get a Google account and welcome email;
-  every other role (e.g. "Wired Wizards Mentor") is door-only. A role member
-  who drops out of every listed role has the Google account suspended but
-  keeps door access. A member converted from manual keeps any Google account
-  they already had.
 - If the user groups can't be read, the sync pass doesn't run (see
   [Safety guards](#safety-guards)): nobody is created, converted, or suspended.
 
@@ -154,7 +138,7 @@ dashboard (see [Web dashboard](#web-dashboard) below).
 
 ## Run modes
 
-`doorman serve` can run with no Wix/Google/UniFi credentials at all. What it's
+`doorman serve` can run with no Wix/UniFi credentials at all. What it's
 allowed to do is an explicit, named **mode** — `--mode` (or `RECONCILE_MODE`)
 — rather than something inferred from whichever env vars happen to be set:
 
@@ -165,9 +149,9 @@ allowed to do is an explicit, named **mode** — `--mode` (or `RECONCILE_MODE`)
 | `sync` | required | yes | full sync | yes |
 
 **The default, when `--mode`/`RECONCILE_MODE` is unset, is always `viewer`** —
-even if every Wix/Google/UniFi env var is set. Nothing about `serve` syncs
+even if every Wix/UniFi env var is set. Nothing about `serve` syncs
 unless you explicitly ask for `check` or `sync`. An explicit `check`/`sync`
-requires every one of the eight integration vars listed under
+requires every one of the five integration vars listed under
 [Configuration](#configuration); missing any of them is a startup error, not a
 silent downgrade to `viewer`.
 
@@ -183,20 +167,20 @@ WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve --mode=sync        # dashboard + f
 ## Web dashboard
 
 `doorman serve` serves a web dashboard showing every member's cross-system
-status — Wix plan/entitlement (active, ending soon, canceled/paused), Google account
-state (active/suspended), UniFi door access (active/deactivated, PIN/NFC/Touch Pass,
-policy) — and flags problems: missing names/emails, no access method, drift between
-systems (e.g. suspended in Google but still active in UniFi), Wix members never
-provisioned, and orphaned Google/UniFi accounts with no matching member.
+status — Wix plan/entitlement (active, ending soon, canceled/paused) and
+UniFi door access (active/deactivated, PIN/NFC/Touch Pass, policy) — and flags
+problems: missing names/emails, no access method, drift between systems (e.g.
+unentitled in Wix but still active in UniFi), Wix members never provisioned,
+and orphaned UniFi door users with no matching member.
 
-The status pages only ever read from the local SQLite store; they never call Wix,
-Google, or UniFi themselves. That cross-system data is cached by the sync
+The status pages only ever read from the local SQLite store; they never call Wix
+or UniFi themselves. That cross-system data is cached by the sync
 engine's snapshot step, refreshed every pass. Two consequences:
 
 - `doorman serve`'s [run mode](#run-modes) decides whether it also runs the
   periodic sync loop. In `check`/`sync` mode it runs in the same process
   as the dashboard — the common case for a single-server deployment; `check`'s
-  loop is read-only, `sync`'s converges Google/UniFi.
+  loop is read-only, `sync`'s converges UniFi.
 - In `viewer` mode (the default) it serves **read-only**, ignoring any
   credentials that happen to be set, off whatever a `check`/`sync` `doorman
   serve` elsewhere already wrote to the database — useful for a secondary
@@ -223,7 +207,7 @@ In `check`/`sync` mode, the **Plan** page lets you drive sync passes from the
 browser: **Run read-only check** kicks off a read-only pass (reads every system,
 refreshes the dashboard, and records the pending actions — no mutations), and
 **Run full sync** (behind a confirmation prompt) applies them, creating/
-suspending real Google + UniFi accounts. A pass runs in the background and the
+suspending real UniFi door users. A pass runs in the background and the
 page polls itself until it finishes. Each pass's plan is stored, so the page also
 shows a history of recent passes — read-only, applied, or otherwise — that you can
 open to review what was pending at the time (those historical views have no
@@ -243,7 +227,7 @@ out here (and on the page itself) so it isn't a surprise.
 ### Diagnostics page
 
 The **Diagnostics** page runs read-only connectivity probes against Wix,
-Google Directory, UniFi Access, and (when [waivers](#signed-waivers) are on)
+UniFi Access, and (when [waivers](#signed-waivers) are on)
 WaiverForever on demand — useful for confirming
 credentials and network access are working without waiting for a full
 sync pass. In viewer mode (no sync credentials) the page still
@@ -256,7 +240,7 @@ The **Audit** page lists every change made to a member or account: who made it,
 what it was, and when. A change made from the dashboard is recorded under the
 dashboard login, and a `/doorman sync` from Discord under the Discord user. A
 change a sync pass applies on its own (provision, suspend, reactivate, a UniFi
-fix, a welcome email resent, and so on) is recorded as a **sync pass** (actor
+fix, and so on) is recorded as a **sync pass** (actor
 `reconcile` in the database), one row per change, with the reason the plan
 gave for it. A change an applied pass attempted and failed is marked
 **failed**, and a safety guard holding changes back is marked **withheld**;
@@ -266,7 +250,7 @@ writes no row.
 A member's detail page shows that member's own rows in its **Activity**
 section, newest first: the latest 25, with **show all** linking to
 `/audit?member=<id>` for the rest. A row counts as the member's when its target
-is the member's id or one of the Wix, Google or UniFi ids the member is linked
+is the member's id or one of the Wix or UniFi ids the member is linked
 to now, which is how a Links page link or an unmatched-list restore shows up
 there. Rows written under an id the member has since been unlinked from don't
 appear, and neither does a failed creation, which is keyed on an email before
@@ -275,14 +259,10 @@ the member exists.
 ### Member detail page
 
 A member's detail page carries the write actions that used to be the
-`doorman members …` CLI. **Resend welcome email** (reset the Google password
-and re-send the welcome message) works for any member — manual or Wix-managed —
-and shows only once a Google account exists; resetting a password and
-re-sending an email doesn't touch status or the entitlement diff, so it's safe
-regardless of how the member is managed. **Edit** (name/personal email),
-**Deprovision**/**Reactivate** (hand-suspend or restore Google + UniFi access,
+`doorman members …` CLI. **Edit** (name/personal email),
+**Deprovision**/**Reactivate** (hand-suspend or restore UniFi door access,
 bypassing the entitlement diff), and **Delete** (remove the row without
-touching Google/UniFi) are manual-member-only (`managed_by=manual`, created via
+touching UniFi) are manual-member-only (`managed_by=manual`, created via
 **Add manual member**): a Wix-managed member has no equivalent hand-operated
 suspend/reactivate — Wix drives their status through the entitlement diff
 instead, and there's no local name/email to edit. Wix-managed members
@@ -299,34 +279,33 @@ behind a confirmation prompt describing exactly what it will do.
 ### Links page
 
 Accounts made before doorman existed (or by hand since) have no member row
-pointing at them, so the same person can show up on the Problems page three times
-over — an entitled Wix member, an orphan Google account, and an orphan door user —
+pointing at them, so the same person can show up on the Problems page twice
+over — an entitled Wix member and an orphan door user —
 and a sync pass would happily create duplicates alongside them.
 
 The **Links** page proposes putting those back together. It pairs each unmatched,
-entitled Wix member with the Google and/or UniFi orphan that looks like the same
+entitled Wix member with the UniFi orphan that looks like the same
 person and asks you to confirm, in three tiers:
 
 - **Email matches** — the addresses already agree, so confirming only records the
-  existing accounts against a member row. Nothing is called out to Google or UniFi.
+  existing door user against a member row. Nothing is called out to UniFi.
 - **Name matches** — same name, different (or missing) email. Lower confidence, so
   check these first: confirming one corrects the UniFi user's email to the member's
   personal address (the one Wix has, and the one door users are supposed to carry)
   and then links. That edits a live door user, so it needs apply mode.
-- **Family matches** — a Google/UniFi orphan sharing a last name with exactly one
+- **Family matches** — a UniFi orphan sharing a last name with exactly one
   existing Wix-managed member ("sponsor"). Unlike the other two tiers, confirming
   one does *not* create a fresh Wix-matched row: it creates a `managed_by=family`
   dependent tied to the sponsor (see [Family-plan dependents](#family-plan-dependents)
   below). It never edits a live UniFi user, so it needs no apply mode.
 
-The email/name tiers are always anchored on a Wix member — linking a Google
-account to a door user with no entitlement behind it would create a member row
-that is structurally exempt from auto-deprovisioning, so it's deliberately not
-offered. Anything ambiguous (two people sharing a name, or a last name matching
-more than one sponsor) is dropped rather than guessed. Linked rows are marked as
-already welcomed, since the member has a working password already. Applying a
-link needs the process that owns the state database; a credential-less viewer can
-see the proposals but not confirm them.
+The email/name tiers are always anchored on a Wix member — linking a door user
+with no entitlement behind it would create a member row that is structurally
+exempt from auto-deprovisioning, so it's deliberately not offered. Anything
+ambiguous (two people sharing a name, or a last name matching more than one
+sponsor) is dropped rather than guessed. Applying a link needs the process
+that owns the state database; a credential-less viewer can see the proposals
+but not confirm them.
 
 ### Dismissing canceled subscribers
 
@@ -339,17 +318,15 @@ Overview and Discord unmatched counts, but the Links page still matches against
 it. Dismissed entries are listed at the bottom of the Problems page with a
 **Restore** button.
 
-Dismissing changes nothing in Wix, Google, UniFi, or the members table, and is
-recorded in the audit log. Only this group can be dismissed: orphan Google and
-door accounts always stay visible. A dismissal is cleared automatically once its
+Dismissing changes nothing in Wix, UniFi, or the members table, and is
+recorded in the audit log. Only this group can be dismissed: orphan door
+users always stay visible. A dismissal is cleared automatically once its
 entry changes. If the person re-subscribes, the next sync pass provisions them as
 usual.
 
 It is gated by a single shared username/password (`WEB_USERNAME`/`WEB_PASSWORD`,
-HTTP Basic Auth) — a deliberately simple v1; see
-[#20](https://github.com/Cape-Fear-Makers-Guild/doorman/issues/20) for the planned
-switch to Workspace-restricted Google OAuth. Run it behind a reverse proxy or on
-a trusted LAN/VPN; it serves plain HTTP.
+HTTP Basic Auth). Run it behind a reverse proxy or on a trusted LAN/VPN; it
+serves plain HTTP.
 
 ```sh
 WEB_ADDR=:8080 WEB_PASSWORD=... doorman serve
@@ -411,17 +388,17 @@ entitled(dependent) := entitled(sponsor)
 
 Every sync pass re-derives each dependent's entitlement from its sponsor's
 current Wix entitlement and reactivates/suspends it using the exact same
-Google/UniFi machinery as a direct member — deprovisioning logic doesn't fork in
+UniFi machinery as a direct member — deprovisioning logic doesn't fork in
 two places. A sponsor must itself be `managed_by=wix`; if a dependent's sponsor
 row is missing or no longer Wix-managed (deleted, unlinked, converted), the
 dependent falls back to **not entitled** — suspended, flagged `sponsor_missing` on
 its own Problems, rather than left orphaned-active with no sponsor.
 
 A family dependent can be created two ways: by confirming a **family match** on
-the Links page (adopting existing accounts that predate doorman or were made by
+the Links page (adopting existing door users that predate doorman or were made by
 hand — see [Links page](#links-page) above), or by using **Add family member**
 on an entitled Wix sponsor's own member detail page to provision a brand-new
-dependent — someone who doesn't yet exist in Google/UniFi at all — directly. If
+dependent — someone who doesn't yet exist in UniFi at all — directly. If
 the sponsor isn't currently entitled when a new dependent is added, the
 dependent is still created but starts suspended rather than briefly active.
 
@@ -530,11 +507,11 @@ suggestions from addresses) need them.
 
 `cmd/seed-testdb` populates a local SQLite file with realistic dashboard data
 derived from the committed UniFi fixture — every "bad state" the audit tooling
-checks for, plus a few cross-system drift scenarios (Google suspended but UniFi
-still active, Wix unentitled but still active, a plan ending soon) and some
-unmatched/orphan entries. It runs the real classification logic against the
-fixture, so what's flagged is accurate, not hand-typed. Handy for exercising
-`doorman serve` read-only with no Wix/Google/UniFi credentials at all:
+checks for, plus a few cross-system drift scenarios (Wix unentitled but still
+active, a plan ending soon) and some unmatched/orphan entries. It runs the real
+classification logic against the fixture, so what's flagged is accurate, not
+hand-typed. Handy for exercising `doorman serve` read-only with no Wix/UniFi
+credentials at all:
 
 ```sh
 go run ./cmd/seed-testdb                        # writes ./doorman.db (refuses to
@@ -546,7 +523,7 @@ WEB_ADDR=:8080 WEB_PASSWORD=devpass STATE_DB_PATH=./doorman.db doorman serve
 
 Sandbox mode runs the whole of `doorman serve` (sync passes, every dashboard
 write action, guard overrides, the Links page, the Discord bot) against
-**fake** Wix, Google Workspace, UniFi Access, and Discord, with no credentials
+**fake** Wix, UniFi Access, and Discord, with no credentials
 and nothing that can reach production. It exists only in a binary built with
 `-tags sandbox`; the shipped binary has no `--sandbox` flag and contains none
 of the sandbox code (CI checks this).
@@ -563,9 +540,8 @@ the port.
 
 - A persistent **SANDBOX** banner tops every page, and the startup logs say so.
 - It refuses to start if any real credential or endpoint is set
-  (`WIX_API_KEY`, `GOOGLE_SA_JSON_PATH`, `UNIFI_BASE_URL`,
-  `UNIFI_BEARER_TOKEN`, `DISCORD_BOT_TOKEN`, `WAIVERFOREVER_API_KEY`), so a
-  run is never half real.
+  (`WIX_API_KEY`, `UNIFI_BASE_URL`, `UNIFI_BEARER_TOKEN`, `DISCORD_BOT_TOKEN`,
+  `WAIVERFOREVER_API_KEY`), so a run is never half real.
   `HEARTBEAT_URL` is ignored.
 - It defaults to `check` mode (`viewer` is refused: it would run no passes).
 - Without `STATE_DB_PATH` it uses a fresh, empty database in a temp
@@ -577,7 +553,7 @@ the port.
 | Scenario | Starts with |
 |---|---|
 | `default` | A small makerspace with a bit of everything: clean members, a plan ending soon, cross-system drift, a lapsed member still active (and their family dependent), role members, a new sign-up, orphan accounts, and a Links candidate. |
-| `first-deploy` | Wix, Google, and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
+| `first-deploy` | Wix and UniFi full of existing members, and an empty database: the mass-creation guard withholds everything until you link or override. |
 | `unifi-outage` | Wix members and role members. Set UniFi to unreachable on the Sandbox page and run a sync: the pass fails and changes nothing, instead of planning to suspend every role member. |
 | `wix-anomalies` | An order with a status doorman doesn't recognize, which withholds every suspension, and a CANCELED order whose end date doesn't parse, which keeps access but is recorded as an error. |
 | `empty` | Nothing at all. Add sign-ups from the Sandbox page. |
@@ -587,18 +563,18 @@ the port.
 
 The built-in scenarios live in
 [`internal/sandbox/scenarios/`](internal/sandbox/scenarios); a scenario file
-mostly lists `people`, each with optional `wix`, `google`, `unifi`,
+mostly lists `people`, each with optional `wix`, `unifi`,
 `member`, and `waiver` blocks (see `internal/sandbox/scenario.go` for every field). Dates
 are relative (`"ends_in_days": 5`), so a scenario means the same thing
-whenever it's loaded. Scenario settings (`workspace_domain`,
-`google_roles`, `max_provision_per_pass`, …) fill in whatever env leaves
+whenever it's loaded. Scenario settings (`org_email_domain`,
+`max_provision_per_pass`, …) fill in whatever env leaves
 unset; a set env var wins.
 
 To try a change against a copy of the latest production backup (on the host
 that has `deploy/backups/`), run `deploy/sandbox-from-backup.sh`. It unpacks
 the newest backup into a temp directory and serves it with `--scenario
 mirror`; the copy is deleted when the script exits. Give it production's
-switches (e.g. `WELCOME_EMAIL=off ./sandbox-from-backup.sh`) so the first
+switches (e.g. `WAIVER_PIN_SYNC=on ./sandbox-from-backup.sh`) so the first
 pass matches what production would plan.
 
 The dashboard's **Sandbox** page changes the fake world between passes:
@@ -610,17 +586,14 @@ The dashboard's **Sandbox** page changes the fake world between passes:
   becomes CANCELED and lapses on the next pass). Until you answer, Wix still
   says ACTIVE, so doorman keeps them entitled.
 - **Wix**: add a sign-up; change an order's status or end date.
-- **Google** / **UniFi**: add accounts doorman didn't create, suspend or
-  deactivate them, move door users in and out of user groups (roles).
+- **UniFi**: add door users doorman didn't create, deactivate or reactivate
+  them, move door users in and out of user groups (roles).
 - **Failures**: Wix returns zero orders (trips the mass-suspension guard),
-  Wix/Google/UniFi return errors or are unreachable, Google answers 409 to
-  every create, welcome emails fail, WaiverForever errors or returns a single
-  waiver (trips the waiver pull guard).
+  Wix/UniFi return errors or are unreachable, WaiverForever errors or returns a
+  single waiver (trips the waiver pull guard).
 - **Discord**: run `/doorman status`, `check`, and `sync` as the bot; replies
   and pass reports show up in the Discord outbox.
-- **Outboxes**: the welcome emails the fake mailer captured (with the
-  temporary password, which exists only in memory) and the call log of
-  everything the fakes were asked to do.
+- **Call log**: every call the fakes were asked to handle.
 
 ## Discord bot
 
@@ -645,7 +618,7 @@ nothing else, and cannot read channel messages even by accident.
 Like the dashboard, it reads the local SQLite store through a read-only view
 (`discord.Store`, five list methods), so `/doorman status` can't change member
 state: that's enforced by the type rather than promised in a comment. It never
-calls Wix, Google, or UniFi itself. Its one write capability is starting a
+calls Wix or UniFi itself. Its one write capability is starting a
 sync pass (`/doorman check` and `/doorman sync`), through a separate, narrow
 `discord.Sync` handed to it in `cli/serve.go`: the same runner the dashboard's
 Plan page buttons use, plus the audit log.
@@ -677,7 +650,7 @@ guild contexts, so they can't be run in a DM with the bot.
 Within the configured channel, every command is answerable by anyone who can
 see that channel, and the reply is visible to everyone in it — so make it a
 private ops channel. That includes `/doorman sync`, which applies changes to
-Google and UniFi, just like the dashboard's **Run full sync** button is open to
+UniFi, just like the dashboard's **Run full sync** button is open to
 anyone with the dashboard password. **Server Settings → Integrations → doorman** can restrict
 it further by role; that's Discord-side configuration Doorman can't see or
 enforce, which is why the channel gate lives in the code as well. `/doorman status`
@@ -694,7 +667,7 @@ stays together in Discord's picker as more subcommands land.
 |---|---|
 | `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last sync pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
 | `/doorman check` | Starts a read-only check, the same as the dashboard's **Run read-only check**. Changes nothing. |
-| `/doorman sync` | Starts a full sync pass, the same as the dashboard's **Run full sync**: it applies changes to Google and UniFi, even in `check` mode (the mode only governs the periodic loop). Recorded in the audit log with the Discord user as the actor. |
+| `/doorman sync` | Starts a full sync pass, the same as the dashboard's **Run full sync**: it applies changes to UniFi, even in `check` mode (the mode only governs the periodic loop). Recorded in the audit log with the Discord user as the actor. |
 
 `/doorman check` and `/doorman sync` reply straight away with whether the pass
 started; if one is already running, nothing new starts and the reply says so.
@@ -793,13 +766,10 @@ All config comes from the environment; required values are validated at startup.
 |---|---|---|
 | `WIX_API_KEY` | ✅ | `Authorization` header value |
 | `WIX_SITE_ID` | ✅ | `wix-site-id` header; also builds the member detail page's "open in Wix" link |
-| `GOOGLE_SA_JSON_PATH` | ✅ | path to the mounted service-account key |
-| `GOOGLE_IMPERSONATE` | ✅ | admin to impersonate (domain-wide delegation) |
-| `WORKSPACE_DOMAIN` | ✅ | e.g. `cfmakers.com` |
 | `UNIFI_BASE_URL` | ✅ | `https://<console-ip>:12445` |
 | `UNIFI_BEARER_TOKEN` | ✅ | UniFi Access API token |
 | `UNIFI_BASE_ACCESS_POLICY_ID` | ✅ | policy assigned on create. Validated against the controller at startup and every pass: sync mode refuses to start on an invalid id, and while it is invalid no door users are created or repaired |
-| `UNIFI_GOOGLE_ROLES` | – | comma-separated role names (UniFi user groups carrying the base policy) whose role members also get a Google account, e.g. `Intern`; case-insensitive. Default empty: every role is door-only. See [Roles](#how-it-works). |
+| `ORG_EMAIL_DOMAIN` | – | optional organization email domain (e.g. `cfmakers.com`). When set, UniFi door users carrying an address under this domain are flagged as stale (`org_domain_email`). Default empty (check disabled). |
 | `UNIFI_TLS_PIN_CERT_PATH` | – | PEM file holding the console's own certificate; doorman connects only when the console presents exactly it. See [Pinning the UniFi console certificate](#pinning-the-unifi-console-certificate). |
 | `UNIFI_TLS_INSECURE_SKIP_VERIFY` | – | `true` turns certificate checking off entirely, for a lab console. Logs a warning on every start; can't be combined with `UNIFI_TLS_PIN_CERT_PATH`. The old `UNIFI_TLS_INSECURE` is refused at startup. |
 | `UNIFI_CONSOLE_URL` | – | the human-facing UniFi Access console, e.g. `https://unifi.ui.com/consoles/<console-id>` — distinct from `UNIFI_BASE_URL`'s API endpoint. Powers the member detail page's "open in UniFi Access" link; omitted entirely if unset. |
@@ -807,8 +777,6 @@ All config comes from the environment; required values are validated at startup.
 | `POLL_INTERVAL` | – | default `10m` |
 | `RECONCILE_MODE` | – | `viewer`, `check`, or `sync` — see [Run modes](#run-modes). Default `viewer`, even with credentials set. Same as `--mode`. |
 | `LINKS_APPLY` | – | let the `/links` page correct a UniFi user's email when confirming a name-matched link, without enabling `RECONCILE_MODE=sync`'s autonomous loop; default `false`. Implied by `RECONCILE_MODE=sync`. |
-| `GOOGLE_PROVISIONING` | – | `on`/`off`, default `on`. Off runs the loop UniFi-only — see [Provisioning switches](#provisioning-switches). |
-| `WELCOME_EMAIL` | – | `on`/`off`, default `on`. Off sends no welcome email and never resets a password to retry one — see [Provisioning switches](#provisioning-switches). |
 | `LOG_LEVEL` | – | `debug`/`info`/`warn`/`error` (default `info`) |
 | `WEB_ADDR` | `serve` only | e.g. `:8080`. Required for `doorman serve`; unset elsewhere. |
 | `WEB_USERNAME` | – | Basic Auth username for the dashboard, default `admin` |
@@ -829,7 +797,7 @@ All config comes from the environment; required values are validated at startup.
 The three `DISCORD_*` rows are needed **together** — set all three to get a bot,
 leave them empty for none. See [Discord bot](#discord-bot).
 
-The eight ✅ rows above are only required in `check`/`sync` mode (see
+The five ✅ rows above are only required in `check`/`sync` mode (see
 [Run modes](#run-modes)); `viewer` mode (the default) ignores them entirely,
 set or not. Secrets must never be logged. See [.env.example](.env.example).
 
@@ -853,38 +821,9 @@ and never fails the pass.
 With [healthchecks.io](https://healthchecks.io): create a check, set its
 **Period** to `POLL_INTERVAL` (10 minutes by default) and its **Grace** to how
 long you're willing to go without a successful pass (an hour or two rides out
-brief Wix/Google/UniFi hiccups), and copy its ping URL
+brief Wix/UniFi hiccups), and copy its ping URL
 (`https://hc-ping.com/<uuid>`) into `HEARTBEAT_URL`. You'll hear once when it
 goes down and once when successes resume.
-
-### Provisioning switches
-
-Two switches decide what the sync loop does to Google. Both default to
-`on`, which keeps the behavior described in [How it works](#how-it-works).
-
-- **`GOOGLE_PROVISIONING=off`** runs Doorman UniFi-only on purpose. A new
-  member gets a row and a UniFi door user, and no Google account. The loop
-  never creates, suspends, reactivates, or resets the password of a Google
-  account. Members who already have one keep it untouched, and the Plan page
-  says so on their suspend/reactivate rows. "Missing Google account" is no
-  longer reported as a problem. Google credentials are still required, because
-  the snapshot still reads the directory (read-only) to report orphans and drift.
-- **`WELCOME_EMAIL=off`** stops the welcome email. A new member is stored as
-  already welcomed rather than left pending. No pass resets a password to retry
-  a welcome, and the Plan page lists no "Resend welcome email" actions. Members
-  who were already pending stay pending until the switch is turned back on.
-  The member page's **Resend welcome email** button still works on demand.
-
-The welcome email delivers a Google login, so it is only sent when both
-switches are on. `WELCOME_EMAIL=on` with `GOOGLE_PROVISIONING=off` sends
-nothing, and `serve` logs an error at startup saying so. In `check`/`sync`
-mode, the startup log line lists the live integrations, e.g.
-`"integrations":"wix, unifi, google, welcome_email"`.
-
-`GOOGLE_PROVISIONING` governs the sync loop only. The dashboard's
-create-member and add-dependent forms still create a Google account when you
-tick "with Google". They do honor `WELCOME_EMAIL=off`: the account is created,
-no email is sent, and the member is marked welcomed.
 
 ## UniFi Access setup
 
@@ -951,54 +890,6 @@ For a lab console where none of this matters,
 `UNIFI_TLS_INSECURE_SKIP_VERIFY=true` turns checking off entirely. Doorman logs a
 warning about it on every start.
 
-## Google Workspace setup
-
-Doorman uses a **GCP service account with domain-wide delegation** (DWD) to manage
-Workspace users without requiring interactive OAuth logins.
-
-### 1. Create a GCP project and service account
-
-1. Go to [console.cloud.google.com](https://console.cloud.google.com) and create or select a project.
-2. Navigate to **APIs & Services → Library** and enable the **Admin SDK API**.
-3. Navigate to **IAM & Admin → Service Accounts → Create Service Account**.
-   - Name it something like `doorman`.
-   - Skip the optional IAM role and user-access steps — this account needs no GCP permissions.
-4. Click the new service account → **Keys → Add Key → Create new key → JSON**.
-   The JSON file downloads automatically; this is your `GOOGLE_SA_JSON_PATH`.
-5. Click **Edit** on the service account → check **Enable Google Workspace Domain-wide Delegation** → Save.
-   Note the **OAuth Client ID** (a long numeric string shown on the service account detail page).
-
-> **Why no GCP IAM roles?** The Admin SDK is a Workspace API, not a GCP resource.
-> GCP IAM controls Cloud Storage, BigQuery, Compute, etc. — it has no effect on
-> Workspace user data. All access is controlled by the DWD scopes below.
-
-### 2. Grant domain-wide delegation scopes in Google Workspace
-
-1. Go to [admin.google.com](https://admin.google.com) → **Security → Access and data control → API controls → Domain-wide delegation**.
-2. Click **Add new** and enter the OAuth Client ID from step 1.
-3. Add the following scopes (comma-separated):
-
-| Use | Scope |
-|---|---|
-| Full doorman sync | `https://www.googleapis.com/auth/admin.directory.user` and `https://www.googleapis.com/auth/gmail.send` |
-
-### 3. Set environment variables
-
-```sh
-GOOGLE_SA_JSON_PATH=/path/to/downloaded-key.json
-GOOGLE_IMPERSONATE=admin@cfmakers.com   # a real Workspace admin account in your domain
-```
-
-`GOOGLE_IMPERSONATE` is the account the service account impersonates. Use a dedicated
-automation admin (e.g. `tech@cfmakers.com`) in production so that audit logs clearly
-show automated actions and the service doesn't break if a personal account changes.
-
-### 4. Verify
-
-Start doorman in `check` mode and press **Run checks** on the
-[Diagnostics page](#diagnostics-page). It probes Wix, Google, and UniFi with the
-configured credentials and changes nothing.
-
 ## Develop
 
 ```sh
@@ -1012,7 +903,7 @@ go vet ./...
 ```sh
 cd deploy
 cp ../.env.example .env        # fill in secrets
-mkdir -p secrets && cp /path/to/sa.json secrets/sa.json
+mkdir -p secrets
 # the console's certificate (see "Pinning the UniFi console certificate")
 openssl s_client -connect <console-ip>:12445 </dev/null 2>/dev/null \
   | openssl x509 -outform PEM > secrets/unifi-console.pem
@@ -1020,8 +911,8 @@ docker compose up -d --build
 ```
 
 The container is distroless, static, non-root, read-only root FS with a writable
-`/data` volume. It makes outbound connections to UniFi on the LAN (`:12445`), Wix,
-and Google, but the dashboard is reachable **only over Tailscale**, not from the LAN.
+`/data` volume. It makes outbound connections to UniFi on the LAN (`:12445`) and
+Wix, but the dashboard is reachable **only over Tailscale**, not from the LAN.
 
 ### Tailscale access
 
@@ -1115,8 +1006,7 @@ data volume.
 The database is the only state, so a move is a backup and a restore:
 
 1. On the new host, clone the repo and copy over `deploy/.env` and
-   `deploy/secrets/` (`sa.json` and `unifi-console.pem`). Make sure it can reach
-   `UNIFI_BASE_URL`.
+   `deploy/secrets/unifi-console.pem`. Make sure it can reach `UNIFI_BASE_URL`.
 2. On the old host, stop doorman **before** starting the new one. The database
    lock only works within one host, so two hosts in `sync` mode would both make
    changes, and a shared Discord bot token would answer twice. Then take a final
@@ -1135,15 +1025,6 @@ The database is the only state, so a move is a backup and a restore:
 4. Once the dashboard shows the history and members you expect, bring it up in
    the mode you normally run (`check`, then `sync`). Run `docker compose down`
    on the old host so it can't come back with `restart: unless-stopped`.
-
-## Build sequence
-
-Phased rollout (each phase runs via its own CLI verb before the daemon exists):
-
-1. `reconcile-once` (read-only, the default) prints the entitled set + plan (no writes).
-2. Google provisioning + welcome email, read-only first, then `--apply` on a test account.
-3. UniFi create/deactivate + base policy on a test door user.
-4. Full `ReconcileOnce` + manual guard + welcome retry; `run` daemon; deploy.
 
 ## License
 

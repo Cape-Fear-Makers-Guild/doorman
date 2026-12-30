@@ -19,7 +19,7 @@ import (
 func seedStaleUnifi(t *testing.T, st *store.Memory, problems ...string) *domain.Member {
 	t.Helper()
 	m := &domain.Member{
-		WixMemberID: "wix-stale", GoogleEmail: "owen@cfmakers.com", UnifiUserID: "uid-old",
+		WixMemberID: "wix-stale", UnifiUserID: "uid-old",
 		FirstName: "Owen", LastName: "Brandt", PersonalEmail: "owen@personal.com",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended,
 	}

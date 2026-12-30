@@ -29,7 +29,7 @@ var manualActionVerbs = map[string]string{
 // lookupMember fetches a member by ID (any managed_by). It writes a 404
 // itself and returns ok=false when the caller should stop. Used only where a
 // handler needs the row before running an op — handleEditMemberForm (to
-// pre-fill the form) and handleResendWelcomeMember (whose op returns no row).
+// pre-fill the form) and handleRemoveFromFamily (to name the former sponsor).
 // Every other mutation runs its op straight away and lets writeOpError map
 // whatever reconcile.Engine (via domain.Allow) rejects it with, rather than
 // re-checking the managed_by rule here first.
@@ -68,7 +68,7 @@ func (s *Server) handleNewMemberForm(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, r, s.MemberFormPage(memberFormView{WithGoogle: true, WithUnifi: true}))
+	s.render(w, r, s.MemberFormPage(memberFormView{WithUnifi: true}))
 }
 
 // handleCreateManualMember provisions a new manual member from the form
@@ -87,7 +87,6 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 		First:         strings.TrimSpace(r.FormValue("first")),
 		Last:          strings.TrimSpace(r.FormValue("last")),
 		PersonalEmail: strings.TrimSpace(r.FormValue("personal_email")),
-		WithGoogle:    r.FormValue("with_google") != "",
 		WithUnifi:     r.FormValue("with_unifi") != "",
 	}
 	if fv.First == "" || fv.Last == "" {
@@ -97,7 +96,7 @@ func (s *Server) handleCreateManualMember(w http.ResponseWriter, r *http.Request
 	}
 	member, err := s.reconciler.Do(r.Context(), reconcile.ProvisionManual(reconcile.ManualOptions{
 		First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
-		WithGoogle: fv.WithGoogle, WithUnifi: fv.WithUnifi,
+		WithUnifi: fv.WithUnifi,
 	}))
 	if err != nil {
 		if errors.Is(err, reconcile.ErrBusy) {
@@ -175,7 +174,7 @@ func (s *Server) handleUpdateManualMember(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, "/members/"+id, http.StatusSeeOther)
 }
 
-// handleDeprovisionManualMember suspends the member's Google/UniFi access,
+// handleDeprovisionManualMember deactivates the member's UniFi door access,
 // leaving the row (now suspended) in place. Manual-only, enforced by
 // reconcile.Engine.DeprovisionManual (via domain.Allow).
 func (s *Server) handleDeprovisionManualMember(w http.ResponseWriter, r *http.Request) {
@@ -186,7 +185,7 @@ func (s *Server) handleDeprovisionManualMember(w http.ResponseWriter, r *http.Re
 	s.manualMemberAction(w, r, "member.deprovision", reconcile.DeprovisionManual, "/members/"+r.PathValue("id"))
 }
 
-// handleReactivateManualMember restores a deprovisioned member's Google/UniFi
+// handleReactivateManualMember restores a deprovisioned member's UniFi door
 // access.
 func (s *Server) handleReactivateManualMember(w http.ResponseWriter, r *http.Request) {
 	if s.reconciler == nil {
@@ -197,7 +196,7 @@ func (s *Server) handleReactivateManualMember(w http.ResponseWriter, r *http.Req
 }
 
 // handleDeleteManualMember permanently removes the member's row without
-// touching Google/UniFi. Redirects to the member list, since there's no
+// touching UniFi. Redirects to the member list, since there's no
 // longer a detail page to show. Unlike deprovision/reactivate, delete (like
 // edit) is also allowed for family rows — enforced by
 // reconcile.Engine.DeleteManual (via domain.Allow).
@@ -210,26 +209,6 @@ func (s *Server) handleDeleteManualMember(w http.ResponseWriter, r *http.Request
 	s.memberAction(w, r, id, reconcile.DeleteManual, "member.delete", func(m *domain.Member) string {
 		return fmt.Sprintf("%s manual member %s", manualActionVerbs["member.delete"], memberLabel(m))
 	}, "/members")
-}
-
-// handleResendWelcomeMember resets the member's Google password and re-sends
-// the welcome email. Unlike the other member-detail actions, this isn't
-// manual-only — it applies to any managed_by (see reconcile.Engine.ResendWelcome).
-// ResendWelcome's op returns no row, so the label is built from a lookup done
-// before the op runs, unlike the other actions here.
-func (s *Server) handleResendWelcomeMember(w http.ResponseWriter, r *http.Request) {
-	if s.reconciler == nil {
-		http.Error(w, readOnlyMessage, http.StatusForbidden)
-		return
-	}
-	id := r.PathValue("id")
-	m, ok := s.lookupMember(w, r, id)
-	if !ok {
-		return
-	}
-	s.memberAction(w, r, id, reconcile.ResendWelcome, "member.resend_welcome", func(*domain.Member) string {
-		return "resent welcome email to " + memberLabel(m)
-	}, "/members/"+id)
 }
 
 // manualMemberAction is the shared body for the manual-only, no-payload
@@ -246,9 +225,8 @@ func (s *Server) manualMemberAction(w http.ResponseWriter, r *http.Request, acti
 
 // memberAction runs a no-payload id-keyed op and redirects on success, mapping
 // errors via writeOpError and recording an audit_log entry once the op has
-// actually succeeded. detail is called with the member the op returned (nil
-// for an op like ResendWelcome that doesn't return one, in which case detail
-// must have captured what it needs beforehand) to build the audit line.
+// actually succeeded. detail is called with the member the op returned to
+// build the audit line.
 func (s *Server) memberAction(w http.ResponseWriter, r *http.Request, id string, newOp func(id string) reconcile.Op, actionCode string, detail func(m *domain.Member) string, redirectTo string) {
 	m, err := s.reconciler.Do(r.Context(), newOp(id))
 	if err != nil {

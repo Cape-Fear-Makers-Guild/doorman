@@ -5,13 +5,11 @@ package reconcile
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/unifi"
-	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // nameFix is a Wix-managed member row whose stored name disagrees with its
@@ -46,7 +44,7 @@ type policyFix struct {
 
 // snapshot rebuilds the cached cross-system status the web dashboard reads:
 // per-member live status (member_status) and entries with no correlating member
-// row at all (unmatched_entries). It makes no mutating calls to Wix, Google, or
+// row at all (unmatched_entries). It makes no mutating calls to Wix or
 // UniFi, and writes nothing to a member row itself — so a failure here is
 // logged and counted but never aborts the reconcile pass. It returns the
 // resolved Wix members keyed by id (used to enrich provision-action labels
@@ -84,34 +82,6 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	// entitlement rule.
 	idx := IndexOrders(orders, now)
 
-	googleUsers, err := retry(ctx, e.log, "google.ListUsers", func() ([]*admin.User, error) {
-		return e.dir.ListUsers(ctx)
-	})
-	if err != nil {
-		e.recordErr(sum, "snapshot: list google users failed", err)
-		return byWixID, nil, nil, nil, nil
-	}
-	// googleIdentity carries what an orphan entry needs to be linkable: the
-	// immutable Directory id and the split name.
-	type googleIdentity struct {
-		id, full, first, last string
-	}
-	byGoogleEmail := make(map[string]bool, len(googleUsers)) // suspended flag folded in below
-	googleSuspended := make(map[string]bool, len(googleUsers))
-	googleIdent := make(map[string]googleIdentity, len(googleUsers))
-	for _, u := range googleUsers {
-		email := strings.ToLower(u.PrimaryEmail)
-		byGoogleEmail[email] = true
-		googleSuspended[email] = u.Suspended
-		gi := googleIdentity{id: u.Id}
-		if u.Name != nil {
-			gi.full, gi.first, gi.last = u.Name.FullName, u.Name.GivenName, u.Name.FamilyName
-		}
-		googleIdent[email] = gi
-	}
-
-	e.log.Debug("google users fetched", "users", len(googleUsers),
-		"suspended", countIf(googleUsers, func(u *admin.User) bool { return u.Suspended }))
 	e.log.Debug("wix members resolved", "members", len(wixMembers),
 		"entitled", countIf(wixMembers, func(m audit.WixMember) bool { return m.Entitled }))
 
@@ -120,7 +90,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		byUnifiID[u.ID] = u
 	}
 	unifiProblems := make(map[string][]audit.Problem)
-	classified := audit.Classify(unifiUsers, e.opt.WorkspaceDomain, e.opt.BaseAccessPolicyID)
+	classified := audit.Classify(unifiUsers, e.opt.OrgEmailDomain, e.opt.BaseAccessPolicyID)
 	for _, p := range audit.ProblemOrder {
 		for _, u := range classified[p] {
 			unifiProblems[u.ID] = append(unifiProblems[u.ID], p)
@@ -136,7 +106,6 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
 	statuses := make([]domain.MemberStatus, 0, len(members))
 	matchedWixID := make(map[string]bool, len(members))
-	matchedGoogleEmail := make(map[string]bool, len(members))
 	matchedUnifiID := make(map[string]bool, len(members))
 	byID := make(map[string]*domain.Member, len(members))
 	for _, row := range members {
@@ -276,22 +245,6 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 			}
 		}
 
-		email := strings.ToLower(row.GoogleEmail)
-		if byGoogleEmail[email] {
-			matchedGoogleEmail[email] = true
-			st.GoogleExists = true
-			st.GoogleSuspended = googleSuspended[email]
-			if row.Status == domain.StatusMemberActive && st.GoogleSuspended {
-				problems = append(problems, "google_suspended_drift")
-			}
-		} else if row.Status == domain.StatusMemberActive && e.googleOn() &&
-			(row.ManagedBy != domain.ManagedByUnifi || roles.WantsGoogle(row.UnifiUserID)) {
-			// A role member only expects an account if a role of theirs gets one.
-			// With Google provisioning off, a member without an account is
-			// exactly what the loop was told to produce, not a problem.
-			problems = append(problems, "missing_google_account")
-		}
-
 		if row.UnifiUserID != "" {
 			if uu, ok := byUnifiID[row.UnifiUserID]; ok {
 				matchedUnifiID[row.UnifiUserID] = true
@@ -368,7 +321,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 		statuses = append(statuses, st)
 	}
 
-	// Orphans: Wix/Google/UniFi entries with no correlating member row at all.
+	// Orphans: Wix/UniFi entries with no correlating member row at all.
 	var unmatched []domain.UnmatchedEntry
 	for _, m := range wixMembers {
 		if matchedWixID[m.ID] {
@@ -387,23 +340,6 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				FirstName: m.FirstName, LastName: m.LastName, SnapshotAt: now,
 			})
 		}
-	}
-	adminEmail := strings.ToLower(e.opt.WorkspaceAdminEmail)
-	for _, u := range googleUsers {
-		email := strings.ToLower(u.PrimaryEmail)
-		if email == adminEmail || matchedGoogleEmail[email] {
-			continue
-		}
-		gi := googleIdent[email]
-		problem := "orphan_account"
-		if u.Suspended {
-			problem = "orphan_account_suspended"
-		}
-		unmatched = append(unmatched, domain.UnmatchedEntry{
-			Source: "google", Problem: problem, Label: gi.full,
-			Email: u.PrimaryEmail, ExternalID: gi.id,
-			FirstName: gi.first, LastName: gi.last, SnapshotAt: now,
-		})
 	}
 	for _, u := range unifiUsers {
 		if matchedUnifiID[u.ID] {

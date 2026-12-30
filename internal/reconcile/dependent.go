@@ -8,27 +8,25 @@ import (
 	"fmt"
 
 	"github.com/cfmakers/doorman/internal/domain"
-	"github.com/cfmakers/doorman/internal/onboarding"
 )
 
 // DependentOptions controls provisioning a brand-new family-plan dependent —
-// someone with no existing Google/UniFi account — directly through Doorman.
+// someone with no existing UniFi account — directly through Doorman.
 // Unlike LinkFamily (which only adopts pre-existing accounts), this creates
-// them.
+// one.
 type DependentOptions struct {
 	SponsorID     string
 	First         string
 	Last          string
 	PersonalEmail string
-	WithGoogle    bool
 	WithUnifi     bool
 }
 
 // ProvisionDependent creates a brand-new family-plan dependent
-// (managed_by=family) under a Wix-managed sponsor, provisioning Google
-// and/or UniFi exactly like ProvisionManual and recording SponsorID up
-// front — the forward-provisioning path LinkFamily leaves out of scope
-// (LinkFamily only adopts accounts that already exist).
+// (managed_by=family) under a Wix-managed sponsor, provisioning UniFi
+// exactly like ProvisionManual and recording SponsorID up front — the
+// forward-provisioning path LinkFamily leaves out of scope (LinkFamily only
+// adopts accounts that already exist).
 //
 // The sponsor must be ManagedByWix, the same rule LinkFamily enforces (a
 // dependent can't sponsor another dependent). Current entitlement is read
@@ -38,16 +36,8 @@ type DependentOptions struct {
 // If the sponsor isn't currently entitled, the row is still created — the
 // web form has already warned the operator — but it's left suspended
 // rather than active-then-immediately-suspended a moment later by the next
-// reconcile pass. Directory.CreateUser/DoorAccess.CreateUser have no
-// "create suspended" option, so this means create-then-suspend, but only
-// for whatever this call actually created: row.GoogleEmail is always set
-// to the computed address (even when WithGoogle is false, same as
-// ProvisionManual), so suspending unconditionally via e.deprovision would
-// try to suspend a Google account that was never created.
-//
-// The welcome email is skipped when the sponsor isn't currently entitled:
-// mailing temporary credentials for an account that starts suspended isn't
-// useful to a dependent who can't use them yet anyway.
+// reconcile pass. DoorAccess.CreateUser has no "create suspended" option, so
+// this means create-then-deactivate when WithUnifi is set.
 func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (*domain.Member, error) {
 	if opt.SponsorID == "" {
 		return nil, fmt.Errorf("sponsor id required")
@@ -83,30 +73,13 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 		}
 	}
 
-	email, err := PickUsername(ctx, opt.First, opt.Last, e.opt.WorkspaceDomain, e.dir.UserExists)
-	if err != nil {
-		return nil, err
-	}
-	tempPW := onboarding.GenerateRandomPassword()
-
 	row := &domain.Member{
-		GoogleEmail:   email,
 		FirstName:     opt.First,
 		LastName:      opt.Last,
 		PersonalEmail: opt.PersonalEmail,
 		SponsorID:     sponsor.ID,
 		ManagedBy:     domain.ManagedByFamily,
 		Status:        domain.StatusMemberActive,
-	}
-
-	if opt.WithGoogle {
-		googleID, err := retry(ctx, e.log, "google.CreateUser", func() (string, error) {
-			return e.dir.CreateUser(ctx, opt.First, opt.Last, email, tempPW, opt.PersonalEmail)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("create google user: %w", err)
-		}
-		row.GoogleUserID = googleID
 	}
 
 	if err := e.store.Upsert(ctx, row); err != nil {
@@ -130,31 +103,19 @@ func (e *Engine) ProvisionDependent(ctx context.Context, opt DependentOptions) (
 		return row, nil
 	}
 
-	if opt.WithGoogle && opt.PersonalEmail != "" {
-		e.welcomeCreated(ctx, row, email, tempPW)
-	}
 	return row, nil
 }
 
-// suspendJustProvisioned suspends exactly the systems ProvisionDependent
-// actually created in this call. It deliberately doesn't call e.deprovision
-// (see ProvisionDependent's doc comment for why). Errors are logged, not
-// returned: the row is persisted as suspended regardless, and any stray
-// active account left behind by a failed suspend call here is exactly what
-// the next reconcile pass's drift-fixing exists to catch.
+// suspendJustProvisioned deactivates the UniFi door user ProvisionDependent
+// created in this call. Errors are logged, not returned: the row is persisted
+// as suspended regardless, and any stray active account left behind by a failed
+// deactivate call here is caught by the next reconcile pass.
 func (e *Engine) suspendJustProvisioned(ctx context.Context, row *domain.Member, opt DependentOptions) {
-	if opt.WithGoogle {
-		if err := retryErr(ctx, e.log, "google.SuspendUser", func() error {
-			return e.dir.SuspendUser(ctx, row.GoogleEmail)
-		}); err != nil {
-			e.log.Error("suspend newly provisioned dependent's google account failed", "email", row.GoogleEmail, "err", err)
-		}
-	}
 	if opt.WithUnifi && row.UnifiUserID != "" {
 		if err := retryErr(ctx, e.log, "unifi.Deactivate", func() error {
 			return e.door.Deactivate(ctx, row.UnifiUserID)
 		}); err != nil {
-			e.log.Error("deactivate newly provisioned dependent's unifi account failed", "email", row.GoogleEmail, "err", err)
+			e.log.Error("deactivate newly provisioned dependent's unifi account failed", "member_id", row.ID, "email", row.PersonalEmail, "err", err)
 		}
 	}
 }

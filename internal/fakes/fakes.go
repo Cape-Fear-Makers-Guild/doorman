@@ -1,10 +1,10 @@
 // Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package fakes holds stateful, in-memory stand-ins for Wix, Google Workspace
-// (directory + welcome mailer), UniFi Access, and WaiverForever. They satisfy the reconcile
-// engine's consumer-defined interfaces (reconcile.WixClient, Directory,
-// Mailer, DoorAccess) and are shared by the engine's unit tests and by
+// Package fakes holds stateful, in-memory stand-ins for Wix, UniFi Access,
+// and WaiverForever. They satisfy the reconcile
+// engine's consumer-defined interfaces (reconcile.WixClient,
+// DoorAccess) and are shared by the engine's unit tests and by
 // sandbox mode (internal/sandbox), so both exercise one implementation.
 //
 // Each fake keeps two kinds of state:
@@ -27,7 +27,6 @@ package fakes
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -37,14 +36,12 @@ import (
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
-	admin "google.golang.org/api/admin/directory/v1"
-	"google.golang.org/api/googleapi"
 )
 
 // Call is one recorded call to a fake.
 type Call struct {
 	At     time.Time
-	System string // "wix" | "google" | "mail" | "unifi" | "waiverforever"
+	System string // "wix" | "unifi" | "waiverforever"
 	Op     string // method name, e.g. "CreateUser"
 	Arg    string // the call's main argument (an id or email), "" for listings
 	Err    string // "" on success
@@ -157,192 +154,6 @@ func (f *Wix) GetMember(_ context.Context, id string) (wix.Member, error) {
 	}
 	f.Log.record("wix", "GetMember", id, nil)
 	return m, nil
-}
-
-// ------------------------------------------------------------- Google ----
-
-// Directory is a fake Google Workspace directory.
-type Directory struct {
-	Mu sync.Mutex
-	// Users is the directory: what ListUsers returns and UserExists and
-	// LookupUserID search. CreateUser appends to it; SuspendUser and
-	// Reactivate flip Suspended on the matching entry.
-	Users []*admin.User
-
-	// Recorders.
-	Created     []string
-	Suspended   []string
-	Reactivated []string
-	PwReset     []string
-
-	// CreateErr, if set, fails CreateUser without recording a create.
-	CreateErr error
-	// UsersAfterConflict, if set, is appended to Users when CreateUser fails
-	// with CreateErr: the account a 409 is about, which UserExists didn't see
-	// beforehand (a lost-response create).
-	UsersAfterConflict []*admin.User
-	Strict             bool
-	Hook               Hook
-	Log                *CallLog
-}
-
-// NewDirectory returns an empty fake directory.
-func NewDirectory() *Directory { return &Directory{} }
-
-func (f *Directory) find(email string) *admin.User {
-	for _, u := range f.Users {
-		if strings.EqualFold(u.PrimaryEmail, email) {
-			return u
-		}
-	}
-	return nil
-}
-
-func googleErr(code int, msg string) error {
-	return &googleapi.Error{Code: code, Message: msg}
-}
-
-// call is the shared prologue: run the hook, take the lock. The returned
-// done records the call (with whatever error the body produced) and unlocks.
-func (f *Directory) call(op, arg string) (done func(error) error, err error) {
-	if err := runHook(f.Hook, "google", op); err != nil {
-		f.Log.record("google", op, arg, err)
-		return nil, err
-	}
-	f.Mu.Lock()
-	return func(err error) error {
-		f.Log.record("google", op, arg, err)
-		f.Mu.Unlock()
-		return err
-	}, nil
-}
-
-func (f *Directory) CreateUser(_ context.Context, first, last, email, _, recovery string) (string, error) {
-	done, err := f.call("CreateUser", email)
-	if err != nil {
-		return "", err
-	}
-	if f.CreateErr != nil {
-		f.Users = append(f.Users, f.UsersAfterConflict...)
-		f.UsersAfterConflict = nil
-		return "", done(f.CreateErr)
-	}
-	if f.Strict && f.find(email) != nil {
-		return "", done(googleErr(http.StatusConflict, "Entity already exists."))
-	}
-	id := "gid-" + email
-	f.Users = append(f.Users, &admin.User{
-		Id: id, PrimaryEmail: email, RecoveryEmail: recovery,
-		Name: &admin.UserName{GivenName: first, FamilyName: last, FullName: strings.TrimSpace(first + " " + last)},
-	})
-	f.Created = append(f.Created, email)
-	return id, done(nil)
-}
-
-func (f *Directory) LookupUserID(_ context.Context, email string) (string, error) {
-	done, err := f.call("LookupUserID", email)
-	if err != nil {
-		return "", err
-	}
-	if u := f.find(email); u != nil {
-		return u.Id, done(nil)
-	}
-	return "", done(fmt.Errorf("lookup user %s: %w", email, googleErr(http.StatusNotFound, "Resource Not Found: userKey")))
-}
-
-func (f *Directory) SetPassword(_ context.Context, email, _ string) error {
-	done, err := f.call("SetPassword", email)
-	if err != nil {
-		return err
-	}
-	if f.Strict && f.find(email) == nil {
-		return done(googleErr(http.StatusNotFound, "Resource Not Found: userKey"))
-	}
-	f.PwReset = append(f.PwReset, email)
-	return done(nil)
-}
-
-func (f *Directory) setSuspended(op, email string, suspended bool, rec *[]string) error {
-	done, err := f.call(op, email)
-	if err != nil {
-		return err
-	}
-	u := f.find(email)
-	if u == nil && f.Strict {
-		return done(googleErr(http.StatusNotFound, "Resource Not Found: userKey"))
-	}
-	if u != nil {
-		u.Suspended = suspended
-	}
-	*rec = append(*rec, email)
-	return done(nil)
-}
-
-func (f *Directory) SuspendUser(_ context.Context, email string) error {
-	return f.setSuspended("SuspendUser", email, true, &f.Suspended)
-}
-
-func (f *Directory) Reactivate(_ context.Context, email string) error {
-	return f.setSuspended("Reactivate", email, false, &f.Reactivated)
-}
-
-func (f *Directory) UserExists(_ context.Context, email string) (bool, error) {
-	done, err := f.call("UserExists", email)
-	if err != nil {
-		return false, err
-	}
-	return f.find(email) != nil, done(nil)
-}
-
-func (f *Directory) ListUsers(context.Context) ([]*admin.User, error) {
-	done, err := f.call("ListUsers", "")
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*admin.User, len(f.Users))
-	for i, u := range f.Users {
-		c := *u
-		out[i] = &c
-	}
-	return out, done(nil)
-}
-
-// --------------------------------------------------------------- Mail ----
-
-// Welcome is one welcome email the fake mailer "sent".
-type Welcome struct {
-	At           time.Time
-	To           string
-	Username     string
-	TempPassword string
-}
-
-// Mailer is a fake welcome-email sender. It records each email instead of
-// sending it.
-type Mailer struct {
-	Mu     sync.Mutex
-	Sent   []string // recipient per call, for tests
-	Outbox []Welcome
-	Now    func() time.Time
-	Hook   Hook
-	Log    *CallLog
-}
-
-func (f *Mailer) SendWelcome(_ context.Context, to, username, tempPassword string) error {
-	if err := runHook(f.Hook, "mail", "SendWelcome"); err != nil {
-		f.Log.record("mail", "SendWelcome", to, err)
-		return err
-	}
-	f.Mu.Lock()
-	defer f.Mu.Unlock()
-	now := time.Now
-	if f.Now != nil {
-		now = f.Now
-	}
-	f.Sent = append(f.Sent, to)
-	f.Outbox = append(f.Outbox, Welcome{At: now(), To: to, Username: username, TempPassword: tempPassword})
-	f.Log.record("mail", "SendWelcome", to, nil)
-	return nil
 }
 
 // -------------------------------------------------------------- UniFi ----

@@ -20,11 +20,6 @@ RUN go mod download && go build \
       github.com/bwmarrin/discordgo \
       github.com/google/uuid \
       github.com/spf13/cobra \
-      golang.org/x/oauth2/google \
-      google.golang.org/api/admin/directory/v1 \
-      google.golang.org/api/gmail/v1 \
-      google.golang.org/api/googleapi \
-      google.golang.org/api/option \
       modernc.org/sqlite
 COPY . .
 RUN go build -ldflags="-s -w" -o /doorman ./cmd/doorman

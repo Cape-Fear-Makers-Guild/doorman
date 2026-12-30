@@ -71,7 +71,7 @@ func TestLinkConfirm_WarnsAboutDeactivationForCanceledWixMember(t *testing.T) {
 		Wix: domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
 	}
 	got := linkConfirm(c)
-	if !strings.Contains(got, "canceled") || !strings.Contains(got, "suspend") || !strings.Contains(got, "remove UniFi door access") {
+	if !strings.Contains(got, "canceled") || !strings.Contains(got, "deactivate") || !strings.Contains(got, "UniFi door access") {
 		t.Errorf("linkConfirm = %q, want a deactivation warning", got)
 	}
 
@@ -84,12 +84,11 @@ func TestLinkConfirm_WarnsAboutDeactivationForCanceledWixMember(t *testing.T) {
 
 func TestLinkSides_FlagsEachSidesOwnStatus(t *testing.T) {
 	c := link.Candidate{
-		Wix:    domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
-		Google: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_account_suspended"},
-		Unifi:  &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_inactive_door"},
+		Wix:   domain.UnmatchedEntry{Label: "Jane Doe", Problem: "wix_canceled_unlinked"},
+		Unifi: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_inactive_door"},
 	}
 	sides := linkSides(c)
-	want := map[string]string{"Wix": "canceled", "Google": "suspended", "UniFi": "deactivated"}
+	want := map[string]string{"Wix": "canceled", "UniFi": "deactivated"}
 	for _, s := range sides {
 		if want[s.System] != s.BadgeText {
 			t.Errorf("%s badge = %q, want %q", s.System, s.BadgeText, want[s.System])
@@ -101,9 +100,8 @@ func TestLinkSides_FlagsEachSidesOwnStatus(t *testing.T) {
 
 	// The ordinary (non-flagged) state gets no badge at all.
 	ordinary := link.Candidate{
-		Wix:    domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"},
-		Google: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_account"},
-		Unifi:  &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_active_door"},
+		Wix:   domain.UnmatchedEntry{Label: "Jane Doe", Problem: "entitled_not_provisioned"},
+		Unifi: &domain.UnmatchedEntry{Label: "Jane Doe", Problem: "orphan_active_door"},
 	}
 	for _, s := range linkSides(ordinary) {
 		if s.BadgeText != "" {
@@ -116,7 +114,6 @@ func TestFamilySides_LinksTheSponsorOnly(t *testing.T) {
 	c := link.FamilyCandidate{
 		SponsorID:   "sp1",
 		SponsorName: "Jane Doe",
-		Google:      &domain.UnmatchedEntry{Label: "jane.doe", Email: "jane@example.com"},
 		Unifi:       &domain.UnmatchedEntry{Label: "Jane Doe"},
 	}
 	sides := familySides(c)
@@ -196,17 +193,32 @@ func TestPlanActionGroups_ResultColumnOnlyWithOutcomes(t *testing.T) {
 		}
 		return buf.String()
 	}
-	readOnly := render([]domain.PlannedAction{{Type: domain.ActionResendWelcome, Label: "Jo"}})
+	readOnly := render([]domain.PlannedAction{{Type: domain.ActionReactivate, Label: "Jo"}})
 	if strings.Contains(readOnly, "<th>Result</th>") {
 		t.Error("read-only plan shows a Result column")
 	}
 	applied := render([]domain.PlannedAction{
-		{Type: domain.ActionResendWelcome, Label: "Jo", Outcome: domain.OutcomeFailed, Err: "send failed: 503"},
+		{Type: domain.ActionReactivate, Label: "Jo", Outcome: domain.OutcomeFailed, Err: "reactivate failed: 503"},
 	})
-	for _, want := range []string{"<th>Result</th>", "failed", "send failed: 503"} {
+	for _, want := range []string{"<th>Result</th>", "failed", "reactivate failed: 503"} {
 		if !strings.Contains(applied, want) {
 			t.Errorf("applied plan missing %q", want)
 		}
+	}
+}
+
+func TestGroupActions_PreservesHistoricalUnknownTypes(t *testing.T) {
+	groups := groupActions([]domain.PlannedAction{
+		{Type: "resend_welcome", Label: "Ada"},
+		{Type: domain.ActionProvision, Label: "Bob"},
+		{Type: "create_google", Label: "Cy"},
+	})
+	if len(groups) != 3 {
+		t.Fatalf("groups = %d, want 3: %+v", len(groups), groups)
+	}
+	if groups[0].Type != domain.ActionProvision || groups[1].Type != "create_google" || groups[2].Type != "resend_welcome" {
+		t.Errorf("group order = [%s, %s, %s], want [provision, create_google, resend_welcome]",
+			groups[0].Type, groups[1].Type, groups[2].Type)
 	}
 }
 
@@ -306,28 +318,6 @@ func TestWixBadge(t *testing.T) {
 			class, text := wixBadge(tt.v)
 			if class != tt.wantClass || text != tt.wantText {
 				t.Errorf("wixBadge = (%q, %q), want (%q, %q)", class, text, tt.wantClass, tt.wantText)
-			}
-		})
-	}
-}
-
-func TestGoogleBadge(t *testing.T) {
-	tests := []struct {
-		name      string
-		v         memberView
-		wantClass string
-		wantText  string
-	}{
-		{"no status", memberView{}, "muted", "none"},
-		{"exists false", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: false}}, "muted", "none"},
-		{"suspended", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true, GoogleSuspended: true}}, "bad", "suspended"},
-		{"active", memberView{HasStatus: true, Status: domain.MemberStatus{GoogleExists: true}}, "ok", "active"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			class, text := googleBadge(tt.v)
-			if class != tt.wantClass || text != tt.wantText {
-				t.Errorf("googleBadge = (%q, %q), want (%q, %q)", class, text, tt.wantClass, tt.wantText)
 			}
 		})
 	}

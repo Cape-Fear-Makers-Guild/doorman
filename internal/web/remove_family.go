@@ -47,9 +47,9 @@ func removeFromFamilyConfirm(v memberView) string {
 	}
 	if v.Member.ManagedBy == domain.ManagedByWix {
 		return fmt.Sprintf("Remove %s from %s's family? %s will rely on their own Wix plan only: if it isn't "+
-			"active, the next sync pass suspends their Google account and UniFi door access.", name, sponsor, name)
+			"active, the next sync pass suspends their UniFi door access.", name, sponsor, name)
 	}
 	return fmt.Sprintf("Remove %s from %s's family? %s becomes a manual member and keeps their current "+
-		"Google/UniFi access (%s). Deprovision or delete them afterwards to change that. This only updates "+
+		"UniFi door access (%s). Deprovision or delete them afterwards to change that. This only updates "+
 		"doorman's own records.", name, sponsor, name, v.Member.Status)
 }

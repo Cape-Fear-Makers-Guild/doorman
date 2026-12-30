@@ -17,7 +17,7 @@ func emailMatchRequest() domain.LinkRequest {
 	return domain.LinkRequest{
 		WixMemberID: "wix-1", FirstName: "Jane", LastName: "Doe",
 		PersonalEmail: "jane.doe@example.com", PlanName: "Maker",
-		GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "g-1", UnifiUserID: "u-1",
+		UnifiUserID: "u-1",
 	}
 }
 
@@ -28,7 +28,7 @@ func entitledWix(wixMemberID string) *fakeWix {
 func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), door, st)
 
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
@@ -38,7 +38,7 @@ func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByWixID: %v", err)
 	}
-	if row.GoogleEmail != "jdoe@cfmakers.com" || row.GoogleUserID != "g-1" || row.UnifiUserID != "u-1" {
+	if row.UnifiUserID != "u-1" {
 		t.Errorf("accounts not recorded: %+v", row)
 	}
 	if row.ManagedBy != domain.ManagedByWix || row.Status != domain.StatusMemberActive {
@@ -46,18 +46,6 @@ func TestLinkAccounts_CreatesRowForPreExistingAccounts(t *testing.T) {
 	}
 	if row.FirstName != "Jane" || row.PersonalEmail != "jane.doe@example.com" || row.PlanName != "Maker" {
 		t.Errorf("identity fields not carried over: %+v", row)
-	}
-	// An adopted account already has a working password: leaving welcome_sent=0
-	// would let the welcome retry reset it and mail out a temporary one.
-	if !row.WelcomeSent {
-		t.Error("adopted row must be marked welcome_sent so the retry path leaves it alone")
-	}
-	pending, err := st.ListWelcomePending(ctx)
-	if err != nil {
-		t.Fatalf("ListWelcomePending: %v", err)
-	}
-	if len(pending) != 0 {
-		t.Errorf("adopted row is queued for a welcome email: %+v", pending)
 	}
 	if len(door.EmailUpdates) != 0 {
 		t.Errorf("an email match should call nothing out to UniFi, got %v", door.EmailUpdates)
@@ -68,14 +56,14 @@ func TestLinkAccounts_UpdatesExistingRowInPlace(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	existing := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jdoe@cfmakers.com", GoogleUserID: "g-1",
+		WixMemberID: "wix-1", PersonalEmail: "jane.doe@example.com",
 		FirstName: "Jane", LastName: "Doe", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, existing); err != nil {
 		t.Fatalf("Upsert: %v", err)
 	}
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(entitledWix("wix-1"), &fakeDoor{}, st)
 
 	// Only the door user is missing on this row.
 	req := domain.LinkRequest{WixMemberID: "wix-1", UnifiUserID: "u-1"}
@@ -93,15 +81,15 @@ func TestLinkAccounts_UpdatesExistingRowInPlace(t *testing.T) {
 	if row.UnifiUserID != "u-1" {
 		t.Errorf("unifi id = %q, want u-1", row.UnifiUserID)
 	}
-	if row.GoogleEmail != "jdoe@cfmakers.com" {
-		t.Errorf("existing Google account was clobbered: %q", row.GoogleEmail)
+	if row.PersonalEmail != "jane.doe@example.com" {
+		t.Errorf("existing personal email was clobbered: %q", row.PersonalEmail)
 	}
 }
 
 func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -120,7 +108,7 @@ func TestLinkAccounts_EmailFixNeedsApply(t *testing.T) {
 func TestLinkAccounts_EmailFixAppliedThenLinked(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -142,7 +130,7 @@ func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 	ctx := context.Background()
 	// A definitive 4xx, so retry gives up immediately.
 	door, st := &fakeDoor{UpdateErr: &unifi.APIError{Op: "UpdateUserEmail", Status: 400}}, store.NewMemory()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), door, st)
 
 	req := emailMatchRequest()
 	req.UnifiEmailFix = "jane.doe@example.com"
@@ -160,7 +148,7 @@ func TestLinkAccounts_UnifiFailureLeavesNoRow(t *testing.T) {
 func TestLinkAccounts_NeverReactivatesUnifi(t *testing.T) {
 	ctx := context.Background()
 	door, st := &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, door, st)
+	eng := newTestEngine(entitledWix("wix-1"), door, st)
 
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
@@ -184,7 +172,7 @@ func TestLinkAccounts_DerivesStatusFromEntitlement(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	lapsed := &fakeWix{Orders: []domain.Order{{ID: "o1", Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(lapsed, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(lapsed, &fakeDoor{}, st)
 
 	if err := eng.LinkAccounts(ctx, emailMatchRequest(), false); err != nil {
 		t.Fatalf("LinkAccounts: %v", err)
@@ -203,14 +191,14 @@ func TestLinkExistingDependent_ConvertsManualMemberInPlace(t *testing.T) {
 	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
 	manual := &domain.Member{
-		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		PersonalEmail: "manual@personal.com", FirstName: "Manual", LastName: "Member",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, manual); err != nil {
 		t.Fatalf("upsert manual: %v", err)
 	}
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, manual.ID)
 	if err != nil {
@@ -238,13 +226,13 @@ func TestLinkExistingDependent_SuspendedWhenSponsorUnentitled(t *testing.T) {
 	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
 	manual := &domain.Member{
-		GoogleEmail: "manual@cfmakers.com", FirstName: "Manual", LastName: "Member",
+		PersonalEmail: "manual@personal.com", FirstName: "Manual", LastName: "Member",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, manual); err != nil {
 		t.Fatalf("upsert manual: %v", err)
 	}
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(&fakeWix{}, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, manual.ID)
 	if err != nil {
@@ -259,11 +247,11 @@ func TestLinkExistingDependent_RejectsNonWixSponsor(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	notASponsor := &domain.Member{
-		GoogleEmail: "other@cfmakers.com", FirstName: "Other", LastName: "Manual",
+		PersonalEmail: "other@personal.com", FirstName: "Other", LastName: "Manual",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
 	}
 	target := &domain.Member{
-		GoogleEmail: "target@cfmakers.com", FirstName: "Target", LastName: "Member",
+		PersonalEmail: "target@personal.com", FirstName: "Target", LastName: "Member",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive,
 	}
 	for _, m := range []*domain.Member{notASponsor, target} {
@@ -271,7 +259,7 @@ func TestLinkExistingDependent_RejectsNonWixSponsor(t *testing.T) {
 			t.Fatalf("upsert: %v", err)
 		}
 	}
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(&fakeWix{}, &fakeDoor{}, st)
 
 	if _, err := eng.LinkExistingDependent(ctx, notASponsor.ID, target.ID); err == nil {
 		t.Fatal("expected an error: sponsor must be ManagedByWix")
@@ -287,7 +275,7 @@ func TestLinkExistingDependent_LapsedWixMemberGetsSponsorFallback(t *testing.T) 
 	// on the sponsor instead of losing their Wix identity.
 	lapsed := sponsorRow(t, ctx, st, "wix-lapsed", domain.StatusMemberSuspended)
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, lapsed.ID)
 	if err != nil {
@@ -316,7 +304,7 @@ func TestLinkExistingDependent_WixMemberOwnEntitlementTakesPrecedence(t *testing
 		{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"},
 		{Status: domain.StatusActive, BuyerMemberID: "wix-own"},
 	}}
-	eng := newTestEngine(w, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(w, &fakeDoor{}, st)
 
 	row, err := eng.LinkExistingDependent(ctx, sp.ID, own.ID)
 	if err != nil {
@@ -333,13 +321,13 @@ func TestLinkExistingDependent_RejectsFamilyTarget(t *testing.T) {
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
 	otherSponsor := sponsorRow(t, ctx, st, "wix-other-sponsor", domain.StatusMemberActive)
 	dependent := &domain.Member{
-		GoogleEmail: "dep@cfmakers.com", FirstName: "Dep", LastName: "Endent",
+		PersonalEmail: "dep@personal.com", FirstName: "Dep", LastName: "Endent",
 		ManagedBy: domain.ManagedByFamily, SponsorID: otherSponsor.ID, Status: domain.StatusMemberActive,
 	}
 	if err := st.Upsert(ctx, dependent); err != nil {
 		t.Fatalf("upsert dependent: %v", err)
 	}
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(&fakeWix{}, &fakeDoor{}, st)
 
 	if _, err := eng.LinkExistingDependent(ctx, sp.ID, dependent.ID); err == nil {
 		t.Fatal("expected an error: target already a family dependent of a different sponsor")
@@ -350,7 +338,7 @@ func TestLinkExistingDependent_RejectsSelfLink(t *testing.T) {
 	ctx := context.Background()
 	st := store.NewMemory()
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, &fakeDoor{}, st)
+	eng := newTestEngine(&fakeWix{}, &fakeDoor{}, st)
 
 	if _, err := eng.LinkExistingDependent(ctx, sp.ID, sp.ID); err == nil {
 		t.Fatal("expected an error: a member cannot sponsor itself")
@@ -359,12 +347,12 @@ func TestLinkExistingDependent_RejectsSelfLink(t *testing.T) {
 
 func TestLinkAccounts_RejectsIncompleteRequests(t *testing.T) {
 	ctx := context.Background()
-	eng := newTestEngine(entitledWix("wix-1"), newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory())
+	eng := newTestEngine(entitledWix("wix-1"), &fakeDoor{}, store.NewMemory())
 
 	cases := map[string]domain.LinkRequest{
-		"no wix anchor":    {GoogleUserID: "g-1"},
+		"no wix anchor":    {UnifiUserID: "u-1"},
 		"nothing to link":  {WixMemberID: "wix-1"},
-		"fix without user": {WixMemberID: "wix-1", GoogleUserID: "g-1", UnifiEmailFix: "a@b.com"},
+		"fix without user": {WixMemberID: "wix-1", UnifiEmailFix: "a@b.com"},
 	}
 	for name, req := range cases {
 		if err := eng.LinkAccounts(ctx, req, true); err == nil {

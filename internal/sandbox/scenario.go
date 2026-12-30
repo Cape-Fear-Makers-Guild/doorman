@@ -15,7 +15,7 @@ import (
 )
 
 // Scenario is a declarative starting point for the sandbox: the state of the
-// fake Wix, Google, and UniFi, and optionally member rows to preload into an
+// fake Wix and UniFi, and optionally member rows to preload into an
 // empty database. Most scenarios describe the world person by person (People),
 // which keeps the systems consistent with each other; the per-system sections
 // are for records that belong to no person, or for odd shapes People can't
@@ -35,9 +35,8 @@ type Scenario struct {
 
 	People []Person `json:"people,omitempty"`
 
-	Wix    WixSection    `json:"wix,omitempty"`
-	Google GoogleSection `json:"google,omitempty"`
-	Unifi  UnifiSection  `json:"unifi,omitempty"`
+	Wix   WixSection   `json:"wix,omitempty"`
+	Unifi UnifiSection `json:"unifi,omitempty"`
 	// Members are raw member rows to preload. People with a "member" block
 	// add to these.
 	Members []MemberRow `json:"members,omitempty"`
@@ -46,16 +45,12 @@ type Scenario struct {
 // Settings mirrors the subset of config.Config a scenario may set. Nil and
 // empty mean "use the sandbox default".
 type Settings struct {
-	WorkspaceDomain     string   `json:"workspace_domain,omitempty"`
-	BaseAccessPolicyID  string   `json:"base_access_policy_id,omitempty"`
-	GoogleImpersonate   string   `json:"google_impersonate,omitempty"`
-	WixSiteID           string   `json:"wix_site_id,omitempty"`
-	GoogleRoles         []string `json:"google_roles,omitempty"`
-	GoogleProvisioning  *bool    `json:"google_provisioning,omitempty"`
-	WelcomeEmail        *bool    `json:"welcome_email,omitempty"`
-	MaxSuspendPerPass   *int     `json:"max_suspend_per_pass,omitempty"`
-	MaxProvisionPerPass *int     `json:"max_provision_per_pass,omitempty"`
-	EndingSoonDays      *int     `json:"ending_soon_days,omitempty"`
+	OrgEmailDomain      string `json:"org_email_domain,omitempty"`
+	BaseAccessPolicyID  string `json:"base_access_policy_id,omitempty"`
+	WixSiteID           string `json:"wix_site_id,omitempty"`
+	MaxSuspendPerPass   *int   `json:"max_suspend_per_pass,omitempty"`
+	MaxProvisionPerPass *int   `json:"max_provision_per_pass,omitempty"`
+	EndingSoonDays      *int   `json:"ending_soon_days,omitempty"`
 	// Waivers turns on the fake WaiverForever. Default: on when any person
 	// has a waiver block.
 	Waivers *bool `json:"waivers,omitempty"`
@@ -66,23 +61,16 @@ type Settings struct {
 
 // Sandbox defaults for Settings.
 const (
-	DefaultDomain        = "sandbox.example"
-	DefaultPolicyID      = "policy-members"
-	DefaultPolicyName    = "Members"
-	DefaultWixSiteID     = "sandbox-site"
-	defaultImpersonateAt = "doorman-admin@"
+	DefaultDomain     = "sandbox.example"
+	DefaultPolicyID   = "policy-members"
+	DefaultPolicyName = "Members"
+	DefaultWixSiteID  = "sandbox-site"
 )
 
 // withDefaults fills unset settings with the sandbox defaults.
 func (s Settings) withDefaults() Settings {
-	if s.WorkspaceDomain == "" {
-		s.WorkspaceDomain = DefaultDomain
-	}
 	if s.BaseAccessPolicyID == "" {
 		s.BaseAccessPolicyID = DefaultPolicyID
-	}
-	if s.GoogleImpersonate == "" {
-		s.GoogleImpersonate = defaultImpersonateAt + s.WorkspaceDomain
 	}
 	if s.WixSiteID == "" {
 		s.WixSiteID = DefaultWixSiteID
@@ -99,13 +87,11 @@ type Person struct {
 	Key   string `json:"key,omitempty"`
 	First string `json:"first"`
 	Last  string `json:"last"`
-	// Email is their personal email: Wix login, Google recovery address,
-	// UniFi email, and member row personal email, unless a block overrides
-	// it.
+	// Email is their personal email: Wix login, UniFi email, and member row
+	// personal email, unless a block overrides it.
 	Email string `json:"email,omitempty"`
 
 	Wix    *PersonWix    `json:"wix,omitempty"`
-	Google *PersonGoogle `json:"google,omitempty"`
 	Unifi  *PersonUnifi  `json:"unifi,omitempty"`
 	Member *PersonMember `json:"member,omitempty"`
 	// Waiver is a waiver the person signed in WaiverForever.
@@ -159,14 +145,6 @@ type PersonWix struct {
 	EndsInDays *int `json:"ends_in_days,omitempty"`
 }
 
-// PersonGoogle is a person's Workspace account.
-type PersonGoogle struct {
-	// Email is the Workspace address. Default: first initial + last name at
-	// the workspace domain, lowercased.
-	Email     string `json:"email,omitempty"`
-	Suspended bool   `json:"suspended,omitempty"`
-}
-
 // PersonUnifi is a person's UniFi Access door user.
 type PersonUnifi struct {
 	// Email overrides the door user's email (e.g. an org-domain address, or
@@ -197,11 +175,9 @@ type PersonMember struct {
 	Status string `json:"status,omitempty"`
 	// Sponsor is the Key of the sponsoring person (family dependents).
 	Sponsor string `json:"sponsor,omitempty"`
-	// Unlinked leaves out the named system ids ("google", "unifi"), for a
+	// Unlinked leaves out the named system ids ("unifi"), for a
 	// row whose account exists but isn't linked.
 	Unlinked []string `json:"unlinked,omitempty"`
-	// WelcomePending marks the welcome email as not yet sent.
-	WelcomePending bool `json:"welcome_pending,omitempty"`
 }
 
 // WixSection holds raw Wix records.
@@ -230,21 +206,6 @@ type WixOrder struct {
 	// BadEndDate is an end date as Wix might send it that doesn't parse. The
 	// order then has no end date, as the real client leaves it.
 	BadEndDate string `json:"bad_end_date,omitempty"`
-}
-
-// GoogleSection holds raw Workspace accounts.
-type GoogleSection struct {
-	Users []GoogleUser `json:"users,omitempty"`
-}
-
-// GoogleUser is a raw Workspace account.
-type GoogleUser struct {
-	ID            string `json:"id,omitempty"`
-	Email         string `json:"email"`
-	First         string `json:"first,omitempty"`
-	Last          string `json:"last,omitempty"`
-	RecoveryEmail string `json:"recovery_email,omitempty"`
-	Suspended     bool   `json:"suspended,omitempty"`
 }
 
 // UnifiSection holds raw UniFi Access state.
@@ -285,20 +246,16 @@ type UnifiUser struct {
 
 // MemberRow is a raw row for doorman's database.
 type MemberRow struct {
-	ID             string `json:"id,omitempty"` // default: generated
-	WixMemberID    string `json:"wix_member_id,omitempty"`
-	GoogleEmail    string `json:"google_email,omitempty"`
-	GoogleUserID   string `json:"google_user_id,omitempty"`
-	UnifiUserID    string `json:"unifi_user_id,omitempty"`
-	First          string `json:"first"`
-	Last           string `json:"last"`
-	PersonalEmail  string `json:"personal_email,omitempty"`
-	PlanName       string `json:"plan_name,omitempty"`
-	ManagedBy      string `json:"managed_by"`
-	SponsorID      string `json:"sponsor_id,omitempty"` // a MemberRow ID
-	GoogleFromRole bool   `json:"google_from_role,omitempty"`
-	Status         string `json:"status,omitempty"` // default active
-	WelcomePending bool   `json:"welcome_pending,omitempty"`
+	ID            string `json:"id,omitempty"` // default: generated
+	WixMemberID   string `json:"wix_member_id,omitempty"`
+	UnifiUserID   string `json:"unifi_user_id,omitempty"`
+	First         string `json:"first"`
+	Last          string `json:"last"`
+	PersonalEmail string `json:"personal_email,omitempty"`
+	PlanName      string `json:"plan_name,omitempty"`
+	ManagedBy     string `json:"managed_by"`
+	SponsorID     string `json:"sponsor_id,omitempty"` // a MemberRow ID
+	Status        string `json:"status,omitempty"`     // default active
 }
 
 // MirrorScenario is the reserved scenario name that builds the fake world from

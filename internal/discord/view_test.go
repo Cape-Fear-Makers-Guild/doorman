@@ -78,7 +78,7 @@ func TestLastRunLine(t *testing.T) {
 	}
 
 	run := domain.ReconcileRun{
-		Entitled: 87, Provisioned: 2, Reactivated: 1, Suspended: 3, WelcomeSent: 2,
+		Entitled: 87, Provisioned: 2, Reactivated: 1, Suspended: 3,
 		DryRun: true,
 	}
 	got := lastRunLine(Snapshot{Mode: "check", LastRun: &run, LastRunAge: 6 * time.Minute, PendingActions: 3})

@@ -31,7 +31,6 @@ func (s *Server) handleNewDependentForm(w http.ResponseWriter, r *http.Request) 
 		SponsorID:              sv.Member.ID,
 		SponsorName:            sv.Member.FirstName + " " + sv.Member.LastName,
 		SponsorKnownUnentitled: sv.HasStatus && !sv.Status.WixEntitled,
-		WithGoogle:             true,
 		WithUnifi:              true,
 	}))
 }
@@ -62,7 +61,6 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 		First:                  strings.TrimSpace(r.FormValue("first")),
 		Last:                   strings.TrimSpace(r.FormValue("last")),
 		PersonalEmail:          strings.TrimSpace(r.FormValue("personal_email")),
-		WithGoogle:             r.FormValue("with_google") != "",
 		WithUnifi:              r.FormValue("with_unifi") != "",
 	}
 	if fv.First == "" || fv.Last == "" {
@@ -72,7 +70,7 @@ func (s *Server) handleCreateFamilyDependent(w http.ResponseWriter, r *http.Requ
 	}
 	dependent, err := s.reconciler.Do(r.Context(), reconcile.ProvisionDependent(reconcile.DependentOptions{
 		SponsorID: sv.Member.ID, First: fv.First, Last: fv.Last, PersonalEmail: fv.PersonalEmail,
-		WithGoogle: fv.WithGoogle, WithUnifi: fv.WithUnifi,
+		WithUnifi: fv.WithUnifi,
 	}))
 	if err != nil {
 		if errors.Is(err, reconcile.ErrBusy) {

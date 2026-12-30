@@ -9,8 +9,8 @@ import (
 )
 
 // sandboxPage is sandbox mode's control room: the fake clock, the fake
-// Wix/Google/UniFi world with controls to change it between passes, failure
-// injection, and what the fakes "sent" (welcome emails, Discord messages)
+// Wix/UniFi world with controls to change it between passes, failure
+// injection, and what the fakes "sent" (Discord messages)
 // and saw (the call log). Only routed when Config.Sandbox is set.
 templ (s *Server) sandboxPage(v SandboxView, msg, errMsg string) {
 	@s.layout("doorman — sandbox", "sandbox") {
@@ -130,8 +130,8 @@ templ (s *Server) sandboxPage(v SandboxView, msg, errMsg string) {
 			<section class="sandbox-card" id="reset">
 				<h3>Start over</h3>
 				<p class="muted">
-					Put Wix, Google, and UniFi back the way the scenario describes, and clear the
-					outboxes and call log. The members database is left alone.
+					Put Wix and UniFi back the way the scenario describes, and clear the
+					outbox and call log. The members database is left alone.
 				</p>
 				<form class="sandbox-form" method="post" action="/sandbox/reset">
 					<input type="hidden" name="anchor" value="reset"/>
@@ -194,52 +194,6 @@ templ (s *Server) sandboxPage(v SandboxView, msg, errMsg string) {
 				}
 				if len(v.Orders) == 0 {
 					<tr><td colspan="6" class="empty">no Wix orders</td></tr>
-				}
-			</tbody>
-		</table>
-		<h2 id="google">Google Workspace</h2>
-		<div class="sandbox-card">
-			<h3>Add an account</h3>
-			<p class="muted">An account doorman didn't create: an orphan, or one a new member collides with.</p>
-			<form class="sandbox-form" method="post" action="/sandbox/google-add">
-				<input type="hidden" name="anchor" value="google"/>
-				<label>First <input type="text" name="first"/></label>
-				<label>Last <input type="text" name="last"/></label>
-				<label>Workspace email <input type="email" name="email" required/></label>
-				<button class="small primary">Add account</button>
-			</form>
-		</div>
-		<table class="sortable sandbox-table">
-			<thead>
-				<tr><th>Email</th><th>Name</th><th>State</th><th>Change</th></tr>
-			</thead>
-			<tbody>
-				for _, g := range v.Google {
-					<tr>
-						<td>{ g.Email }</td>
-						<td>{ g.Name }</td>
-						<td>
-							if g.Suspended {
-								@badge("warn", "suspended")
-							} else {
-								@badge("ok", "active")
-							}
-						</td>
-						<td>
-							<form class="inline" method="post" action="/sandbox/google-suspend">
-								<input type="hidden" name="anchor" value="google"/>
-								<input type="hidden" name="email" value={ g.Email }/>
-								if g.Suspended {
-									<button class="small" name="suspended" value="false">Unsuspend</button>
-								} else {
-									<button class="small" name="suspended" value="true">Suspend</button>
-								}
-							</form>
-						</td>
-					</tr>
-				}
-				if len(v.Google) == 0 {
-					<tr><td colspan="4" class="empty">no Workspace accounts</td></tr>
 				}
 			</tbody>
 		</table>
@@ -338,29 +292,6 @@ templ (s *Server) sandboxPage(v SandboxView, msg, errMsg string) {
 				}
 				if len(v.Groups) == 0 {
 					<tr><td colspan="3" class="empty">no user groups</td></tr>
-				}
-			</tbody>
-		</table>
-		<h2 id="welcome">Welcome-email outbox</h2>
-		<p class="muted">
-			What the fake mailer would have sent. The temporary password is shown here only and
-			is never written to the database.
-		</p>
-		<table class="sandbox-table">
-			<thead>
-				<tr><th>When</th><th>To</th><th>Username</th><th>Temp password</th></tr>
-			</thead>
-			<tbody>
-				for _, m := range v.Welcome {
-					<tr>
-						<td>{ m.At.Local().Format("2006-01-02 15:04:05") }</td>
-						<td>{ m.To }</td>
-						<td>{ m.Username }</td>
-						<td class="secret-pw">{ m.TempPassword }</td>
-					</tr>
-				}
-				if len(v.Welcome) == 0 {
-					<tr><td colspan="4" class="empty">nothing sent yet</td></tr>
 				}
 			</tbody>
 		</table>

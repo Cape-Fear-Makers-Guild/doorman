@@ -16,21 +16,19 @@ import (
 	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
 	"github.com/google/uuid"
-	admin "google.golang.org/api/admin/directory/v1"
 )
 
 // state is a scenario expanded into the fakes' world, plus the member rows to
 // preload. It is plain data: World copies it into the live fakes.
 type state struct {
-	orders      []domain.Order
-	wixMembers  map[string]wix.Member
-	googleUsers []*admin.User
-	doorUsers   []unifi.User
-	groups      []fakes.Group
-	policies    map[string]string
-	members     []domain.Member
-	waivers     []waiverforever.Waiver
-	doorPINs    map[string]string // user id -> PIN, for PersonUnifi.PIN
+	orders     []domain.Order
+	wixMembers map[string]wix.Member
+	doorUsers  []unifi.User
+	groups     []fakes.Group
+	policies   map[string]string
+	members    []domain.Member
+	waivers    []waiverforever.Waiver
+	doorPINs   map[string]string // user id -> PIN, for PersonUnifi.PIN
 }
 
 // expand turns a scenario into state, resolving relative dates against now
@@ -113,13 +111,6 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 		}
 		st.orders = append(st.orders, ord)
 	}
-	for _, g := range sc.Google.Users {
-		id := g.ID
-		if id == "" {
-			id = "gid-" + g.Email
-		}
-		st.googleUsers = append(st.googleUsers, googleUser(id, g.Email, g.First, g.Last, g.RecoveryEmail, g.Suspended))
-	}
 	for _, u := range sc.Unifi.Users {
 		du, err := doorUser(u.ID, u.First, u.Last, u.Email, u.Status, u.Access, u.Policies)
 		if err != nil {
@@ -166,7 +157,7 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 		}
 
 		var (
-			wixID, plan, googleEmail, googleID, unifiID string
+			wixID, plan, unifiID string
 		)
 		if w := p.Wix; w != nil {
 			wixID = "wix-" + key
@@ -189,14 +180,6 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 					PlanName: plan, BuyerMemberID: wixID, EndDate: endDate(w.EndsInDays, status),
 				})
 			}
-		}
-		if g := p.Google; g != nil {
-			googleEmail = g.Email
-			if googleEmail == "" {
-				googleEmail = defaultGoogleEmail(p.First, p.Last, set.WorkspaceDomain)
-			}
-			googleID = "gid-" + key
-			st.googleUsers = append(st.googleUsers, googleUser(googleID, googleEmail, p.First, p.Last, email, g.Suspended))
 		}
 		if u := p.Unifi; u != nil {
 			unifiID = "uid-" + key
@@ -266,14 +249,10 @@ func expand(sc *Scenario, set Settings, now time.Time) (*state, error) {
 			m := domain.Member{
 				ID: uuid.NewString(), WixMemberID: wixID, FirstName: p.First, LastName: p.Last,
 				PersonalEmail: email, PlanName: plan, ManagedBy: managed, Status: status,
-				WelcomeSent: !mb.WelcomePending,
 			}
 			unlinked := map[string]bool{}
 			for _, u := range mb.Unlinked {
 				unlinked[strings.ToLower(u)] = true
-			}
-			if googleEmail != "" && !unlinked["google"] {
-				m.GoogleEmail, m.GoogleUserID = googleEmail, googleID
 			}
 			if unifiID != "" && !unlinked["unifi"] {
 				m.UnifiUserID = unifiID
@@ -368,17 +347,10 @@ func memberFromRow(r MemberRow) domain.Member {
 		status = domain.StatusMemberActive
 	}
 	return domain.Member{
-		ID: id, WixMemberID: r.WixMemberID, GoogleEmail: r.GoogleEmail, GoogleUserID: r.GoogleUserID,
+		ID: id, WixMemberID: r.WixMemberID,
 		UnifiUserID: r.UnifiUserID, FirstName: r.First, LastName: r.Last, PersonalEmail: r.PersonalEmail,
-		PlanName: r.PlanName, ManagedBy: r.ManagedBy, SponsorID: r.SponsorID, GoogleFromRole: r.GoogleFromRole,
-		Status: status, WelcomeSent: !r.WelcomePending,
-	}
-}
-
-func googleUser(id, email, first, last, recovery string, suspended bool) *admin.User {
-	return &admin.User{
-		Id: id, PrimaryEmail: email, RecoveryEmail: recovery, Suspended: suspended,
-		Name: &admin.UserName{GivenName: first, FamilyName: last, FullName: strings.TrimSpace(first + " " + last)},
+		PlanName: r.PlanName, ManagedBy: r.ManagedBy, SponsorID: r.SponsorID,
+		Status: status,
 	}
 }
 
@@ -412,15 +384,6 @@ func doorUser(id, first, last, email, status, access string, policies []string) 
 
 func validOrderStatus(s string) bool {
 	return domain.OrderStatus(s).Known()
-}
-
-// defaultGoogleEmail is the "flast@domain" shape doorman itself generates.
-func defaultGoogleEmail(first, last, domainName string) string {
-	f := slug(first)
-	if f != "" {
-		f = f[:1]
-	}
-	return strings.ReplaceAll(f+slug(last), "-", "") + "@" + domainName
 }
 
 // slug lowercases s and keeps letters and digits, joining runs of anything

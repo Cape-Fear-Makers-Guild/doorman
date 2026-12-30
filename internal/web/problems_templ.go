@@ -332,7 +332,7 @@ func (s *Server) ProblemsPage(v problemsView) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, " <h2>Unmatched / orphan entries</h2><p class=\"muted\">Entries found on Wix, Google, or UniFi with no correlating Doorman member row. Several of these are often one person with accounts made outside doorman — <a class=\"rowlink\" href=\"/links\">review proposed links →</a></p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, " <h2>Unmatched / orphan entries</h2><p class=\"muted\">Entries found on Wix or UniFi with no correlating Doorman member row. Several of these are often one person with accounts made outside doorman — <a class=\"rowlink\" href=\"/links\">review proposed links →</a></p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

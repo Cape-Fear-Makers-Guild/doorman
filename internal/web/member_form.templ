@@ -4,9 +4,8 @@
 package web
 
 // MemberFormPage is the shared create/edit form for a manual member. Create
-// (fv.Editing == false) additionally offers the Google/UniFi provisioning
-// toggles ProvisionManual takes; edit only touches name/personal email, since
-// renaming the underlying Google account is out of scope (see
+// (fv.Editing == false) additionally offers the UniFi provisioning toggle
+// ProvisionManual takes; edit only touches name/personal email (see
 // reconcile.UpdateManual).
 templ (s *Server) MemberFormPage(fv memberFormView) {
 	@s.layout("doorman — "+memberFormHeading(fv), "members") {
@@ -28,12 +27,6 @@ templ (s *Server) MemberFormPage(fv memberFormView) {
 				<input type="email" id="personal_email" name="personal_email" value={ fv.PersonalEmail }/>
 			</div>
 			if !fv.Editing {
-				<div class="form-row form-checkbox">
-					<label>
-						<input type="checkbox" name="with_google" checked?={ fv.WithGoogle }/>
-						Create a Google Workspace account
-					</label>
-				</div>
 				<div class="form-row form-checkbox">
 					<label>
 						<input type="checkbox" name="with_unifi" checked?={ fv.WithUnifi }/>

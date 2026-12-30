@@ -13,12 +13,10 @@ import (
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/waiverforever"
 	"github.com/cfmakers/doorman/internal/wix"
-	"google.golang.org/api/googleapi"
 )
 
 // retryAttempts and base/cap bound the backoff for transient external failures
-// (Google post-create propagation, 5xx, network). Kept small and hand-rolled to
-// avoid a dependency.
+// (5xx, 429, network). Kept small and hand-rolled to avoid a dependency.
 const (
 	retryAttempts = 5
 	retryBase     = 500 * time.Millisecond
@@ -82,8 +80,7 @@ func retryErr(ctx context.Context, log *slog.Logger, op string, fn func() error)
 }
 
 // httpStatus extracts the HTTP status from a client APIError (wix, unifi,
-// waiverforever) or a
-// googleapi.Error. ok is false for transport/network errors that carry no status.
+// waiverforever). ok is false for transport/network errors that carry no status.
 func httpStatus(err error) (status int, ok bool) {
 	var we *wix.APIError
 	if errors.As(err, &we) {
@@ -96,10 +93,6 @@ func httpStatus(err error) (status int, ok bool) {
 	var wfe *waiverforever.APIError
 	if errors.As(err, &wfe) {
 		return wfe.Status, true
-	}
-	var ge *googleapi.Error
-	if errors.As(err, &ge) {
-		return ge.Code, true
 	}
 	return 0, false
 }

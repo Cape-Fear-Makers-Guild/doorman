@@ -35,7 +35,7 @@ func TestSQLite_UpsertAndGet(t *testing.T) {
 	s := newTestStore(t)
 
 	m := &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1",
+		WixMemberID: "wix-1",
 		FirstName: "Jane", LastName: "Smith", PersonalEmail: "jane@personal.com",
 		PlanName: "Maker", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
@@ -50,13 +50,13 @@ func TestSQLite_UpsertAndGet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.GoogleEmail != "jsmith@cfmakers.com" || got.PlanName != "Maker" {
+	if got.PersonalEmail != "jane@personal.com" || got.PlanName != "Maker" {
 		t.Errorf("round-trip mismatch: %+v", got)
 	}
 
-	byEmail, err := s.GetByEmail(ctx, "jsmith@cfmakers.com")
-	if err != nil || byEmail.ID != m.ID {
-		t.Errorf("GetByEmail mismatch: %+v err=%v", byEmail, err)
+	byID, err := s.GetByID(ctx, m.ID)
+	if err != nil || byID.WixMemberID != "wix-1" {
+		t.Errorf("GetByID mismatch: %+v err=%v", byID, err)
 	}
 
 	// update path: set unifi id via Upsert with same ID
@@ -74,7 +74,7 @@ func TestSQLite_Delete(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 
-	m := &domain.Member{GoogleEmail: "manual@cfmakers.com", FirstName: "Jane", LastName: "Doe",
+	m := &domain.Member{FirstName: "Jane", LastName: "Doe",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
 	if err := s.Upsert(ctx, m); err != nil {
 		t.Fatal(err)
@@ -105,70 +105,19 @@ func TestSQLite_ListManagedActiveExcludesManualAndSuspended(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 
-	s.Upsert(ctx, &domain.Member{WixMemberID: "w1", GoogleEmail: "a@x", FirstName: "A", LastName: "A",
+	s.Upsert(ctx, &domain.Member{WixMemberID: "w1", PersonalEmail: "a@x", FirstName: "A", LastName: "A",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive})
-	s.Upsert(ctx, &domain.Member{WixMemberID: "w2", GoogleEmail: "b@x", FirstName: "B", LastName: "B",
+	s.Upsert(ctx, &domain.Member{WixMemberID: "w2", PersonalEmail: "b@x", FirstName: "B", LastName: "B",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended})
-	s.Upsert(ctx, &domain.Member{GoogleEmail: "c@x", FirstName: "C", LastName: "C",
+	s.Upsert(ctx, &domain.Member{PersonalEmail: "c@x", FirstName: "C", LastName: "C",
 		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive})
 
 	active, err := s.ListManagedActive(ctx, domain.ManagedByWix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 1 || active[0].GoogleEmail != "a@x" {
+	if len(active) != 1 || active[0].WixMemberID != "w1" {
 		t.Errorf("ListManagedActive(wix) = %+v, want only the active wix member", active)
-	}
-}
-
-func TestSQLite_WelcomePendingAndMark(t *testing.T) {
-	ctx := context.Background()
-	s := newTestStore(t)
-
-	m := &domain.Member{WixMemberID: "w1", GoogleEmail: "a@x", GoogleUserID: "gid-1",
-		FirstName: "A", LastName: "A", PersonalEmail: "a@personal",
-		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: false}
-	s.Upsert(ctx, m)
-
-	pending, _ := s.ListWelcomePending(ctx)
-	if len(pending) != 1 {
-		t.Fatalf("pending = %d, want 1", len(pending))
-	}
-	if err := s.MarkWelcomeSent(ctx, m.ID); err != nil {
-		t.Fatal(err)
-	}
-	pending, _ = s.ListWelcomePending(ctx)
-	if len(pending) != 0 {
-		t.Errorf("pending after mark = %d, want 0", len(pending))
-	}
-}
-
-// A manual member provisioned with --no-google (no google_user_id) or with no
-// personal email on file can never complete a welcome retry, so it must not be
-// returned as pending — otherwise reconcile retries it forever (issue #24).
-func TestSQLite_WelcomePendingExcludesUnwelcomeable(t *testing.T) {
-	ctx := context.Background()
-	s := newTestStore(t)
-
-	// no google account: SetPassword would 404 forever
-	s.Upsert(ctx, &domain.Member{GoogleEmail: "nog@x", FirstName: "N", LastName: "G",
-		PersonalEmail: "ng@personal", ManagedBy: domain.ManagedByManual,
-		Status: domain.StatusMemberActive})
-	// no personal email: SendWelcome would error forever
-	s.Upsert(ctx, &domain.Member{GoogleEmail: "nop@x", GoogleUserID: "gid-2",
-		FirstName: "N", LastName: "P", ManagedBy: domain.ManagedByManual,
-		Status: domain.StatusMemberActive})
-	// fully provisioned: the one row that should be pending
-	s.Upsert(ctx, &domain.Member{GoogleEmail: "ok@x", GoogleUserID: "gid-3",
-		FirstName: "O", LastName: "K", PersonalEmail: "ok@personal",
-		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive})
-
-	pending, err := s.ListWelcomePending(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0].GoogleEmail != "ok@x" {
-		t.Errorf("pending = %+v, want only the fully-provisioned member", pending)
 	}
 }
 
@@ -242,7 +191,7 @@ func TestSQLite_MigrationRelaxesLegacyGoogleEmailUniqueness(t *testing.T) {
 	// Before the fix, this second empty-google_email member would fail with
 	// "UNIQUE constraint failed: members.google_email".
 	second := &domain.Member{
-		WixMemberID: "wix-dmitri", GoogleEmail: "", UnifiUserID: "u-dmitri",
+		WixMemberID: "wix-dmitri", UnifiUserID: "u-dmitri",
 		FirstName: "Dmitri", LastName: "Volkov",
 		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 	}
@@ -546,7 +495,7 @@ func TestSQLite_MemberStatusRoundTrip(t *testing.T) {
 	end := now.Add(30 * 24 * time.Hour)
 	want := domain.MemberStatus{
 		MemberID: m.ID, WixOrderStatus: "ACTIVE", WixSubscriptionID: "sub-123", WixPlanName: "Maker",
-		WixEndDate: &end, WixEntitled: true, GoogleExists: true, UnifiExists: true,
+		WixEndDate: &end, WixEntitled: true, UnifiExists: true,
 		UnifiStatus: "ACTIVE", UnifiRole: "Wired Wizards Mentor", UnifiHasPIN: true, Problems: []string{"wix_ending_soon"}, SnapshotAt: now,
 	}
 	if err := s.SaveSnapshot(ctx, []domain.MemberStatus{want}, nil); err != nil {
@@ -613,7 +562,7 @@ func TestSQLite_RecordAndListAuditEntries(t *testing.T) {
 func TestSQLite_BackupTo(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
-	m := &domain.Member{GoogleEmail: "a@cfmakers.com", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
+	m := &domain.Member{PersonalEmail: "a@example.com", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive}
 	if err := s.Upsert(ctx, m); err != nil {
 		t.Fatal(err)
 	}
@@ -837,7 +786,7 @@ func TestClearStaleUnifiID(t *testing.T) {
 	for name, s := range map[string]Store{"sqlite": newTestStore(t), "memory": NewMemory()} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			m := &domain.Member{WixMemberID: "wix-1", GoogleEmail: "j@cfmakers.com", UnifiUserID: "uid-old",
+			m := &domain.Member{WixMemberID: "wix-1", PersonalEmail: "j@example.com", UnifiUserID: "uid-old",
 				FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive}
 			if err := s.Upsert(ctx, m); err != nil {
 				t.Fatal(err)
@@ -1048,5 +997,112 @@ func TestListAuditEntriesForTargets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSQLite_Migration023DropGoogle verifies upgrading a pre-023 database with
+// Google columns, unmatched/dismissed Google entries, historical audit/plan
+// rows, and foreign-keyed child rows (member_status, waiver_links,
+// waiver_exemptions, waiver_pin_rejections).
+func TestSQLite_Migration023DropGoogle(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pre023.db")
+
+	entries, err := fs.ReadDir(migrationFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pre023 []string
+	for _, e := range entries {
+		if !e.IsDir() && e.Name() < "023_" {
+			pre023 = append(pre023, e.Name())
+		}
+	}
+	s, err := openUnmigrated(t, path, migrationSubset(t, pre023...))
+	if err != nil {
+		t.Fatalf("migrate pre-023: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO members (id, wix_member_id, google_email, google_user_id, unifi_user_id,
+			first_name, last_name, personal_email, plan_name, managed_by, sponsor_id, google_from_role,
+			status, welcome_sent, created_at, updated_at)
+		VALUES ('m-1', 'wix-1', 'ada@cfmakers.com', 'g-1', 'u-1',
+			'Ada', 'Lovelace', 'ada@example.org', 'Maker', 'wix', '', 1,
+			'active', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+		INSERT INTO member_status (member_id, wix_order_status, google_exists, google_suspended, unifi_exists, snapshot_at)
+		VALUES ('m-1', 'ACTIVE', 1, 0, 1, '2026-01-01T00:00:00Z');
+		INSERT INTO unmatched_entries (source, problem, label, email, detail, external_id, first_name, last_name, snapshot_at)
+		VALUES
+			('google', 'orphan_account', 'Old Google', 'old@cfmakers.com', '', 'g-old', 'Old', 'Google', '2026-01-01T00:00:00Z'),
+			('unifi', 'orphan_active_door', 'Door User', 'door@example.org', '', 'u-old', 'Door', 'User', '2026-01-01T00:00:00Z');
+		INSERT INTO dismissed_entries (source, external_id, problem, dismissed_at)
+		VALUES
+			('google', 'g-old', 'orphan_account', '2026-01-01T00:00:00Z'),
+			('wix', 'wix-old', 'wix_canceled_unlinked', '2026-01-01T00:00:00Z');
+		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated, suspended, welcome_sent, errors, dry_run)
+		VALUES ('2026-01-01T00:00:00Z', 100, 10, 1, 0, 0, 1, 0, 0);
+		INSERT INTO planned_actions (reconcile_run_id, type, member_id, label, email, reason)
+		VALUES (1, 'resend_welcome', 'm-1', 'Ada Lovelace', 'ada@cfmakers.com', 'historical');
+		INSERT INTO audit_log (at, actor, action, target_id, detail)
+		VALUES ('2026-01-01T00:00:00Z', 'admin', 'member.resend_welcome', 'm-1', 'historical');
+		INSERT INTO waiver_links (member_id, waiver_id, minor_name, linked_by, linked_at)
+		VALUES ('m-1', 'w-1', '', 'admin', '2026-01-01T00:00:00Z');
+		INSERT INTO waiver_exemptions (member_id, reason, exempted_by, exempted_at)
+		VALUES ('m-1', 'staff', 'admin', '2026-01-01T00:00:00Z');
+		INSERT INTO waiver_pin_rejections (member_id, waiver_id, rejected_at, detail)
+		VALUES ('m-1', 'w-1', '2026-01-01T00:00:00Z', 'duplicate');
+	`); err != nil {
+		t.Fatalf("seed pre-023: %v", err)
+	}
+	s.Close()
+
+	s, err = OpenSQLite(path)
+	if err != nil {
+		t.Fatalf("OpenSQLite (runs 023): %v", err)
+	}
+	defer s.Close()
+
+	m, err := s.GetByID(ctx, "m-1")
+	if err != nil {
+		t.Fatalf("member lost: %v", err)
+	}
+	if m.FirstName != "Ada" || m.UnifiUserID != "u-1" || m.PersonalEmail != "ada@example.org" {
+		t.Errorf("member corrupted: %+v", m)
+	}
+	statuses, err := s.ListMemberStatus(ctx)
+	if err != nil || !statuses["m-1"].UnifiExists || statuses["m-1"].WixOrderStatus != "ACTIVE" {
+		t.Errorf("member_status = %+v, err=%v", statuses, err)
+	}
+	unmatched, err := s.ListUnmatched(ctx)
+	if err != nil || len(unmatched) != 1 || unmatched[0].Source != "unifi" {
+		t.Errorf("unmatched = %+v, err=%v; want only unifi entry", unmatched, err)
+	}
+	var dismissedGoogle, dismissedWix int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dismissed_entries WHERE source = 'google'`).Scan(&dismissedGoogle); err != nil || dismissedGoogle != 0 {
+		t.Errorf("dismissed google = %d (err=%v), want 0", dismissedGoogle, err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM dismissed_entries WHERE source = 'wix'`).Scan(&dismissedWix); err != nil || dismissedWix != 1 {
+		t.Errorf("dismissed wix = %d (err=%v), want 1", dismissedWix, err)
+	}
+	runs, err := s.ListReconcileRuns(ctx, 10)
+	if err != nil || len(runs) != 1 || runs[0].Entitled != 10 {
+		t.Errorf("runs = %+v, err=%v", runs, err)
+	}
+	actions, err := s.ListPlanActions(ctx, runs[0].ID)
+	if err != nil || len(actions) != 1 || actions[0].Type != "resend_welcome" {
+		t.Errorf("historical planned_actions = %+v, err=%v", actions, err)
+	}
+	audits, err := s.ListAuditEntries(ctx, 10)
+	if err != nil || len(audits) != 1 || audits[0].Action != "member.resend_welcome" {
+		t.Errorf("historical audit_log = %+v, err=%v", audits, err)
+	}
+	if links, err := s.ListWaiverLinks(ctx); err != nil || len(links) != 1 {
+		t.Errorf("waiver_links = %+v, err=%v", links, err)
+	}
+	if ex, err := s.ListWaiverExemptions(ctx); err != nil || len(ex) != 1 {
+		t.Errorf("waiver_exemptions = %+v, err=%v", ex, err)
+	}
+	if rej, err := s.ListWaiverPINRejections(ctx); err != nil || len(rej) != 1 {
+		t.Errorf("waiver_pin_rejections = %+v, err=%v", rej, err)
 	}
 }

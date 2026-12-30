@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Cape Fear Makers Guild
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command doorman reconciles Wix membership into Google Workspace and UniFi Access.
+// Command doorman reconciles Wix membership into UniFi Access.
 package main
 
 import (

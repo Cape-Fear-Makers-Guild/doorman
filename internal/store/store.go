@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package store is the cross-system correlation table: one row per person, joining
-// Wix membership to the provisioned Google and UniFi identities. The Store
+// Wix membership to the provisioned UniFi identity. The Store
 // interface keeps the reconcile engine testable against an in-memory fake.
 package store
 
@@ -21,8 +21,6 @@ var ErrNotFound = errors.New("member not found")
 type Store interface {
 	// GetByWixID returns the member with the given Wix member id, or ErrNotFound.
 	GetByWixID(ctx context.Context, wixID string) (*domain.Member, error)
-	// GetByEmail returns the member with the given Google email, or ErrNotFound.
-	GetByEmail(ctx context.Context, email string) (*domain.Member, error)
 	// GetByID returns the member with the given internal id, or ErrNotFound. Used
 	// to resolve a family dependent's SponsorID to the sponsor's own row.
 	GetByID(ctx context.Context, id string) (*domain.Member, error)
@@ -51,18 +49,13 @@ type Store interface {
 	// (a row with no id can't have a stale one). Returns ErrNotFound if no
 	// row has that id.
 	ClearStaleUnifiID(ctx context.Context, id string) error
-	// MarkWelcomeSent flags the welcome email as delivered.
-	MarkWelcomeSent(ctx context.Context, id string) error
-	// ListWelcomePending returns active rows whose welcome email has not been sent,
-	// driving the automatic re-send.
-	ListWelcomePending(ctx context.Context) ([]*domain.Member, error)
 	// ListAll returns every member row, for the dashboard's member list.
 	ListAll(ctx context.Context) ([]*domain.Member, error)
 
 	// SaveSnapshot atomically replaces the cached cross-system status used by the
 	// web dashboard: one MemberStatus per member plus the current unmatched
-	// (orphan) entries. Called once per reconcile pass; never touches Wix,
-	// Google, or UniFi itself.
+	// (orphan) entries. Called once per reconcile pass; never touches Wix
+	// or UniFi itself.
 	SaveSnapshot(ctx context.Context, statuses []domain.MemberStatus, unmatched []domain.UnmatchedEntry) error
 	// ListMemberStatus returns the latest cached status for every member, keyed
 	// by member id. Members with no snapshot yet (e.g. just provisioned, before

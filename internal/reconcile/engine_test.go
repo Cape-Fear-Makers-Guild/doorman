@@ -17,8 +17,6 @@ import (
 	"github.com/cfmakers/doorman/internal/store"
 	"github.com/cfmakers/doorman/internal/unifi"
 	"github.com/cfmakers/doorman/internal/wix"
-	admin "google.golang.org/api/admin/directory/v1"
-	"google.golang.org/api/googleapi"
 )
 
 // --- fakes ---
@@ -28,13 +26,9 @@ import (
 
 type (
 	fakeWix   = fakes.Wix
-	fakeDir   = fakes.Directory
-	fakeMail  = fakes.Mailer
 	fakeDoor  = fakes.Door
 	fakeGroup = fakes.Group
 )
-
-func newFakeDir() *fakeDir { return fakes.NewDirectory() }
 
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -46,14 +40,14 @@ func discardLogger() *slog.Logger {
 func seedBystander(st store.Store) {
 	_ = st.Upsert(context.Background(), &domain.Member{
 		FirstName: "Bystander", LastName: "Row", PersonalEmail: "bystander@example.invalid",
-		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended, WelcomeSent: true,
+		ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended,
 	})
 }
 
-func newTestEngine(w WixClient, d Directory, m Mailer, door DoorAccess, st store.Store) *Engine {
+func newTestEngine(w WixClient, door DoorAccess, st store.Store) *Engine {
 	seedBystander(st)
-	return New(w, d, m, door, st, discardLogger(), Options{
-		WorkspaceDomain:    "cfmakers.com",
+	return New(w, door, st, discardLogger(), Options{
+		OrgEmailDomain:     "cfmakers.com",
 		BaseAccessPolicyID: "policy-base",
 		Now:                func() time.Time { return time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC) },
 	})
@@ -69,8 +63,8 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(w, dir, mail, door, st)
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -84,28 +78,23 @@ func TestReconcile_ProvisionsNewEntitledMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("member not persisted: %v", err)
 	}
-	if row.GoogleEmail != "jsmith@cfmakers.com" {
-		t.Errorf("google email = %q", row.GoogleEmail)
+	if row.PersonalEmail != "jane@personal.com" {
+		t.Errorf("personal email = %q", row.PersonalEmail)
 	}
 	if row.UnifiUserID == "" {
 		t.Errorf("unifi id not set")
 	}
-	if !row.WelcomeSent {
-		t.Errorf("welcome should be marked sent")
-	}
-	if len(dir.Created) != 1 || len(door.Created) != 1 || len(mail.Sent) != 1 {
-		t.Errorf("expected 1 of each side effect: dir=%d door=%d mail=%d",
-			len(dir.Created), len(door.Created), len(mail.Sent))
+	if len(door.Created) != 1 {
+		t.Errorf("expected 1 door create, got %d", len(door.Created))
 	}
 	if len(door.Policies) != 1 || door.Policies[0] != "policy-base" {
 		t.Errorf("base policy not assigned: %v", door.Policies)
 	}
 }
 
-// The UniFi door user must carry the member's personal email, not their Google
-// workspace address — that's what Wix carries, and what the audit/dashboard
-// cross-reference matches on (an org-domain UniFi email is treated as stale).
-func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
+// The UniFi door user must carry the member's personal email — that's what Wix
+// carries, and what the audit/dashboard cross-reference matches on.
+func TestReconcile_UnifiUserGetsPersonalEmail(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
 		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
@@ -113,8 +102,8 @@ func TestReconcile_UnifiUserGetsPersonalEmailNotGoogleEmail(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(w, dir, mail, door, st)
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -132,8 +121,8 @@ func TestReconcile_Idempotent(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(w, dir, mail, door, st)
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -142,29 +131,24 @@ func TestReconcile_Idempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Second pass must not create anything new.
-	if len(dir.Created) != 1 {
-		t.Errorf("directory creates = %d, want 1 (idempotent)", len(dir.Created))
-	}
 	if len(door.Created) != 1 {
 		t.Errorf("door creates = %d, want 1 (idempotent)", len(door.Created))
-	}
-	if len(mail.Sent) != 1 {
-		t.Errorf("welcome emails = %d, want 1 (idempotent)", len(mail.Sent))
 	}
 }
 
 func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	door, st := &fakeDoor{}, store.NewMemory()
 
 	// pre-existing active Wix member, now absent from entitled set
-	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+	gone := &domain.Member{
+		WixMemberID: "wix-gone", PersonalEmail: "gone@personal.com", UnifiUserID: "uid-gone",
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
-	})
+		Status: domain.StatusMemberActive,
+	}
+	st.Upsert(ctx, gone)
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -173,56 +157,25 @@ func TestReconcile_DeprovisionsNoLongerEntitled(t *testing.T) {
 	if sum.Suspended != 1 {
 		t.Errorf("suspended = %d, want 1", sum.Suspended)
 	}
-	if len(dir.Suspended) != 1 || len(door.Deactivated) != 1 {
-		t.Errorf("expected google suspend + unifi deactivate")
+	if len(door.Deactivated) != 1 {
+		t.Errorf("expected unifi deactivate")
 	}
-	row, _ := st.GetByEmail(ctx, "gone@cfmakers.com")
+	row, _ := st.GetByID(ctx, gone.ID)
 	if row.Status != domain.StatusMemberSuspended {
 		t.Errorf("status = %q, want suspended", row.Status)
 	}
 }
 
-// A dependent/linked member with no Google account (GoogleEmail == "" is a
-// supported state — see domain.Member.GoogleEmail) must not have the Google
-// Directory API called on deprovision: an empty email key renders as
-// "/admin/directory/v1/users/" and 404s against the real API.
-func TestReconcile_DeprovisionSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
+func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	door, st := &fakeDoor{}, store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-gone", UnifiUserID: "uid-gone",
-		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
-	})
-	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-unrelated"}}} // nobody entitled
-	eng := newTestEngine(w, dir, mail, door, st)
-
-	sum, err := eng.ReconcileOnce(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum.Suspended != 1 {
-		t.Errorf("suspended = %d, want 1", sum.Suspended)
-	}
-	if len(dir.Suspended) != 0 {
-		t.Errorf("google suspend calls = %v, want none for a Google-less member", dir.Suspended)
-	}
-	if len(door.Deactivated) != 1 {
-		t.Errorf("expected unifi deactivate")
-	}
-}
-
-// Same guard on the reactivate path.
-func TestReconcile_ReactivateSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
-	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", UnifiUserID: "uid-1",
+		WixMemberID: "wix-1", PersonalEmail: "jane@personal.com", UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberSuspended, WelcomeSent: true,
+		Status: domain.StatusMemberSuspended,
 	})
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -230,35 +183,9 @@ func TestReconcile_ReactivateSkipsGoogleWhenNoGoogleAccount(t *testing.T) {
 	}
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
-	}
-	if len(dir.Reactivated) != 0 {
-		t.Errorf("google reactivate calls = %v, want none for a Google-less member", dir.Reactivated)
 	}
 	if len(door.Reactivated) != 1 {
 		t.Errorf("expected unifi reactivation")
-	}
-}
-
-func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
-	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
-		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberSuspended, WelcomeSent: true,
-	})
-	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(w, dir, mail, door, st)
-
-	sum, err := eng.ReconcileOnce(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum.Reactivated != 1 {
-		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
-	}
-	if len(dir.Reactivated) != 1 || len(door.Reactivated) != 1 {
-		t.Errorf("expected google + unifi reactivation")
 	}
 }
 
@@ -268,17 +195,17 @@ func TestReconcile_ReactivatesSuspendedEntitled(t *testing.T) {
 // that replaced LinkAccounts' old eager reactivation.
 func TestReconcile_FixesUnifiDriftForEntitledActiveMember(t *testing.T) {
 	ctx := context.Background()
-	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	st := store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		WixMemberID: "wix-1", PersonalEmail: "jane@personal.com", UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	})
 	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
 	}}
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -286,9 +213,6 @@ func TestReconcile_FixesUnifiDriftForEntitledActiveMember(t *testing.T) {
 	}
 	if len(door.Reactivated) != 1 || door.Reactivated[0] != "uid-1" {
 		t.Errorf("unifi reactivations = %v, want one uid-1", door.Reactivated)
-	}
-	if len(dir.Reactivated) != 0 {
-		t.Errorf("drift correction must not touch Google, got %v", dir.Reactivated)
 	}
 	if sum.Reactivated != 1 {
 		t.Errorf("reactivated = %d, want 1", sum.Reactivated)
@@ -304,17 +228,17 @@ func TestReconcile_FixesUnifiDriftForEntitledActiveMember(t *testing.T) {
 // that member is handled by deprovision, not drift correction.
 func TestReconcile_DoesNotReactivateUnentitledActiveMember(t *testing.T) {
 	ctx := context.Background()
-	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	st := store.NewMemory()
 	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		WixMemberID: "wix-1", PersonalEmail: "jane@personal.com", UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	})
 	door := &fakeDoor{Users: []unifi.User{
 		{ID: "uid-1", FirstName: "Jane", LastName: "Smith", Email: "jane@personal.com", Status: "DEACTIVATED"},
 	}}
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusEnded, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -328,14 +252,15 @@ func TestReconcile_DoesNotReactivateUnentitledActiveMember(t *testing.T) {
 // deprovisioned (PLAN §11).
 func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {
 	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	st.Upsert(ctx, &domain.Member{
-		GoogleEmail: "dana@cfmakers.com", UnifiUserID: "uid-doug",
+	door, st := &fakeDoor{}, store.NewMemory()
+	manual := &domain.Member{
+		PersonalEmail: "doug@personal.com", UnifiUserID: "uid-doug",
 		FirstName: "Doug", LastName: "Maker", ManagedBy: domain.ManagedByManual,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
-	})
+		Status: domain.StatusMemberActive,
+	}
+	st.Upsert(ctx, manual)
 	w := &fakeWix{Orders: nil} // empty entitled set
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -344,79 +269,18 @@ func TestReconcile_ManualMemberNeverDeprovisioned(t *testing.T) {
 	if sum.Suspended != 0 {
 		t.Errorf("suspended = %d, want 0 (manual member must survive)", sum.Suspended)
 	}
-	if len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
-		t.Errorf("manual member must not be touched: suspended=%v deactivated=%v",
-			dir.Suspended, door.Deactivated)
+	if len(door.Deactivated) != 0 {
+		t.Errorf("manual member must not be touched: deactivated=%v", door.Deactivated)
 	}
-	row, _ := st.GetByEmail(ctx, "dana@cfmakers.com")
+	row, _ := st.GetByID(ctx, manual.ID)
 	if row.Status != domain.StatusMemberActive {
 		t.Errorf("manual member status = %q, want active", row.Status)
 	}
 }
 
-func TestReconcile_RetriesPendingWelcome(t *testing.T) {
-	ctx := context.Background()
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", GoogleUserID: "gid-1", UnifiUserID: "uid-1",
-		FirstName: "Jane", LastName: "Smith", PersonalEmail: "jane@personal.com",
-		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: false,
-	})
-	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-1"}}}
-	eng := newTestEngine(w, dir, mail, door, st)
-
-	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
-		t.Fatal(err)
-	}
-	// pending welcome should be reset + re-sent
-	if len(dir.PwReset) != 1 {
-		t.Errorf("password resets = %d, want 1", len(dir.PwReset))
-	}
-	if len(mail.Sent) != 1 {
-		t.Errorf("welcome emails = %d, want 1", len(mail.Sent))
-	}
-	row, _ := st.GetByEmail(ctx, "jsmith@cfmakers.com")
-	if !row.WelcomeSent {
-		t.Errorf("welcome should now be marked sent")
-	}
-}
-
-// A Google create that conflicts (a prior, lost-response create already succeeded)
-// must adopt the existing account, not fail — otherwise no row is stored and the
-// next pass provisions jsmith2, orphaning the first account (issue #25).
-func TestReconcile_AdoptsGoogleAccountOnCreateConflict(t *testing.T) {
-	ctx := context.Background()
-	w := &fakeWix{
-		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
-		Members: map[string]wix.Member{
-			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
-		},
-	}
-	dir := newFakeDir()
-	dir.CreateErr = &googleapi.Error{Code: 409, Message: "Entity already exists."}
-	dir.UsersAfterConflict = []*admin.User{{Id: "gid-existing", PrimaryEmail: "jsmith@cfmakers.com"}}
-	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(w, dir, mail, door, st)
-
-	sum, err := eng.ReconcileOnce(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sum.Provisioned != 1 {
-		t.Errorf("provisioned = %d, want 1 (conflict must be adopted, not failed)", sum.Provisioned)
-	}
-	row, err := st.GetByWixID(ctx, "wix-1")
-	if err != nil {
-		t.Fatalf("member not persisted after adoption: %v", err)
-	}
-	if row.GoogleUserID != "gid-existing" {
-		t.Errorf("google user id = %q, want adopted gid-existing", row.GoogleUserID)
-	}
-}
-
-// Same hazard on the UniFi side: a create conflict adopts the existing door user
-// found by personal email rather than failing, adding the base policy alongside
-// the user's own instead of replacing them.
+// A UniFi create conflict adopts the existing door user found by personal
+// email rather than failing, adding the base policy alongside the user's own
+// instead of replacing them.
 func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 	ctx := context.Background()
 	w := &fakeWix{
@@ -425,13 +289,13 @@ func TestReconcile_AdoptsUnifiAccountOnCreateConflict(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, mail, st := newFakeDir(), &fakeMail{}, store.NewMemory()
+	st := store.NewMemory()
 	door := &fakeDoor{
 		CreateErr: &unifi.APIError{Op: "CreateUser", Status: 409, Code: "CODE_USER_ALREADY_EXISTS"},
 		UsersAfterConflict: []unifi.User{{ID: "uid-existing", Email: "jane@personal.com", Status: unifi.StatusActive,
 			AccessPolicyIDs: []string{"policy-shop"}}},
 	}
-	eng := newTestEngine(w, dir, mail, door, st)
+	eng := newTestEngine(w, door, st)
 
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
@@ -462,14 +326,15 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, mail, door, st := newFakeDir(), &fakeMail{}, &fakeDoor{}, store.NewMemory()
+	door, st := &fakeDoor{}, store.NewMemory()
 	// A Wix-managed active member no longer entitled → should plan a deprovision.
-	st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-gone", GoogleEmail: "gone@cfmakers.com", UnifiUserID: "uid-gone",
+	gone := &domain.Member{
+		WixMemberID: "wix-gone", PersonalEmail: "gone@personal.com", UnifiUserID: "uid-gone",
 		FirstName: "Gone", LastName: "Member", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
-	})
-	eng := newTestEngine(w, dir, mail, door, st)
+		Status: domain.StatusMemberActive,
+	}
+	st.Upsert(ctx, gone)
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, false) // read-only
 	if err != nil {
@@ -477,13 +342,12 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	}
 
 	// Zero mutations on any downstream system.
-	if len(dir.Created) != 0 || len(door.Created) != 0 || len(mail.Sent) != 0 ||
-		len(dir.Suspended) != 0 || len(door.Deactivated) != 0 || len(dir.Reactivated) != 0 {
-		t.Errorf("read-only pass mutated something: created=%v doorCreated=%v mail=%v suspended=%v deactivated=%v",
-			dir.Created, door.Created, mail.Sent, dir.Suspended, door.Deactivated)
+	if len(door.Created) != 0 || len(door.Deactivated) != 0 || len(door.Reactivated) != 0 {
+		t.Errorf("read-only pass mutated something: doorCreated=%v deactivated=%v reactivated=%v",
+			door.Created, door.Deactivated, door.Reactivated)
 	}
 	// The unentitled member must still be active (not suspended in the store).
-	if row, _ := st.GetByEmail(ctx, "gone@cfmakers.com"); row.Status != domain.StatusMemberActive {
+	if row, _ := st.GetByID(ctx, gone.ID); row.Status != domain.StatusMemberActive {
 		t.Errorf("read-only pass changed member status to %q", row.Status)
 	}
 	// Summary reflects what *would* happen.
@@ -503,7 +367,7 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prov, _, susp, _ := countPlan(actions)
+	prov, _, susp := countPlan(actions)
 	if prov != 1 || susp != 1 {
 		t.Errorf("planned actions: provision=%d suspend=%d, want 1 and 1", prov, susp)
 	}
@@ -521,25 +385,31 @@ func TestReconcile_ReadOnlyPlansButDoesNotMutate(t *testing.T) {
 	if _, err := eng.ReconcileOnce(ctx, true); err != nil {
 		t.Fatal(err)
 	}
-	if len(dir.Created) != 1 || len(door.Created) != 1 || len(dir.Suspended) != 1 {
-		t.Errorf("apply pass did not perform the plan: created=%v suspended=%v", dir.Created, dir.Suspended)
+	if len(door.Created) != 1 || len(door.Deactivated) != 1 {
+		t.Errorf("apply pass did not perform the plan: created=%v deactivated=%v", door.Created, door.Deactivated)
 	}
 }
 
-// A permanent (non-transient) 4xx from a create must not be retried into an
-// adoption or a success — it fails the member and counts an error.
-func TestReconcile_PermanentGoogleErrorFailsFast(t *testing.T) {
+// A permanent (non-transient) 4xx from Wix GetMember during provision fails
+// fast — no member row is stored and the error text is preserved on the run.
+func TestReconcile_PermanentProvisionErrorFailsFast(t *testing.T) {
 	ctx := context.Background()
+	failedOnce := false
 	w := &fakeWix{
 		Orders: []domain.Order{{ID: "o1", Status: domain.StatusActive, BuyerMemberID: "wix-1", PlanName: "Maker"}},
 		Members: map[string]wix.Member{
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
+		Hook: func(op string) error {
+			if op == "wix.GetMember" && !failedOnce {
+				failedOnce = true
+				return &wix.APIError{Op: "GetMember", Status: 400, Body: "Invalid Input"}
+			}
+			return nil
+		},
 	}
-	dir := newFakeDir()
-	dir.CreateErr = &googleapi.Error{Code: 400, Message: "Invalid Input"}
-	mail, door, st := &fakeMail{}, &fakeDoor{}, store.NewMemory()
-	eng := newTestEngine(w, dir, mail, door, st)
+	door, st := &fakeDoor{}, store.NewMemory()
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -574,8 +444,8 @@ func seedActiveWix(t *testing.T, st store.Store, n int) {
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("wix-%d", i)
 		if err := st.Upsert(context.Background(), &domain.Member{
-			WixMemberID: id, GoogleEmail: id + "@cfmakers.com", UnifiUserID: "uid-" + id,
-			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive, WelcomeSent: true,
+			WixMemberID: id, PersonalEmail: id + "@personal.com", UnifiUserID: "uid-" + id,
+			ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -586,16 +456,16 @@ func seedActiveWix(t *testing.T, st store.Store, n int) {
 // suspend everyone.
 func TestReconcile_EmptyWixListWithholdsSuspensions(t *testing.T) {
 	ctx := context.Background()
-	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
+	door, st := &fakeDoor{}, store.NewMemory()
 	seedActiveWix(t, st, 3)
-	eng := newTestEngine(&fakeWix{}, dir, &fakeMail{}, door, st)
+	eng := newTestEngine(&fakeWix{}, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 0 || len(dir.Suspended) != 0 || len(door.Deactivated) != 0 {
-		t.Errorf("suspended despite empty Wix list: sum=%d google=%v unifi=%v", sum.Suspended, dir.Suspended, door.Deactivated)
+	if sum.Suspended != 0 || len(door.Deactivated) != 0 {
+		t.Errorf("suspended despite empty Wix list: sum=%d unifi=%v", sum.Suspended, door.Deactivated)
 	}
 	if sum.Errors == 0 || !strings.Contains(strings.Join(sum.ErrorMessages, "\n"), "withheld") {
 		t.Errorf("expected a recorded 'withheld' error, got %v", sum.ErrorMessages)
@@ -608,25 +478,25 @@ func TestReconcile_SuspendCap(t *testing.T) {
 	ctx := context.Background()
 
 	// 40 active, 1 entitled -> 39 planned, well over max(5, 10%) = 5.
-	dir, door, st := newFakeDir(), &fakeDoor{}, store.NewMemory()
+	door, st := &fakeDoor{}, store.NewMemory()
 	seedActiveWix(t, st, 40)
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-0"}}}
-	sum, err := newTestEngine(w, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
+	sum, err := newTestEngine(w, door, st).ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sum.Suspended != 0 || len(dir.Suspended) != 0 {
+	if sum.Suspended != 0 || len(door.Deactivated) != 0 {
 		t.Errorf("over-cap pass suspended %d", sum.Suspended)
 	}
 
 	// 40 active, 36 entitled -> 4 planned, under the floor of 5: applied.
-	dir, door, st = newFakeDir(), &fakeDoor{}, store.NewMemory()
+	door, st = &fakeDoor{}, store.NewMemory()
 	seedActiveWix(t, st, 40)
 	var orders []domain.Order
 	for i := 0; i < 36; i++ {
 		orders = append(orders, domain.Order{Status: domain.StatusActive, BuyerMemberID: fmt.Sprintf("wix-%d", i)})
 	}
-	sum, err = newTestEngine(&fakeWix{Orders: orders}, dir, &fakeMail{}, door, st).ReconcileOnce(ctx, true)
+	sum, err = newTestEngine(&fakeWix{Orders: orders}, door, st).ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}

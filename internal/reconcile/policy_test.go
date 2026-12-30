@@ -67,7 +67,7 @@ func TestValidateBasePolicy(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			door := &fakeDoor{PolicyErr: tc.err, PolicyName: "Members"}
-			eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory())
+			eng := newTestEngine(&fakeWix{}, door, store.NewMemory())
 			eng.opt.BaseAccessPolicyID = tc.policyID
 			ctx, cancel := short()
 			defer cancel()
@@ -89,8 +89,8 @@ func TestRequirePolicy_Caches(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC)
 	door := &fakeDoor{PolicyErr: errNoPolicy}
-	eng := New(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory(), discardLogger(), Options{
-		WorkspaceDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
+	eng := New(&fakeWix{}, door, store.NewMemory(), discardLogger(), Options{
+		OrgEmailDomain: "cfmakers.com", BaseAccessPolicyID: "policy-base",
 		Now: func() time.Time { return now },
 	})
 	for i := 0; i < 3; i++ {
@@ -113,7 +113,7 @@ func TestRequirePolicy_Caches(t *testing.T) {
 
 func TestRequirePolicy_TransientNotCached(t *testing.T) {
 	door := &fakeDoor{PolicyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
-	eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory())
+	eng := newTestEngine(&fakeWix{}, door, store.NewMemory())
 	for i := 0; i < 2; i++ {
 		if err := eng.requirePolicy(context.Background()); err != nil {
 			t.Fatalf("transient probe error must not block work, got %v", err)
@@ -126,14 +126,14 @@ func TestRequirePolicy_TransientNotCached(t *testing.T) {
 
 // invalidPolicyFixture: one entitled member to provision, one lapsed active
 // member to suspend.
-func invalidPolicyFixture(t *testing.T, door *fakeDoor) (*Engine, *fakeDir, store.Store) {
+func invalidPolicyFixture(t *testing.T, door *fakeDoor) (*Engine, store.Store) {
 	t.Helper()
 	ctx := context.Background()
-	dir, st := newFakeDir(), store.NewMemory()
+	st := store.NewMemory()
 	if err := st.Upsert(ctx, &domain.Member{
-		WixMemberID: "wix-old", GoogleEmail: "old@cfmakers.com", UnifiUserID: "uid-old",
+		WixMemberID: "wix-old", PersonalEmail: "old@personal.com", UnifiUserID: "uid-old",
 		FirstName: "Old", LastName: "Timer", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -146,20 +146,20 @@ func invalidPolicyFixture(t *testing.T, door *fakeDoor) (*Engine, *fakeDir, stor
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	return newTestEngine(w, dir, &fakeMail{}, door, st), dir, st
+	return newTestEngine(w, door, st), st
 }
 
 func TestReconcile_InvalidPolicyWithholdsProvisioning(t *testing.T) {
 	ctx := context.Background()
 	door := &fakeDoor{PolicyErr: errNoPolicy}
-	eng, dir, st := invalidPolicyFixture(t, door)
+	eng, st := invalidPolicyFixture(t, door)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(door.Created) != 0 || len(dir.Created) != 0 {
-		t.Errorf("nothing may be created: door=%v google=%v", door.Created, dir.Created)
+	if len(door.Created) != 0 {
+		t.Errorf("nothing may be created: door=%v", door.Created)
 	}
 	if sum.Errors < 1 {
 		t.Errorf("errors = %d, want >= 1", sum.Errors)
@@ -181,7 +181,7 @@ func TestReconcile_InvalidPolicyWithholdsProvisioning(t *testing.T) {
 func TestReconcile_TransientPolicyProbeStillProvisions(t *testing.T) {
 	ctx := context.Background()
 	door := &fakeDoor{PolicyErr: &unifi.APIError{Op: "GetAccessPolicy", Status: 401}}
-	eng, _, _ := invalidPolicyFixture(t, door)
+	eng, _ := invalidPolicyFixture(t, door)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -195,21 +195,21 @@ func TestReconcile_TransientPolicyProbeStillProvisions(t *testing.T) {
 func TestProvisionManualAndDependent_InvalidPolicyCreatesNothing(t *testing.T) {
 	ctx := context.Background()
 	door := &fakeDoor{PolicyErr: errNoPolicy}
-	dir, st := newFakeDir(), store.NewMemory()
+	st := store.NewMemory()
 	w := &fakeWix{Orders: []domain.Order{{Status: domain.StatusActive, BuyerMemberID: "wix-sponsor"}}}
-	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+	eng := newTestEngine(w, door, st)
 
-	_, err := eng.ProvisionManual(ctx, ManualOptions{First: "Jane", Last: "Doe", WithGoogle: true, WithUnifi: true})
+	_, err := eng.ProvisionManual(ctx, ManualOptions{First: "Jane", Last: "Doe", WithUnifi: true})
 	if !errors.Is(err, ErrPolicyInvalid) {
 		t.Errorf("ProvisionManual err = %v, want ErrPolicyInvalid", err)
 	}
 	sp := sponsorRow(t, ctx, st, "wix-sponsor", domain.StatusMemberActive)
-	_, err = eng.ProvisionDependent(ctx, DependentOptions{SponsorID: sp.ID, First: "Kid", Last: "Doe", WithGoogle: true, WithUnifi: true})
+	_, err = eng.ProvisionDependent(ctx, DependentOptions{SponsorID: sp.ID, First: "Kid", Last: "Doe", WithUnifi: true})
 	if !errors.Is(err, ErrPolicyInvalid) {
 		t.Errorf("ProvisionDependent err = %v, want ErrPolicyInvalid", err)
 	}
-	if len(dir.Created) != 0 || len(door.Created) != 0 {
-		t.Errorf("nothing may be created: google=%v door=%v", dir.Created, door.Created)
+	if len(door.Created) != 0 {
+		t.Errorf("nothing may be created: door=%v", door.Created)
 	}
 }
 
@@ -226,8 +226,8 @@ func TestReconcile_AssignPolicyFailureIsRepairedNextPass(t *testing.T) {
 			"wix-1": {ID: "wix-1", FirstName: "Jane", LastName: "Smith", LoginEmail: "jane@personal.com"},
 		},
 	}
-	dir, st := newFakeDir(), store.NewMemory()
-	eng := newTestEngine(w, dir, &fakeMail{}, door, st)
+	st := store.NewMemory()
+	eng := newTestEngine(w, door, st)
 
 	sum, err := eng.ReconcileOnce(ctx, true)
 	if err != nil {
@@ -271,14 +271,14 @@ func policyRepairFixture(t *testing.T, row domain.Member, users []unifi.User, or
 	}
 	door.Users = users
 	w := &fakeWix{Orders: []domain.Order{{Status: orderStatus, BuyerMemberID: "wix-1"}}}
-	return newTestEngine(w, newFakeDir(), &fakeMail{}, door, st), st
+	return newTestEngine(w, door, st), st
 }
 
 func activeRow() domain.Member {
 	return domain.Member{
-		WixMemberID: "wix-1", GoogleEmail: "jsmith@cfmakers.com", UnifiUserID: "uid-1",
+		WixMemberID: "wix-1", PersonalEmail: "jane@personal.com", UnifiUserID: "uid-1",
 		FirstName: "Jane", LastName: "Smith", ManagedBy: domain.ManagedByWix,
-		Status: domain.StatusMemberActive, WelcomeSent: true,
+		Status: domain.StatusMemberActive,
 	}
 }
 
@@ -357,7 +357,7 @@ func TestReconcile_FixUnifiPolicy_WithheldWhenPolicyInvalid(t *testing.T) {
 
 func TestDiagnose_BasePolicyCheck(t *testing.T) {
 	last := func(door *fakeDoor) domain.Check {
-		eng := newTestEngine(&fakeWix{}, newFakeDir(), &fakeMail{}, door, store.NewMemory())
+		eng := newTestEngine(&fakeWix{}, door, store.NewMemory())
 		checks := eng.Diagnose(context.Background())
 		return checks[len(checks)-1]
 	}
