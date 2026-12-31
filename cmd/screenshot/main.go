@@ -35,6 +35,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	cdppage "github.com/chromedp/cdproto/page"
@@ -163,9 +164,9 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 		// Hide scrollbars so a scrollbar gutter can't eat into the captured
 		// width or perturb the content-height measurement (see captureFullPage).
 		chromedp.Flag("hide-scrollbars", true),
-		// The chromedp default (20s) has been observed timing out on loaded CI
+		// The chromedp default (30s) has been observed timing out on loaded CI
 		// runners even when Chrome eventually starts fine.
-		chromedp.WSURLReadTimeout(45*time.Second),
+		chromedp.StartTimeout(45*time.Second),
 	)...)
 	defer cancelAlloc()
 
@@ -173,19 +174,32 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 	defer cancelBrowser()
 
 	for _, p := range pages {
-		var buf []byte
 		url := addr + p.path
-		err := chromedp.Run(browserCtx,
-			network.Enable(),
-			network.SetExtraHTTPHeaders(network.Headers{"Authorization": authHeader}),
-			// Pin the viewport width before navigating so the page lays out the
-			// same regardless of what the previous capture left behind.
-			emulation.SetDeviceMetricsOverride(baselineWidth, 900, 1, false),
+		if _, err := chromedp.Call(browserCtx, network.Enable, network.EnableParams{}); err != nil {
+			return fmt.Errorf("capture %s: %w", p.path, err)
+		}
+		if _, err := chromedp.Call(browserCtx, network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{
+			Headers: network.Headers{"Authorization": authHeader},
+		}); err != nil {
+			return fmt.Errorf("capture %s: %w", p.path, err)
+		}
+		// Pin the viewport width before navigating so the page lays out the
+		// same regardless of what the previous capture left behind.
+		if _, err := chromedp.Call(browserCtx, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+			Width:             baselineWidth,
+			Height:            900,
+			DeviceScaleFactor: 1,
+		}); err != nil {
+			return fmt.Errorf("capture %s: %w", p.path, err)
+		}
+		if err := chromedp.Do(browserCtx,
 			chromedp.Navigate(url),
-			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS("body")),
 			chromedp.Sleep(200*time.Millisecond),
-			captureFullPage(&buf),
-		)
+		); err != nil {
+			return fmt.Errorf("capture %s: %w", p.path, err)
+		}
+		buf, err := chromedp.Run(browserCtx, captureFullPage())
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", p.path, err)
 		}
@@ -198,41 +212,45 @@ func captureAll(ctx context.Context, pages []page, addr, authHeader, out string)
 	return nil
 }
 
-// captureFullPage screenshots the whole page as a single PNG into *buf. It
-// measures the real content box at the current (pinned) viewport width, resizes
-// the emulated viewport to fit it, and captures beyond the viewport — so a page
-// taller than the window renders in one clean image instead of Chrome tiling the
-// viewport to fill an over-tall clip (which chromedp.FullScreenshot did on some
-// builds when a prior capture had left a mismatched viewport height behind).
-func captureFullPage(buf *[]byte) chromedp.Action {
-	return chromedp.ActionFunc(func(ctx context.Context) error {
-		var contentW, contentH float64
+// captureFullPage screenshots the whole page as a single PNG. It measures the
+// real content box at the current (pinned) viewport width, resizes the emulated
+// viewport to fit it, and captures beyond the viewport — so a page taller than
+// the window renders in one clean image instead of Chrome tiling the viewport
+// to fill an over-tall clip (which chromedp.FullScreenshot did on some builds
+// when a prior capture had left a mismatched viewport height behind).
+func captureFullPage() chromedp.Action[[]byte] {
+	return func(ctx context.Context, t *chromedp.Target) ([]byte, error) {
 		// getBoundingClientRect().bottom is the true content height, not floored
 		// to the viewport the way scrollHeight is, so short pages crop tightly.
-		if err := chromedp.Evaluate(`Math.ceil(document.documentElement.scrollWidth)`, &contentW).Do(ctx); err != nil {
-			return err
+		contentW, err := chromedp.Evaluate[float64](`Math.ceil(document.documentElement.scrollWidth)`)(ctx, t)
+		if err != nil {
+			return nil, err
 		}
-		if err := chromedp.Evaluate(`Math.ceil(document.body.getBoundingClientRect().bottom)`, &contentH).Do(ctx); err != nil {
-			return err
+		contentH, err := chromedp.Evaluate[float64](`Math.ceil(document.body.getBoundingClientRect().bottom)`)(ctx, t)
+		if err != nil {
+			return nil, err
 		}
 		w := int64(math.Max(contentW, baselineWidth))
 		h := int64(contentH)
-		if err := emulation.SetDeviceMetricsOverride(w, h, 1, false).Do(ctx); err != nil {
-			return err
+		if _, err := cdp.Call(ctx, t, emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{
+			Width:             w,
+			Height:            h,
+			DeviceScaleFactor: 1,
+		}); err != nil {
+			return nil, err
 		}
 		// quality is ignored for PNG; captureBeyondViewport is what keeps a tall
 		// page a single render rather than a tiled one.
-		b, err := cdppage.CaptureScreenshot().
-			WithFormat(cdppage.CaptureScreenshotFormatPng).
-			WithCaptureBeyondViewport(true).
-			WithClip(&cdppage.Viewport{X: 0, Y: 0, Width: float64(w), Height: contentH, Scale: 1}).
-			Do(ctx)
+		res, err := cdp.Call(ctx, t, cdppage.CaptureScreenshot, cdppage.CaptureScreenshotParams{
+			Format:                cdppage.CaptureScreenshotFormatPng,
+			CaptureBeyondViewport: new(true),
+			Clip:                  &cdppage.Viewport{X: 0, Y: 0, Width: float64(w), Height: contentH, Scale: 1},
+		})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		*buf = b
-		return nil
-	})
+		return res.Data, nil
+	}
 }
 
 var (
