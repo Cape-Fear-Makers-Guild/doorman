@@ -123,6 +123,7 @@ func (a *app) buildWithStore(ctx context.Context, st store.Store) (*deps, error)
 		MaxSuspendPerPass:   a.cfg.MaxSuspendPerPass,
 		MaxProvisionPerPass: a.cfg.MaxProvisionPerPass,
 		WaiverPINSync:       a.cfg.WaiverPINSync,
+		FamilyPlanNames:     a.cfg.FamilyPlanNames,
 	})
 	if a.cfg.WaiversOn() {
 		wf := waiverforever.New(a.cfg.WaiverForeverAPIKey, a.cfg.WaiverForeverTemplateID, a.cfg.WaiverFields)

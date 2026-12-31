@@ -282,3 +282,57 @@ func TestWaiverURL(t *testing.T) {
 		t.Error("no waiver should mean no link")
 	}
 }
+
+func TestLinksPageShowsFamilySuggestionsAndHidesDismissed(t *testing.T) {
+	fr := &fakeReconciler{}
+	ts, st := newTestServerWith(t, fr)
+	ctx := context.Background()
+
+	sponsor := &domain.Member{
+		WixMemberID: "wix-sam", FirstName: "Sam", LastName: "Fox",
+		PersonalEmail: "sam@example.com", PlanName: "Family Membership",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, sponsor); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	_ = st.SaveWaivers(ctx, domain.WaiverSnapshot{
+		PulledAt: now,
+		Waivers: []domain.Waiver{
+			{ID: "w-alex", SignedAt: now, FirstName: "Alex", LastName: "Rivera", Email: "alex@example.com", Age: domain.WaiverAgeAdult},
+			{ID: "w-visitor", SignedAt: now, FirstName: "Day", LastName: "Guest", Email: "guest@example.com", Age: domain.WaiverAgeAdult},
+		},
+	})
+	_ = st.SaveWaiverSuggestions(ctx, []domain.WaiverSuggestion{
+		{WaiverID: "w-alex", Kind: domain.WaiverSuggestUnmatched},
+		{WaiverID: "w-alex", MemberID: sponsor.ID, Kind: domain.WaiverSuggestFamilyAddress, Score: 1.0},
+		{WaiverID: "w-visitor", Kind: domain.WaiverSuggestUnmatched},
+	})
+	_ = st.UpsertWaiverPrompt(ctx, domain.WaiverPrompt{
+		WaiverID: "w-visitor", Status: domain.WaiverPromptDismissed,
+	})
+
+	_, body := getBody(t, ts.URL, "/links")
+	if !strings.Contains(body, "family · same address") || !strings.Contains(body, "Add to family") {
+		t.Errorf("expected family suggestion and Add to family button on /links")
+	}
+	if strings.Contains(body, "Day Guest") {
+		t.Errorf("dismissed waiver should be hidden on /links")
+	}
+
+	// Confirming Add to family calls ProvisionDependent, links waiver, and marks prompt linked.
+	fr.dependentResult = &domain.Member{ID: "m-alex", FirstName: "Alex", LastName: "Rivera", SponsorID: sponsor.ID, ManagedBy: domain.ManagedByFamily}
+	status, _ := postForm(t, ts.URL, "/members/"+sponsor.ID+"/waiver-family-link", url.Values{"waiver_id": {"w-alex"}, "return": {"links"}})
+	if status != http.StatusOK {
+		t.Fatalf("waiver-family-link status = %d, want 200", status)
+	}
+	links, _ := st.ListWaiverLinks(ctx)
+	if len(links) != 1 || links[0].WaiverID != "w-alex" || links[0].MemberID != "m-alex" {
+		t.Errorf("waiver links = %+v", links)
+	}
+	prompts, _ := st.ListWaiverPrompts(ctx)
+	if prompts["w-alex"].Status != domain.WaiverPromptLinked {
+		t.Errorf("prompt status = %+v, want linked", prompts["w-alex"])
+	}
+}

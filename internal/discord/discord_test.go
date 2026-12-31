@@ -90,8 +90,8 @@ func TestRootCommandIsWellFormed(t *testing.T) {
 	if root.Contexts == nil || len(*root.Contexts) != 1 || (*root.Contexts)[0] != discordgo.InteractionContextGuild {
 		t.Error("root command is not restricted to guilds")
 	}
-	if len(root.Options) != len(subcommands) {
-		t.Errorf("registered %d options for %d subcommands", len(root.Options), len(subcommands))
+	if len(root.Options) != len(subcommands)+1 {
+		t.Errorf("registered %d options for %d subcommands + 1 family group", len(root.Options), len(subcommands))
 	}
 
 	if len(subcommands) == 0 {
@@ -113,6 +113,20 @@ func TestRootCommandIsWellFormed(t *testing.T) {
 			t.Errorf("subcommand %q has no handler", sc.spec.Name)
 		}
 	}
+	for _, sc := range familySubcommands {
+		if sc.spec.Name != strings.ToLower(sc.spec.Name) || strings.Contains(sc.spec.Name, " ") {
+			t.Errorf("family subcommand %q must be lowercase with no spaces", sc.spec.Name)
+		}
+		if n := len(sc.spec.Description); n == 0 || n > 100 {
+			t.Errorf("family subcommand %q description is %d chars, want 1..100", sc.spec.Name, n)
+		}
+		if sc.spec.Type != discordgo.ApplicationCommandOptionSubCommand {
+			t.Errorf("family subcommand %q has type %v, want a subcommand", sc.spec.Name, sc.spec.Type)
+		}
+		if sc.handle == nil {
+			t.Errorf("family subcommand %q has no handler", sc.spec.Name)
+		}
+	}
 }
 
 // Every registered subcommand must be reachable through the dispatcher, and
@@ -126,6 +140,18 @@ func TestLookupResolvesEverySubcommand(t *testing.T) {
 		}
 		if lookup(data) == nil {
 			t.Errorf("lookup(%s %s) = nil, want its handler", rootCommandName, sc.spec.Name)
+		}
+	}
+	for _, sc := range familySubcommands {
+		data := discordgo.ApplicationCommandInteractionData{
+			Name: rootCommandName,
+			Options: []*discordgo.ApplicationCommandInteractionDataOption{{
+				Name:    "family",
+				Options: []*discordgo.ApplicationCommandInteractionDataOption{{Name: sc.spec.Name}},
+			}},
+		}
+		if lookup(data) == nil {
+			t.Errorf("lookup(%s family %s) = nil, want its handler", rootCommandName, sc.spec.Name)
 		}
 	}
 

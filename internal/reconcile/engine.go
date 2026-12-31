@@ -99,6 +99,10 @@ type Options struct {
 	// with no PIN gets the one from their waiver. Off, they're only planned,
 	// so the Plan page shows who would get one.
 	WaiverPINSync bool
+	// FamilyPlanNames lists Wix plan names eligible to sponsor family members
+	// in family-matching and Discord linking (FAMILY_PLAN_NAMES). Empty
+	// defaults to any plan name containing "family" (case-insensitive).
+	FamilyPlanNames []string
 }
 
 // suspendGuard decides whether a pass's planned suspensions look like real
@@ -280,7 +284,10 @@ type Summary struct {
 	// RoleOnly is how many people are entitled only by a UniFi role this pass;
 	// see domain.ReconcileRun.RoleOnly.
 	RoleOnly int
-	Duration time.Duration
+	// ActiveMembers is the total number of active/entitled people this pass
+	// saw across Wix, family plans, UniFi roles, and active manual members.
+	ActiveMembers int
+	Duration      time.Duration
 	// Plan is the pass's plan, as saved with the run: what a read-only pass
 	// would do, or what an applied pass attempted (Done marks what went
 	// through). Nil when the pass couldn't run. The Discord bot lists it in
@@ -472,19 +479,30 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 	}
 	applySuspend := apply && blockReason == ""
 
+	hasWixRow := make(map[string]bool, len(all))
 	for _, row := range all {
+		if row.WixMemberID != "" {
+			hasWixRow[row.WixMemberID] = true
+		}
 		if row.ManagedBy == domain.ManagedByManual {
 			if roles.Has(row.UnifiUserID) {
 				sum.RoleOnly++
+				sum.ActiveMembers++
 				plan = e.planConvertToRole(ctx, plan, row, roles, apply, &sum)
 				continue
 			}
-			if row.Status == domain.StatusMemberActive && row.UnifiUserID == "" {
-				plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
+			if row.Status == domain.StatusMemberActive {
+				sum.ActiveMembers++
+				if row.UnifiUserID == "" {
+					plan = e.planAdopt(ctx, plan, row, doors, policyErr, apply, &sum)
+				}
 			}
 			continue
 		}
 		ent := Resolve(row, look, idx, roles, now, endingSoon)
+		if ent.Entitled {
+			sum.ActiveMembers++
+		}
 		if ent.Source == SourceRole {
 			sum.RoleOnly++
 		}
@@ -561,7 +579,14 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 
 	// 2b. create a role member for each door user in a role that no row
 	// claims yet.
-	sum.RoleOnly += len(unclaimedRoleUsers(all, roles))
+	unclaimedRoles := len(unclaimedRoleUsers(all, roles))
+	sum.RoleOnly += unclaimedRoles
+	sum.ActiveMembers += unclaimedRoles
+	for _, wixID := range idx.EntitledIDs() {
+		if !hasWixRow[wixID] {
+			sum.ActiveMembers++
+		}
+	}
 	plan = e.planProvisionRoles(ctx, plan, all, roles, applyCreate, createBlock, created, &sum)
 
 	// 3. refresh the cached cross-system status for the web dashboard — always,
@@ -585,13 +610,13 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		unifiOK = err == nil
 	}
 	// Signed waivers: the new pull, or the last good one if it failed.
-	waiverSnap, waiverPINs, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
+	waiverSnap, waiverPINs, waiverAddrs, waiversOK, waiversStale := e.pullWaivers(ctx, &sum)
 	if !waiversOK {
 		waiverSnap.Waivers = nil
 	}
-	byWixID, driftFixes, nameFixes, policyFixes, pinFixes := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
-		waiverInput{ok: waiversOK, stale: waiversStale, waivers: waiverSnap.Waivers, pins: waiverPINs}, &sum)
-	waiverPINs = nil
+	byWixID, driftFixes, nameFixes, policyFixes, pinFixes, waiverPrompts := e.snapshot(ctx, orders, unifiUsers, unifiOK, roles,
+		waiverInput{ok: waiversOK, stale: waiversStale, waivers: waiverSnap.Waivers, pins: waiverPINs, addrs: waiverAddrs}, &sum)
+	waiverPINs, waiverAddrs = nil, nil
 	enrichProvisionLabels(plan, byWixID)
 
 	// 5. fix UniFi drift: an entitled, active member whose door user was left
@@ -680,6 +705,7 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		"by_type", countBy(plan, func(a domain.PlannedAction) string { return string(a.Type) }),
 		"suspensions_withheld", blockReason != "", "creations_withheld", createBlock != "", "errors", sum.Errors)
 	e.log.Info("reconcile complete",
+		"active_members", sum.ActiveMembers,
 		"entitled", sum.Entitled, "provisioned", sum.Provisioned,
 		"reactivated", sum.Reactivated, "suspended", sum.Suspended,
 		"errors", sum.Errors,
@@ -698,8 +724,8 @@ func (e *Engine) Reconcile(ctx context.Context, po PassOptions) (Summary, error)
 		Provisioned: sum.Provisioned, Reactivated: sum.Reactivated, Suspended: sum.Suspended,
 		Errors: sum.Errors, ErrorMessages: sum.ErrorMessages, DryRun: !apply,
 		WithheldCreations: sum.WithheldCreations, WithheldSuspensions: sum.WithheldSuspensions,
-		WithheldPINs: sum.WithheldPINs, RoleOnly: sum.RoleOnly,
-	}, plan)
+		WithheldPINs: sum.WithheldPINs, RoleOnly: sum.RoleOnly, ActiveMembers: sum.ActiveMembers,
+	}, plan, waiverPrompts)
 	sum.Plan = plan
 	return sum, nil
 }

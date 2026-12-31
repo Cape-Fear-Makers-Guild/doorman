@@ -67,7 +67,9 @@ type Bot struct {
 	wixSiteID    string
 	reporter     Reporter
 	// sync is nil in viewer mode, where this process runs no passes.
-	sync    *Sync
+	sync *Sync
+	// family wires family-linking commands and interactive waiver prompt cards.
+	family  *Family
 	log     *slog.Logger
 	session *discordgo.Session
 
@@ -131,13 +133,73 @@ var subcommands = []subcommand{{
 	handle: (*Bot).syncCommand,
 }}
 
-// rootCommand builds the registration payload from subcommands, so the two can
-// never drift apart.
+// familySubcommand is one `/doorman family <name>`: registered under the
+// "family" SubCommandGroup so related actions stay grouped cleanly.
+type familySubcommand struct {
+	spec   *discordgo.ApplicationCommandOption
+	handle func(b *Bot, ctx context.Context, opts []*discordgo.ApplicationCommandInteractionDataOption, user *discordgo.User) reply
+}
+
+var familySubcommands = []familySubcommand{{
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "link",
+		Description: "Link an unmatched waiver or existing member to an active Family plan",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type:         discordgo.ApplicationCommandOptionString,
+			Name:         "person",
+			Description:  "Unmatched waiver or lapsed/manual member to add (pick from autocomplete)",
+			Required:     true,
+			Autocomplete: true,
+		}, {
+			Type:         discordgo.ApplicationCommandOptionString,
+			Name:         "sponsor",
+			Description:  "Active Family-plan sponsor (pick from autocomplete)",
+			Required:     true,
+			Autocomplete: true,
+		}},
+	},
+	handle: (*Bot).familyLinkCommand,
+}, {
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "pending",
+		Description: "List recent unmatched adult waivers to link to a Family plan",
+	},
+	handle: (*Bot).familyPendingCommand,
+}, {
+	spec: &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommand,
+		Name:        "list",
+		Description: "Show active Family-plan sponsors and their linked dependents",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type:         discordgo.ApplicationCommandOptionString,
+			Name:         "sponsor",
+			Description:  "Optional sponsor to filter by (pick from autocomplete)",
+			Required:     false,
+			Autocomplete: true,
+		}},
+	},
+	handle: (*Bot).familyListCommand,
+}}
+
+// rootCommand builds the registration payload from subcommands and command
+// groups, so registration and dispatch can never drift apart.
 func rootCommand() *discordgo.ApplicationCommand {
-	opts := make([]*discordgo.ApplicationCommandOption, len(subcommands))
-	for i, sc := range subcommands {
-		opts[i] = sc.spec
+	opts := make([]*discordgo.ApplicationCommandOption, 0, len(subcommands)+1)
+	for _, sc := range subcommands {
+		opts = append(opts, sc.spec)
 	}
+	famOpts := make([]*discordgo.ApplicationCommandOption, len(familySubcommands))
+	for i, sc := range familySubcommands {
+		famOpts[i] = sc.spec
+	}
+	opts = append(opts, &discordgo.ApplicationCommandOption{
+		Type:        discordgo.ApplicationCommandOptionSubCommandGroup,
+		Name:        "family",
+		Description: "Link and view Family-plan members",
+		Options:     famOpts,
+	})
 	return &discordgo.ApplicationCommand{
 		Name:        rootCommandName,
 		Description: "Doorman membership sync",
@@ -380,25 +442,30 @@ func (b *Bot) onInteraction(s *discordgo.Session, i *discordgo.InteractionCreate
 		}
 	}()
 
-	if i.Type != discordgo.InteractionApplicationCommand {
-		return
-	}
 	if !b.allows(i.GuildID, i.ChannelID) {
 		b.log.Warn("discord: ignoring interaction from outside the configured channel",
 			"guild", i.GuildID, "channel", i.ChannelID)
 		return
 	}
 
-	handle := lookup(i.ApplicationCommandData())
-	if handle == nil {
-		// Only reachable from a stale registration. Leaving it unanswered surfaces
-		// as "the application did not respond" in Discord, which is more visible
-		// than a reply that hides the mismatch.
-		b.log.Warn("discord: unknown command", "command", i.ApplicationCommandData().Name)
-		return
+	switch i.Type {
+	case discordgo.InteractionApplicationCommand:
+		handle := lookup(i.ApplicationCommandData())
+		if handle == nil {
+			// Only reachable from a stale registration. Leaving it unanswered surfaces
+			// as "the application did not respond" in Discord, which is more visible
+			// than a reply that hides the mismatch.
+			b.log.Warn("discord: unknown command", "command", i.ApplicationCommandData().Name)
+			return
+		}
+		b.respond(s, i, handle)
+	case discordgo.InteractionApplicationCommandAutocomplete:
+		b.onAutocomplete(s, i)
+	case discordgo.InteractionMessageComponent:
+		b.onComponent(s, i)
+	case discordgo.InteractionModalSubmit:
+		b.onModalSubmit(s, i)
 	}
-
-	b.respond(s, i, handle)
 }
 
 // allows reports whether an interaction from this guild and channel may be
@@ -427,9 +494,22 @@ func lookup(data discordgo.ApplicationCommandInteractionData) handler {
 	if data.Name != rootCommandName || len(data.Options) == 0 {
 		return nil
 	}
+	top := data.Options[0]
 	for _, sc := range subcommands {
-		if sc.spec.Name == data.Options[0].Name {
+		if sc.spec.Name == top.Name {
 			return sc.handle
+		}
+	}
+	if top.Name == "family" && len(top.Options) > 0 {
+		sub := top.Options[0]
+		for _, sc := range familySubcommands {
+			if sc.spec.Name == sub.Name {
+				opts := sub.Options
+				fn := sc.handle
+				return func(b *Bot, ctx context.Context, user *discordgo.User) reply {
+					return fn(b, ctx, opts, user)
+				}
+			}
 		}
 	}
 	return nil
@@ -464,9 +544,14 @@ func (b *Bot) respond(s *discordgo.Session, i *discordgo.InteractionCreate, hand
 	}
 	r := handle(b, ctx, interactionUser(i))
 
-	msg, err := s.FollowupMessageCreate(i.Interaction, true, &discordgo.WebhookParams{
-		Embeds: []*discordgo.MessageEmbed{r.embed},
-	})
+	params := &discordgo.WebhookParams{
+		Embeds:     []*discordgo.MessageEmbed{r.embed},
+		Components: r.components,
+	}
+	if r.ephemeral {
+		params.Flags = discordgo.MessageFlagsEphemeral
+	}
+	msg, err := s.FollowupMessageCreate(i.Interaction, true, params)
 	if err != nil {
 		b.log.Error("discord: sending response", "err", err)
 	}

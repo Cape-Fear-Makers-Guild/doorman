@@ -373,4 +373,72 @@ func TestRoles_RoleOnlyCount(t *testing.T) {
 	if runs[0].RoleOnly != 4 {
 		t.Errorf("recorded role only = %d, want 4", runs[0].RoleOnly)
 	}
+	if sum.ActiveMembers != 5 || runs[0].ActiveMembers != 5 {
+		t.Errorf("active members = %d (recorded %d), want 5", sum.ActiveMembers, runs[0].ActiveMembers)
+	}
+}
+
+// TestActiveMembersCount verifies ActiveMembers counts everyone entitled/active
+// across Wix buyers (existing or unprovisioned), family dependents of entitled
+// sponsors, UniFi role members (existing or unclaimed), and active manual
+// members — without double-counting or including lapsed/suspended people.
+func TestActiveMembersCount(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+
+	sponsor := &domain.Member{
+		WixMemberID: "wix-sam", PersonalEmail: "sam@example.com", UnifiUserID: "u-sam", FirstName: "Sam",
+		ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberActive,
+	}
+	if err := st.Upsert(ctx, sponsor); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*domain.Member{
+		{FirstName: "Alex", SponsorID: sponsor.ID, UnifiUserID: "u-alex", ManagedBy: domain.ManagedByFamily, Status: domain.StatusMemberActive},
+		{FirstName: "Role", UnifiUserID: "u-role", ManagedBy: domain.ManagedByUnifi, Status: domain.StatusMemberActive},
+		{FirstName: "ManualActive", UnifiUserID: "u-man-on", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberActive},
+		{FirstName: "ManualSuspended", UnifiUserID: "u-man-off", ManagedBy: domain.ManagedByManual, Status: domain.StatusMemberSuspended},
+		{WixMemberID: "wix-lapsed", FirstName: "Lapsed", UnifiUserID: "u-lapsed", ManagedBy: domain.ManagedByWix, Status: domain.StatusMemberSuspended},
+	} {
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := someOrders()
+	w.Orders = append(w.Orders,
+		domain.Order{ID: "o-sam", Status: domain.StatusActive, BuyerMemberID: "wix-sam", PlanName: "Family Membership"},
+		// Unprovisioned Wix buyer (no member row yet): still counts in ActiveMembers.
+		domain.Order{ID: "o-new", Status: domain.StatusActive, BuyerMemberID: "wix-new", PlanName: "Maker Membership"},
+		domain.Order{ID: "o-lapsed", Status: domain.StatusEnded, BuyerMemberID: "wix-lapsed", PlanName: "Maker Membership"},
+	)
+	var users []unifi.User
+	for _, id := range []string{"u-sam", "u-alex", "u-role", "u-man-on", "u-man-off", "u-lapsed", "u-unclaimed-role"} {
+		users = append(users, unifi.User{ID: id, FirstName: id, Email: id + "@example.invalid", Status: unifi.StatusActive})
+	}
+	door := &fakeDoor{Users: users, Groups: roleGroups([]string{"u-sam", "u-role", "u-unclaimed-role"}, nil, nil)}
+	eng := newRoleEngine(w, door, st)
+
+	// Expected active (6):
+	//   1. Sam (Wix + role, counted once)
+	//   2. Alex (family dependent of Sam)
+	//   3. Role (UniFi role member)
+	//   4. ManualActive (active manual member)
+	//   5. wix-new (unprovisioned entitled Wix buyer)
+	//   6. u-unclaimed-role (unclaimed UniFi role door user)
+	// Excluded: ManualSuspended, Lapsed.
+	sum, err := eng.ReconcileOnce(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Entitled != 2 {
+		t.Errorf("entitled = %d, want 2 (wix-sam + wix-new)", sum.Entitled)
+	}
+	if sum.ActiveMembers != 6 {
+		t.Errorf("active members = %d, want 6", sum.ActiveMembers)
+	}
+	runs, err := st.ListReconcileRuns(ctx, 1)
+	if err != nil || len(runs) == 0 || runs[0].ActiveMembers != 6 {
+		t.Errorf("recorded runs = %+v, want ActiveMembers=6", runs)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -49,17 +50,31 @@ func NewOffline(ctx context.Context, cfg Config, reporter Reporter, sync *Sync, 
 }
 
 // Simulate runs `/doorman <command>` as username would, without Discord, and
-// returns the bot's immediate reply. If the command started a pass, the
-// outcome arrives later through the offline post as "outcome". Only an
-// offline bot (NewOffline) can simulate.
+// returns the bot's immediate reply. Commands may be top-level ("status",
+// "check", "sync") or grouped ("family list", "family pending"). If the command
+// started a pass, the outcome arrives later through the offline post as
+// "outcome". Only an offline bot (NewOffline) can simulate.
 func (b *Bot) Simulate(command, username string) (*discordgo.MessageEmbed, error) {
 	if b.offline == nil {
 		return nil, fmt.Errorf("discord: Simulate needs an offline bot")
 	}
 	var handle handler
-	for _, sc := range subcommands {
-		if sc.spec.Name == command {
-			handle = sc.handle
+	parts := strings.Fields(command)
+	switch {
+	case len(parts) == 1:
+		for _, sc := range subcommands {
+			if sc.spec.Name == parts[0] {
+				handle = sc.handle
+			}
+		}
+	case len(parts) == 2 && parts[0] == "family":
+		for _, sc := range familySubcommands {
+			if sc.spec.Name == parts[1] {
+				fn := sc.handle
+				handle = func(b *Bot, ctx context.Context, user *discordgo.User) reply {
+					return fn(b, ctx, nil, user)
+				}
+			}
 		}
 	}
 	if handle == nil {

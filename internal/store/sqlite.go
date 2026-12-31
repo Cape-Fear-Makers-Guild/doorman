@@ -515,13 +515,14 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO reconcile_runs (started_at, duration_ms, entitled, provisioned, reactivated,
 			suspended, errors, error_detail, dry_run, failed, withheld_creations,
-			withheld_suspensions, role_only, withheld_pins)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+			withheld_suspensions, role_only, withheld_pins, active_members)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 	`,
 		run.StartedAt.UTC().Format(time.RFC3339), run.Duration.Milliseconds(), run.Entitled,
 		run.Provisioned, run.Reactivated, run.Suspended, run.Errors,
 		strings.Join(run.ErrorMessages, "\n"), boolToInt(run.DryRun), boolToInt(run.Failed),
 		run.WithheldCreations, run.WithheldSuspensions, run.RoleOnly, run.WithheldPINs,
+		run.ActiveMembers,
 	)
 	if err != nil {
 		return fmt.Errorf("insert reconcile_run: %w", err)
@@ -558,7 +559,8 @@ func (s *SQLite) SaveReconcileRun(ctx context.Context, run domain.ReconcileRun, 
 func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.ReconcileRun, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, started_at, duration_ms, entitled, provisioned, reactivated, suspended, errors,
-			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only, withheld_pins
+			error_detail, dry_run, failed, withheld_creations, withheld_suspensions, role_only,
+			withheld_pins, active_members
 		FROM reconcile_runs ORDER BY id DESC LIMIT ?
 	`, limit)
 	if err != nil {
@@ -578,7 +580,7 @@ func (s *SQLite) ListReconcileRuns(ctx context.Context, limit int) ([]domain.Rec
 		)
 		if err := rows.Scan(&r.ID, &startedAt, &durationMS, &r.Entitled, &r.Provisioned, &r.Reactivated,
 			&r.Suspended, &r.Errors, &errorDetail, &dryRun, &failed,
-			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly, &r.WithheldPINs); err != nil {
+			&r.WithheldCreations, &r.WithheldSuspensions, &r.RoleOnly, &r.WithheldPINs, &r.ActiveMembers); err != nil {
 			return nil, err
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, startedAt)
@@ -961,4 +963,58 @@ func (s *SQLite) ListWaiverSuggestions(ctx context.Context) ([]domain.WaiverSugg
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+func (s *SQLite) ListWaiverPrompts(ctx context.Context) (map[string]domain.WaiverPrompt, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT waiver_id, status, discord_channel_id, discord_message_id,
+		       suggested_member_id, match_kind, acted_by, acted_at, created_at
+		FROM waiver_prompts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]domain.WaiverPrompt{}
+	for rows.Next() {
+		var p domain.WaiverPrompt
+		var actedAt, createdAt string
+		if err := rows.Scan(&p.WaiverID, &p.Status, &p.DiscordChannelID, &p.DiscordMessageID,
+			&p.SuggestedMemberID, &p.MatchKind, &p.ActedBy, &actedAt, &createdAt); err != nil {
+			return nil, err
+		}
+		if actedAt != "" {
+			p.ActedAt, _ = time.Parse(time.RFC3339, actedAt)
+		}
+		if createdAt != "" {
+			p.CreatedAt, _ = time.Parse(time.RFC3339, createdAt)
+		}
+		out[p.WaiverID] = p
+	}
+	return out, rows.Err()
+}
+
+func (s *SQLite) UpsertWaiverPrompt(ctx context.Context, p domain.WaiverPrompt) error {
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now().UTC()
+	}
+	var actedAt string
+	if !p.ActedAt.IsZero() {
+		actedAt = p.ActedAt.UTC().Format(time.RFC3339)
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO waiver_prompts (
+			waiver_id, status, discord_channel_id, discord_message_id,
+			suggested_member_id, match_kind, acted_by, acted_at, created_at
+		) VALUES (?,?,?,?,?,?,?,?,?)
+		ON CONFLICT (waiver_id) DO UPDATE SET
+			status              = excluded.status,
+			discord_channel_id  = CASE WHEN excluded.discord_channel_id != '' THEN excluded.discord_channel_id ELSE waiver_prompts.discord_channel_id END,
+			discord_message_id  = CASE WHEN excluded.discord_message_id != '' THEN excluded.discord_message_id ELSE waiver_prompts.discord_message_id END,
+			suggested_member_id = CASE WHEN excluded.suggested_member_id != '' THEN excluded.suggested_member_id ELSE waiver_prompts.suggested_member_id END,
+			match_kind          = CASE WHEN excluded.match_kind != '' THEN excluded.match_kind ELSE waiver_prompts.match_kind END,
+			acted_by            = excluded.acted_by,
+			acted_at            = excluded.acted_at`,
+		p.WaiverID, p.Status, p.DiscordChannelID, p.DiscordMessageID,
+		p.SuggestedMemberID, p.MatchKind, p.ActedBy, actedAt, p.CreatedAt.UTC().Format(time.RFC3339))
+	return err
 }

@@ -8,6 +8,7 @@ package domain
 
 import (
 	"fmt"
+	"net/url"
 	"time"
 )
 
@@ -200,7 +201,41 @@ const (
 	WaiverSuggestUnmatched = "unmatched"
 	// WaiverSuggestName suggests a member whose name nearly matches.
 	WaiverSuggestName = "name"
+	// WaiverSuggestFamilyAddress suggests an active Family-plan sponsor whose
+	// family's waiver address fuzzy-matches this unmatched adult waiver.
+	WaiverSuggestFamilyAddress = "family_address"
+	// WaiverSuggestFamilyLastName suggests an active Family-plan sponsor who
+	// shares a last name with this unmatched adult waiver (lower-confidence
+	// fallback when address matching finds nothing).
+	WaiverSuggestFamilyLastName = "family_lastname"
 )
+
+// WaiverPrompt statuses (WaiverPrompt.Status).
+const (
+	// WaiverPromptBaselined marks waivers present before Discord prompting was
+	// turned on: never auto-posted, still searchable in /doorman family link.
+	WaiverPromptBaselined = "baselined"
+	// WaiverPromptNotified marks a waiver that has been posted to Discord.
+	WaiverPromptNotified = "notified"
+	// WaiverPromptDismissed marks a waiver an operator dismissed (e.g. visitor).
+	WaiverPromptDismissed = "dismissed"
+	// WaiverPromptLinked marks a waiver an operator linked (family or direct).
+	WaiverPromptLinked = "linked"
+)
+
+// WaiverPrompt tracks the Discord notification and triage state of an unmatched
+// waiver so each match is posted once and stale buttons can be cleared in-place.
+type WaiverPrompt struct {
+	WaiverID          string
+	Status            string // WaiverPrompt*
+	DiscordChannelID  string
+	DiscordMessageID  string
+	SuggestedMemberID string // sponsor id (family) or existing member id (name mismatch)
+	MatchKind         string // WaiverSuggestFamilyAddress | WaiverSuggestFamilyLastName | WaiverSuggestName | ""
+	ActedBy           string
+	ActedAt           time.Time
+	CreatedAt         time.Time
+}
 
 // WaiverSuggestion is one row of the last pass's unmatched waiver entries:
 // either the entry itself (Kind WaiverSuggestUnmatched, MemberID "") or a
@@ -367,6 +402,10 @@ type ReconcileRun struct {
 	// in a role, and door users in a role that no member row claims yet.
 	// Entitled counts Wix buyers, so the two don't overlap.
 	RoleOnly int
+	// ActiveMembers is the total number of active/entitled people this pass
+	// saw across every source: entitled Wix buyers, entitled family dependents,
+	// UniFi role members, and active manual members (without double-counting).
+	ActiveMembers int
 }
 
 // LatestCompleted returns the first run in runs (newest first, as the store
@@ -470,6 +509,16 @@ func WixSubscriptionURL(siteID, subscriptionID string) string {
 		return ""
 	}
 	return "https://manage.wix.com/dashboard/" + siteID + "/subscriptions/" + subscriptionID
+}
+
+// WaiverURL is a signed waiver's page in the WaiverForever web app, from a real
+// example ("https://app.waiverforever.com/get_signed_doc/<id>"). It opens only
+// for someone logged in to WaiverForever. Empty when waiverID is empty.
+func WaiverURL(waiverID string) string {
+	if waiverID == "" {
+		return ""
+	}
+	return "https://app.waiverforever.com/get_signed_doc/" + url.PathEscape(waiverID)
 }
 
 // AuditEntry records one mutation: who did it, what it was, and when. From the

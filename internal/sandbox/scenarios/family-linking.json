@@ -1,0 +1,34 @@
+{
+  "description": "Discord-native family linking from waivers (docs/plans/discord-family-linking.md). Run a pass, then open /sandbox's Discord outbox to see the posted prompt cards: Alex Rivera matches Sam Fox by fuzzy address ('12 Oak St #2' vs '12 Oak Street, Apt 2'), Morgan Hale matches Lee Grant by fuzzy street typo ('45 Pien Road' vs '45 Pine Rd'), Jordan Fox matches Sam Fox by last name only, and Jon Smith triggers the existing-member typo mismatch card (with Wix + WaiverForever links) for John Smith instead of a family suggestion. Devon Cruz (neighbor at 14 Oak Street) and Casey Reed (same address as Bob Reed, who is on an Individual Maker Membership) do NOT match. Taylor Brooks has no automatic match; try /doorman family pending or /doorman family list from /sandbox, and check /links to see the family suggestions.",
+  "people": [
+    {"first": "Sam", "last": "Fox", "email": "sam.fox@example.com",
+     "wix": {"plan": "Family Membership"}, "unifi": {}, "member": {},
+     "waiver": {"address": "12 Oak Street, Apt 2, Wilmington, NC 28401", "signed_days_ago": 60}},
+    {"first": "Lee", "last": "Grant", "email": "lee.grant@example.com",
+     "wix": {"plan": "Family Membership"}, "unifi": {}, "member": {},
+     "waiver": {"address": "45 Pine Rd, Wilmington, NC 28403", "signed_days_ago": 45}},
+    {"first": "Bob", "last": "Reed", "email": "bob.reed@example.com",
+     "wix": {"plan": "Maker Membership"}, "unifi": {}, "member": {},
+     "waiver": {"address": "99 Maple Ave, Wilmington, NC 28401", "signed_days_ago": 90}},
+    {"first": "John", "last": "Smith", "email": "john.smith@example.com",
+     "wix": {"plan": "Maker Membership"}, "unifi": {}, "member": {}},
+    {"first": "Dana", "last": "Park", "email": "dana.park@example.com",
+     "wix": {"status": "ENDED", "ends_in_days": -20},
+     "unifi": {"status": "DEACTIVATED"}, "member": {"status": "suspended"}},
+
+    {"key": "alex-rivera-waiver", "first": "Alex", "last": "Rivera", "email": "alex.rivera@example.com",
+     "waiver": {"address": "12 Oak St #2, Wilmington, North Carolina 28401-1234", "pin": "4821", "signed_days_ago": 1}},
+    {"key": "morgan-hale-waiver", "first": "Morgan", "last": "Hale", "email": "morgan.hale@example.com",
+     "waiver": {"address": "45 Pien Road, Wilmington, NC 28403", "pin": "7391", "signed_days_ago": 1}},
+    {"key": "jordan-fox-waiver", "first": "Jordan", "last": "Fox", "email": "jordan.fox@example.com",
+     "waiver": {"address": "777 Faraway Rd, Raleigh, NC 27601", "pin": "112233", "signed_days_ago": 1}},
+    {"key": "devon-cruz-waiver", "first": "Devon", "last": "Cruz", "email": "devon.cruz@example.com",
+     "waiver": {"address": "14 Oak Street, Wilmington, NC 28401", "signed_days_ago": 2}},
+    {"key": "casey-reed-waiver", "first": "Casey", "last": "Reed", "email": "casey.reed@example.com",
+     "waiver": {"address": "99 Maple Avenue, Wilmington, NC 28401", "signed_days_ago": 2}},
+    {"key": "taylor-brooks-waiver", "first": "Taylor", "last": "Brooks", "email": "taylor.brooks@example.com",
+     "waiver": {"address": "500 River Blvd, Wilmington, NC 28405", "signed_days_ago": 1}},
+    {"key": "jon-smith-waiver", "first": "Jon", "last": "Smith", "email": "jsmith1987@example.com",
+     "waiver": {"pin": "554433", "signed_days_ago": 1}}
+  ]
+}

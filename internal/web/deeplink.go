@@ -4,8 +4,6 @@
 package web
 
 import (
-	"net/url"
-
 	"github.com/cfmakers/doorman/internal/domain"
 )
 
@@ -54,8 +52,5 @@ func (c consoleLinks) unifiURL(m *domain.Member) string {
 // for pending waivers. It opens only for someone logged in to WaiverForever.
 // Empty when there's no waiver.
 func waiverURL(waiverID string) string {
-	if waiverID == "" {
-		return ""
-	}
-	return "https://app.waiverforever.com/get_signed_doc/" + url.PathEscape(waiverID)
+	return domain.WaiverURL(waiverID)
 }

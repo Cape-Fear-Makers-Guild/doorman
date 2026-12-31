@@ -60,6 +60,12 @@ var describeOrder = []struct {
 	}},
 	{"WAIVERFOREVER_FIELD_PIN", false, func(c *Config) string { return waiverField(c.WaiverFields.PIN, waiverforever.DefaultFields().PIN) }},
 	{"WAIVER_PIN_SYNC", false, func(c *Config) string { return onOff(c.WaiverPINSync) }},
+	{"FAMILY_PLAN_NAMES", false, func(c *Config) string {
+		if len(c.FamilyPlanNames) == 0 {
+			return `any containing "family"`
+		}
+		return strings.Join(c.FamilyPlanNames, ", ")
+	}},
 	// The heartbeat URL embeds the check's secret.
 	{"HEARTBEAT_URL", true, func(c *Config) string { return c.HeartbeatURL }},
 }

@@ -60,12 +60,47 @@ type PassReport struct {
 	WithheldCreations   int
 	WithheldSuspensions int
 	WithheldPINs        int
+
+	// NewWaiverPrompts are newly matched unmatched adult waivers (either a
+	// near-name match for an existing waiverless member, or a fuzzy address /
+	// last-name match to an active Family-plan sponsor) that haven't been
+	// prompted, baselined, dismissed, or linked yet.
+	NewWaiverPrompts []WaiverPromptNotice
+}
+
+// WaiverPromptCandidate is one suggested person for an unmatched waiver:
+// an existing waiverless member (Kind == WaiverSuggestName) or an active
+// Family-plan sponsor (Kind == WaiverSuggestFamilyAddress | WaiverSuggestFamilyLastName).
+type WaiverPromptCandidate struct {
+	MemberID          string
+	Name              string
+	Email             string
+	PlanName          string
+	WixSubscriptionID string
+	Score             float64
+}
+
+// WaiverPromptNotice carries one newly matched unmatched adult waiver ready
+// for Discord to post as an interactive card.
+type WaiverPromptNotice struct {
+	WaiverID   string
+	SignerName string
+	Email      string
+	SignedAt   time.Time
+	Kind       string // domain.WaiverSuggestName | WaiverSuggestFamilyAddress | WaiverSuggestFamilyLastName
+	Candidates []WaiverPromptCandidate
+}
+
+// HasPassSummary reports whether r has pass-level changes, plan diffs, errors,
+// or a recovery to post (as distinct from NewWaiverPrompts).
+func (r PassReport) HasPassSummary() bool {
+	return len(r.Changed) > 0 || len(r.NowPending) > 0 || len(r.NoLongerPending) > 0 ||
+		r.PlanEmpty || len(r.Errors) > 0 || r.Recovered
 }
 
 // Empty reports whether r has nothing to say.
 func (r PassReport) Empty() bool {
-	return len(r.Changed) == 0 && len(r.NowPending) == 0 && len(r.NoLongerPending) == 0 &&
-		!r.PlanEmpty && len(r.Errors) == 0 && !r.Recovered
+	return !r.HasPassSummary() && len(r.NewWaiverPrompts) == 0
 }
 
 // baseline is what a pass compares itself against: the previous pass of the
@@ -111,7 +146,7 @@ func (e *Engine) loadBaseline(ctx context.Context, apply bool) (base baseline, o
 
 // saveAndNotify records run and its plan, then reports the pass if a notifier
 // is attached and the pass has something new to say.
-func (e *Engine) saveAndNotify(ctx context.Context, run domain.ReconcileRun, plan []domain.PlannedAction) {
+func (e *Engine) saveAndNotify(ctx context.Context, run domain.ReconcileRun, plan []domain.PlannedAction, prompts []WaiverPromptNotice) {
 	var base baseline
 	ok := false
 	if e.notifier != nil {
@@ -125,7 +160,9 @@ func (e *Engine) saveAndNotify(ctx context.Context, run domain.ReconcileRun, pla
 	if !ok {
 		return
 	}
-	if r := buildReport(run, plan, base); !r.Empty() {
+	r := buildReport(run, plan, base)
+	r.NewWaiverPrompts = prompts
+	if !r.Empty() {
 		e.notifier.Notify(r)
 	}
 }
@@ -136,7 +173,7 @@ func (e *Engine) recordFailedPass(ctx context.Context, start time.Time, apply bo
 	e.saveAndNotify(ctx, domain.ReconcileRun{
 		StartedAt: start, Duration: e.opt.Now().Sub(start),
 		Errors: 1, ErrorMessages: []string{msg}, DryRun: !apply, Failed: true,
-	}, nil)
+	}, nil, nil)
 }
 
 // buildReport compares a pass with its baseline. It's pure so the rules —

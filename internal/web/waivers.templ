@@ -159,7 +159,20 @@ templ waiverEntryTable(entries []waiverEntryView, memberID, ret string, canWrite
 									}
 								</div>
 							}
-							if len(e.Suggestions) == 0 {
+							for _, fs := range e.FamilySuggestions {
+								<div class="waiver-suggestion">
+									<a class="rowlink" href={ templ.URL("/members/" + fs.SponsorID) }>{ fs.Name }</a>
+									if fs.Kind == domain.WaiverSuggestFamilyAddress {
+										@badge("ok", "family · same address")
+									} else {
+										@badge("warn", "family · same last name")
+									}
+									if canWrite {
+										@waiverFamilyLinkForm(fs.SponsorID, fs.Name, e, ret)
+									}
+								</div>
+							}
+							if len(e.Suggestions) == 0 && len(e.FamilySuggestions) == 0 {
 								<span class="muted">none — link one from a member's page</span>
 							}
 						</td>
@@ -178,6 +191,16 @@ templ waiverLinkForm(memberID string, e waiverEntryView, ret, label string) {
 			<input type="hidden" name="return" value={ ret }/>
 		}
 		<button type="submit" class="small">{ label }</button>
+	</form>
+}
+
+templ waiverFamilyLinkForm(sponsorID, sponsorName string, e waiverEntryView, ret string) {
+	<form class="inline" method="post" action={ templ.URL("/members/" + sponsorID + "/waiver-family-link") } onsubmit={ templ.JSFuncCall("confirmManualAction", templ.JSExpression("event"), "Add "+e.Signer+" as a family dependent of "+sponsorName+" (provisioning a UniFi door user) and link this waiver?") }>
+		<input type="hidden" name="waiver_id" value={ e.WaiverID }/>
+		if ret != "" {
+			<input type="hidden" name="return" value={ ret }/>
+		}
+		<button type="submit" class="small">Add to family</button>
 	</form>
 }
 

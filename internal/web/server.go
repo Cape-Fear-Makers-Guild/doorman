@@ -166,6 +166,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /members/{id}/clear-stale-unifi", s.handleClearStaleUnifi)
 	mux.HandleFunc("GET /members/{id}/waiver-link", s.handleWaiverLinkForm)
 	mux.HandleFunc("POST /members/{id}/waiver-link", s.handleWaiverLink)
+	mux.HandleFunc("POST /members/{id}/waiver-family-link", s.handleWaiverFamilyLink)
 	mux.HandleFunc("POST /members/{id}/waiver-unlink", s.handleWaiverUnlink)
 	mux.HandleFunc("POST /members/{id}/waiver-exempt", s.handleWaiverExempt)
 	mux.HandleFunc("POST /members/{id}/waiver-unexempt", s.handleWaiverUnexempt)

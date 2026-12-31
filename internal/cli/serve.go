@@ -189,6 +189,20 @@ func (a *app) serveCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// Wire family-linking commands and interactive waiver prompt
+				// cards. In viewer mode Do is nil, so /doorman family list
+				// still works while mutations refuse cleanly.
+				fam := &discord.Family{
+					Store:       st,
+					FamilyPlans: a.cfg.FamilyPlanNames,
+				}
+				if d != nil {
+					fam.Do = d.runner.Do
+					fam.StartSync = d.runner.Start
+					fam.ApplyEnabled = func() bool { return d.runner.Status().ApplyEnabled }
+					fam.Audit = st
+				}
+				bot.SetFamily(fam)
 				// Post each pass's changes and errors to the channel (issue
 				// #118). Only a process that runs passes has any to report.
 				// SetNotifier must precede the first pass, which it does: the
@@ -298,6 +312,14 @@ func (a *app) startOfflineBot(ctx context.Context, st store.Store, d *deps, sb *
 	if err != nil {
 		return err
 	}
+	bot.SetFamily(&discord.Family{
+		Store:        st,
+		Do:           d.runner.Do,
+		StartSync:    d.runner.Start,
+		ApplyEnabled: func() bool { return d.runner.Status().ApplyEnabled },
+		Audit:        st,
+		FamilyPlans:  a.cfg.FamilyPlanNames,
+	})
 	notifier := bot.NewNotifier(discord.NotifierConfig{WixSiteID: a.cfg.WixSiteID, DashboardURL: a.cfg.DashboardURL})
 	d.engine.SetNotifier(notifier)
 	go notifier.Run(ctx)
