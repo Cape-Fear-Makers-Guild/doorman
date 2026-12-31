@@ -25,7 +25,7 @@ func clearEnv(t *testing.T) {
 		"DISCORD_BOT_TOKEN", "DISCORD_GUILD_ID", "DISCORD_CHANNEL_ID",
 		"HEARTBEAT_URL",
 		"WAIVERFOREVER_API_KEY", "WAIVERFOREVER_TEMPLATE_ID", "WAIVERFOREVER_FIELD_NAME", "WAIVERFOREVER_FIELD_DOB",
-		"WAIVERFOREVER_FIELD_EMAIL", "WAIVERFOREVER_FIELD_ADDRESS", "WAIVERFOREVER_FIELD_PIN", "WAIVER_PIN_SYNC") {
+		"WAIVERFOREVER_FIELD_EMAIL", "WAIVERFOREVER_FIELD_ADDRESS", "WAIVERFOREVER_FIELD_PIN", "WAIVER_PIN_SYNC", "FAMILY_PLAN_NAMES") {
 		t.Setenv(k, "")
 	}
 }
@@ -34,6 +34,20 @@ func setAllIntegrationVars(t *testing.T) {
 	t.Helper()
 	for _, k := range allIntegrationVars {
 		t.Setenv(k, "x")
+	}
+}
+
+func TestLoad_FamilyPlanNames(t *testing.T) {
+	clearEnv(t)
+	setAllIntegrationVars(t)
+	t.Setenv("FAMILY_PLAN_NAMES", " Family Membership , Household Plan , ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(cfg.FamilyPlanNames) != 2 || cfg.FamilyPlanNames[0] != "Family Membership" || cfg.FamilyPlanNames[1] != "Household Plan" {
+		t.Fatalf("FamilyPlanNames = %v", cfg.FamilyPlanNames)
 	}
 }
 

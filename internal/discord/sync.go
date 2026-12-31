@@ -49,10 +49,12 @@ const auditAction = "plan.reconcile"
 // the time the edit request itself takes.
 const editWindow = 14 * time.Minute
 
-// reply is a handler's answer: the embed to post now and, for a pass that
-// started, where its outcome will arrive.
+// reply is a handler's answer: the embed (and optional interactive components)
+// to post now and, for a pass that started, where its outcome will arrive.
 type reply struct {
-	embed *discordgo.MessageEmbed
+	embed      *discordgo.MessageEmbed
+	components []discordgo.MessageComponent
+	ephemeral  bool
 	// done is non-nil when a pass started; respond then edits the reply into
 	// the outcome once it arrives.
 	done  <-chan reconcile.Outcome

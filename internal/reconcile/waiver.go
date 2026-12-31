@@ -38,11 +38,12 @@ const waiverShrinkFloor = 5
 // (waivers off, or never pulled successfully). stale is true when the pull
 // failed or was withheld and snap is the last good pull: such a pass raises
 // no new waiver problems. pins holds each usable PIN from a fresh pull,
-// normalized, by waiver id; it's nil on a stale pass, since PINs are never
-// stored. It lives only for the pass: never log or store it.
-func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, pins map[string]string, ok, stale bool) {
+// normalized, by waiver id; addrs holds each non-empty address from a fresh
+// pull, by waiver id. Both are nil on a stale pass, since neither PINs nor
+// addresses are ever stored or logged: they live only for the pass.
+func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.WaiverSnapshot, pins map[string]string, addrs map[string]waiverforever.Address, ok, stale bool) {
 	if e.waivers == nil {
-		return snap, nil, false, false
+		return snap, nil, nil, false, false
 	}
 	prev, err := e.store.LoadWaivers(ctx)
 	if err != nil {
@@ -54,29 +55,33 @@ func (e *Engine) pullWaivers(ctx context.Context, sum *Summary) (snap domain.Wai
 	if err != nil {
 		e.recordErr(sum, "waiverforever pull failed; using the last good pull", err,
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, nil, !prev.PulledAt.IsZero(), true
+		return prev, nil, nil, !prev.PulledAt.IsZero(), true
 	}
 	now := e.opt.Now()
 	next := domain.WaiverSnapshot{PulledAt: now, Waivers: make([]domain.Waiver, 0, len(pulled))}
 	pins = make(map[string]string, len(pulled))
+	addrs = make(map[string]waiverforever.Address, len(pulled))
 	for _, w := range pulled {
 		next.Waivers = append(next.Waivers, storedWaiver(w, now))
 		if pin, usable := waiverforever.NormalizePIN(w.PIN); usable {
 			pins[w.ID] = pin
+		}
+		if w.Address != (waiverforever.Address{}) {
+			addrs[w.ID] = w.Address
 		}
 	}
 	if n, was := len(next.Waivers), len(prev.Waivers); was >= waiverShrinkFloor && n < was/2 {
 		e.recordErr(sum, "waiverforever pull withheld; using the last good pull",
 			fmt.Errorf("pulled %d approved waivers, fewer than half the %d stored", n, was),
 			"last_pull", fmtPulled(prev.PulledAt))
-		return prev, nil, true, true
+		return prev, nil, nil, true, true
 	}
 	if err := e.store.SaveWaivers(ctx, next); err != nil {
 		e.recordErr(sum, "save waivers failed", err)
 	}
 	e.log.Debug("waivers pulled", "approved", len(next.Waivers), "previous", len(prev.Waivers),
 		"by_age", countBy(next.Waivers, func(w domain.Waiver) string { return w.Age }))
-	return next, pins, true, false
+	return next, pins, addrs, true, false
 }
 
 func fmtPulled(t time.Time) string {
@@ -445,6 +450,143 @@ func waiverSuggestions(rows []*domain.Member, matches map[string]waiverMatch, un
 			}
 			out = append(out, domain.WaiverSuggestion{WaiverID: u.Waiver.ID, MinorName: u.MinorName,
 				MemberID: c.id, Kind: domain.WaiverSuggestName, Score: float64(c.dist)})
+		}
+	}
+	return out
+}
+
+// familyWaiverSuggestions matches unmatched adult signers to eligible active
+// Family-plan sponsors: first by in-memory fuzzy address matching (highest
+// confidence), falling back to shared last name when address matching finds
+// nothing. Waivers already suggested as a near-name match for an existing
+// waiverless member (nameMatchedWaivers) are skipped so Doorman doesn't suggest
+// creating a duplicate dependent for a typo'd existing member. On a stale pass
+// (no live addresses in memory), prior address suggestions are preserved for
+// still-unmatched waivers whose sponsor is still eligible.
+func familyWaiverSuggestions(
+	rows []*domain.Member,
+	matches map[string]waiverMatch,
+	unmatched []unmatchedWaiver,
+	nameMatchedWaivers map[string]bool,
+	eligibleSponsors map[string]bool,
+	addrs map[string]waiverforever.Address,
+	prev []domain.WaiverSuggestion,
+	stale bool,
+) []domain.WaiverSuggestion {
+	if len(eligibleSponsors) == 0 {
+		return nil
+	}
+
+	// Index each eligible sponsor's household addresses (from the sponsor's and
+	// any existing dependent's valid matched waivers) and household last names.
+	sponsorAddrs := make(map[string][]normAddress, len(eligibleSponsors))
+	sponsorLastNames := make(map[string]map[string]bool, len(eligibleSponsors))
+	for _, row := range rows {
+		spID := ""
+		switch {
+		case eligibleSponsors[row.ID]:
+			spID = row.ID
+		case row.SponsorID != "" && eligibleSponsors[row.SponsorID]:
+			spID = row.SponsorID
+		default:
+			continue
+		}
+		if ln := NormName(row.LastName); ln != "" {
+			if sponsorLastNames[spID] == nil {
+				sponsorLastNames[spID] = map[string]bool{}
+			}
+			sponsorLastNames[spID][ln] = true
+		}
+		if !stale && len(addrs) > 0 {
+			if m, ok := matches[row.ID]; ok && m.State == domain.WaiverStateValid && m.Waiver != nil {
+				if raw, hasAddr := addrs[m.Waiver.ID]; hasAddr {
+					sponsorAddrs[spID] = append(sponsorAddrs[spID], parseAddress(raw))
+				}
+			}
+		}
+	}
+
+	prevAddr := map[string][]domain.WaiverSuggestion{}
+	if stale {
+		for _, g := range prev {
+			if g.Kind == domain.WaiverSuggestFamilyAddress && g.MinorName == "" && eligibleSponsors[g.MemberID] {
+				prevAddr[g.WaiverID] = append(prevAddr[g.WaiverID], g)
+			}
+		}
+	}
+
+	var out []domain.WaiverSuggestion
+	for _, u := range unmatched {
+		if u.MinorName != "" || u.Waiver.Age != domain.WaiverAgeAdult {
+			continue
+		}
+		if nameMatchedWaivers[u.Waiver.ID] {
+			continue
+		}
+
+		// Tier 1: fuzzy address match.
+		var addrHits []domain.WaiverSuggestion
+		if stale {
+			addrHits = prevAddr[u.Waiver.ID]
+		} else if raw, ok := addrs[u.Waiver.ID]; ok {
+			wa := parseAddress(raw)
+			type cand struct {
+				sponsorID string
+				score     float64
+			}
+			var cands []cand
+			for spID, spAddrs := range sponsorAddrs {
+				best := 0.0
+				for _, sa := range spAddrs {
+					if sc, matched := matchAddress(wa, sa); matched && sc > best {
+						best = sc
+					}
+				}
+				if best > 0 {
+					cands = append(cands, cand{spID, best})
+				}
+			}
+			sort.Slice(cands, func(i, j int) bool {
+				if cands[i].score != cands[j].score {
+					return cands[i].score > cands[j].score
+				}
+				return cands[i].sponsorID < cands[j].sponsorID
+			})
+			for i, c := range cands {
+				if i == maxSuggestions {
+					break
+				}
+				addrHits = append(addrHits, domain.WaiverSuggestion{
+					WaiverID: u.Waiver.ID, MemberID: c.sponsorID,
+					Kind: domain.WaiverSuggestFamilyAddress, Score: c.score,
+				})
+			}
+		}
+		if len(addrHits) > 0 {
+			out = append(out, addrHits...)
+			continue
+		}
+
+		// Tier 2: last-name fallback.
+		ln := NormName(u.Waiver.LastName)
+		if ln == "" {
+			continue
+		}
+		var spIDs []string
+		for spID, names := range sponsorLastNames {
+			if names[ln] {
+				spIDs = append(spIDs, spID)
+			}
+		}
+		sort.Strings(spIDs)
+		for i, spID := range spIDs {
+			if i == maxSuggestions {
+				break
+			}
+			out = append(out, domain.WaiverSuggestion{
+				WaiverID: u.Waiver.ID, MemberID: spID,
+				Kind: domain.WaiverSuggestFamilyLastName, Score: 0.5,
+			})
 		}
 	}
 	return out

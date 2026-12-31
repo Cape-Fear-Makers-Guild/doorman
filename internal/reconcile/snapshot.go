@@ -5,11 +5,14 @@ package reconcile
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/cfmakers/doorman/internal/audit"
 	"github.com/cfmakers/doorman/internal/domain"
 	"github.com/cfmakers/doorman/internal/unifi"
+	"github.com/cfmakers/doorman/internal/waiverforever"
 )
 
 // nameFix is a Wix-managed member row whose stored name disagrees with its
@@ -32,6 +35,10 @@ type waiverInput struct {
 	// pins is the fresh pull's usable PINs by waiver id (nil on a stale
 	// pass): see pullWaivers. Never logged or stored.
 	pins map[string]string
+	// addrs is the fresh pull's postal addresses by waiver id (nil on a stale
+	// pass): see pullWaivers. Used in memory for fuzzy family matching only,
+	// never logged or stored.
+	addrs map[string]waiverforever.Address
 }
 
 // policyFix is an active, door-entitled member whose live UniFi user lacks the
@@ -59,7 +66,7 @@ type policyFix struct {
 // pass's UniFi user groups (see LoadRoles), and waivers this pass's signed
 // waivers, matched to members for the dashboard's Waiver card.
 func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers []unifi.User, unifiOK bool, roles Roles,
-	waivers waiverInput, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix, []pinFix) {
+	waivers waiverInput, sum *Summary) (map[string]audit.WixMember, []*domain.Member, []nameFix, []policyFix, []pinFix, []WaiverPromptNotice) {
 	now := e.opt.Now()
 	var driftFixes []*domain.Member
 	var nameFixes []nameFix
@@ -71,7 +78,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	})
 	if err != nil {
 		e.recordErr(sum, "snapshot: resolve wix members failed", err)
-		return nil, nil, nil, nil, nil
+		return nil, nil, nil, nil, nil, nil
 	}
 	byWixID := make(map[string]audit.WixMember, len(wixMembers))
 	for _, m := range wixMembers {
@@ -100,7 +107,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	members, err := e.store.ListAll(ctx)
 	if err != nil {
 		e.recordErr(sum, "snapshot: list members failed", err)
-		return byWixID, nil, nil, nil, nil
+		return byWixID, nil, nil, nil, nil, nil
 	}
 
 	endingSoon := time.Duration(e.opt.EndingSoonDays) * 24 * time.Hour
@@ -113,6 +120,7 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	}
 
 	var waiverMatches map[string]waiverMatch
+	var savedSuggestions []domain.WaiverSuggestion
 	if waivers.ok {
 		man, err := e.loadWaiverManual(ctx)
 		if err != nil {
@@ -129,7 +137,27 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 				}
 				return memberEmails(byWixID[row.WixMemberID].Emails, row.PersonalEmail, unifiEmail)
 			}, waivers.waivers, man)
-			if err := e.store.SaveWaiverSuggestions(ctx, waiverSuggestions(members, waiverMatches, unmatched)); err != nil {
+			suggestions := waiverSuggestions(members, waiverMatches, unmatched)
+			nameMatched := map[string]bool{}
+			for _, g := range suggestions {
+				if g.Kind == domain.WaiverSuggestName && g.MinorName == "" {
+					nameMatched[g.WaiverID] = true
+				}
+			}
+			eligibleSponsors := activeFamilySponsors(members, idx, byWixID, e.opt.FamilyPlanNames)
+			var prevSuggestions []domain.WaiverSuggestion
+			if waivers.stale {
+				if ps, perr := e.store.ListWaiverSuggestions(ctx); perr != nil {
+					e.recordErr(sum, "snapshot: load previous waiver suggestions failed", perr)
+				} else {
+					prevSuggestions = ps
+				}
+			}
+			suggestions = append(suggestions, familyWaiverSuggestions(
+				members, waiverMatches, unmatched, nameMatched, eligibleSponsors,
+				waivers.addrs, prevSuggestions, waivers.stale)...)
+			savedSuggestions = suggestions
+			if err := e.store.SaveWaiverSuggestions(ctx, suggestions); err != nil {
 				e.recordErr(sum, "snapshot: save waiver suggestions failed", err)
 			}
 			e.log.Debug("waivers matched", "waivers", len(waivers.waivers), "by_state", waiverCounts(waiverMatches),
@@ -371,5 +399,145 @@ func (e *Engine) snapshot(ctx context.Context, orders []domain.Order, unifiUsers
 	if err := e.store.SaveSnapshot(ctx, statuses, unmatched); err != nil {
 		e.recordErr(sum, "snapshot: save failed", err)
 	}
-	return byWixID, driftFixes, nameFixes, policyFixes, pinFixes
+
+	var prompts []WaiverPromptNotice
+	if waivers.ok && !waivers.stale && len(savedSuggestions) > 0 {
+		existing, perr := e.store.ListWaiverPrompts(ctx)
+		if perr != nil {
+			e.recordErr(sum, "snapshot: list waiver prompts failed", perr)
+		} else {
+			statusByID := make(map[string]domain.MemberStatus, len(statuses))
+			for _, st := range statuses {
+				statusByID[st.MemberID] = st
+			}
+			prompts = buildWaiverPromptNotices(waivers.waivers, savedSuggestions, existing, byID, statusByID)
+		}
+	}
+	return byWixID, driftFixes, nameFixes, policyFixes, pinFixes, prompts
+}
+
+// buildWaiverPromptNotices turns freshly computed suggestions into Discord
+// prompt notices for unmatched adult waivers that have no entry in
+// waiver_prompts yet (neither baselined, notified, dismissed, nor linked).
+func buildWaiverPromptNotices(
+	waivers []domain.Waiver,
+	suggestions []domain.WaiverSuggestion,
+	existing map[string]domain.WaiverPrompt,
+	byID map[string]*domain.Member,
+	statusByID map[string]domain.MemberStatus,
+) []WaiverPromptNotice {
+	byWaiver := make(map[string]domain.Waiver, len(waivers))
+	for _, w := range waivers {
+		byWaiver[w.ID] = w
+	}
+
+	grouped := map[string][]domain.WaiverSuggestion{}
+	for _, g := range suggestions {
+		if g.MinorName != "" || g.MemberID == "" {
+			continue
+		}
+		if _, seen := existing[g.WaiverID]; seen {
+			continue
+		}
+		switch g.Kind {
+		case domain.WaiverSuggestName, domain.WaiverSuggestFamilyAddress, domain.WaiverSuggestFamilyLastName:
+			grouped[g.WaiverID] = append(grouped[g.WaiverID], g)
+		}
+	}
+
+	var notices []WaiverPromptNotice
+	for waiverID, gs := range grouped {
+		w, ok := byWaiver[waiverID]
+		if !ok || w.Age != domain.WaiverAgeAdult {
+			continue
+		}
+		// Pick the highest-priority kind present for this waiver:
+		// name (typo for existing member) > family_address > family_lastname.
+		kind := ""
+		for _, want := range []string{
+			domain.WaiverSuggestName,
+			domain.WaiverSuggestFamilyAddress,
+			domain.WaiverSuggestFamilyLastName,
+		} {
+			for _, g := range gs {
+				if g.Kind == want {
+					kind = want
+					break
+				}
+			}
+			if kind != "" {
+				break
+			}
+		}
+		if kind == "" {
+			continue
+		}
+		var cands []WaiverPromptCandidate
+		for _, g := range gs {
+			if g.Kind != kind {
+				continue
+			}
+			m, ok := byID[g.MemberID]
+			if !ok {
+				continue
+			}
+			st := statusByID[m.ID]
+			plan := st.WixPlanName
+			if plan == "" {
+				plan = m.PlanName
+			}
+			cands = append(cands, WaiverPromptCandidate{
+				MemberID:          m.ID,
+				Name:              strings.TrimSpace(m.FirstName + " " + m.LastName),
+				Email:             m.PersonalEmail,
+				PlanName:          plan,
+				WixSubscriptionID: st.WixSubscriptionID,
+				Score:             g.Score,
+			})
+		}
+		if len(cands) == 0 {
+			continue
+		}
+		notices = append(notices, WaiverPromptNotice{
+			WaiverID:   w.ID,
+			SignerName: signerName(&w),
+			Email:      w.Email,
+			SignedAt:   w.SignedAt,
+			Kind:       kind,
+			Candidates: cands,
+		})
+	}
+	sort.Slice(notices, func(i, j int) bool {
+		if !notices[i].SignedAt.Equal(notices[j].SignedAt) {
+			return notices[i].SignedAt.Before(notices[j].SignedAt)
+		}
+		return notices[i].WaiverID < notices[j].WaiverID
+	})
+	return notices
+}
+
+// activeFamilySponsors returns the member IDs of currently entitled Wix
+// members on a family membership plan (IsFamilyPlan).
+func activeFamilySponsors(members []*domain.Member, idx Orders, byWixID map[string]audit.WixMember, configuredPlans []string) map[string]bool {
+	out := map[string]bool{}
+	for _, row := range members {
+		if domain.CanSponsor(row) != nil || row.WixMemberID == "" {
+			continue
+		}
+		bo, ok := idx.For(row.WixMemberID)
+		if !ok || !bo.Entitled {
+			continue
+		}
+		plan := bo.PlanName
+		if plan == "" {
+			plan = byWixID[row.WixMemberID].PlanName
+		}
+		if plan == "" {
+			plan = row.PlanName
+		}
+		if IsFamilyPlan(plan, configuredPlans) {
+			out[row.ID] = true
+		}
+	}
+	return out
 }

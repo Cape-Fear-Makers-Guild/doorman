@@ -29,6 +29,7 @@ type Memory struct {
 	waiverLinks []domain.WaiverLink
 	exemptions  map[string]domain.WaiverExemption
 	suggestions []domain.WaiverSuggestion
+	prompts     map[string]domain.WaiverPrompt
 	pinRejects  []domain.WaiverPINRejection
 }
 
@@ -402,6 +403,46 @@ func (s *Memory) ListWaiverSuggestions(context.Context) ([]domain.WaiverSuggesti
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]domain.WaiverSuggestion(nil), s.suggestions...), nil
+}
+
+func (s *Memory) ListWaiverPrompts(context.Context) (map[string]domain.WaiverPrompt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]domain.WaiverPrompt, len(s.prompts))
+	for k, v := range s.prompts {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (s *Memory) UpsertWaiverPrompt(_ context.Context, p domain.WaiverPrompt) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prompts == nil {
+		s.prompts = make(map[string]domain.WaiverPrompt)
+	}
+	if prev, ok := s.prompts[p.WaiverID]; ok {
+		if p.CreatedAt.IsZero() {
+			p.CreatedAt = prev.CreatedAt
+		}
+		if p.DiscordChannelID == "" {
+			p.DiscordChannelID = prev.DiscordChannelID
+		}
+		if p.DiscordMessageID == "" {
+			p.DiscordMessageID = prev.DiscordMessageID
+		}
+		if p.SuggestedMemberID == "" {
+			p.SuggestedMemberID = prev.SuggestedMemberID
+		}
+		if p.MatchKind == "" {
+			p.MatchKind = prev.MatchKind
+		}
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = time.Now().UTC()
+	}
+	s.prompts[p.WaiverID] = p
+	return nil
 }
 
 func (s *Memory) Close() error { return nil }

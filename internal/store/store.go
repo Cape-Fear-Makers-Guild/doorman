@@ -129,6 +129,10 @@ type Store interface {
 	// ListWaiverSuggestions returns the last pass's unmatched waiver entries
 	// and suggestions.
 	ListWaiverSuggestions(ctx context.Context) ([]domain.WaiverSuggestion, error)
+	// ListWaiverPrompts returns the Discord prompt/triage state keyed by waiver id.
+	ListWaiverPrompts(ctx context.Context) (map[string]domain.WaiverPrompt, error)
+	// UpsertWaiverPrompt records or updates a waiver's Discord prompt/triage state.
+	UpsertWaiverPrompt(ctx context.Context, p domain.WaiverPrompt) error
 
 	// Close releases any underlying resources.
 	Close() error

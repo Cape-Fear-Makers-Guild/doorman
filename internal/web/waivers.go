@@ -4,6 +4,7 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,9 +33,18 @@ type waiverEntryView struct {
 	Age       string // domain.WaiverAge*
 	// Suggestions are members whose name nearly matches, closest first.
 	Suggestions []waiverSuggestView
+	// FamilySuggestions are active Family-plan sponsors whose household address
+	// or last name matched this unmatched adult waiver.
+	FamilySuggestions []waiverFamilySuggestView
 	// distance is the entry's name distance from the member a link page is
 	// for (unused elsewhere).
 	distance int
+}
+
+type waiverFamilySuggestView struct {
+	SponsorID string
+	Name      string
+	Kind      string // domain.WaiverSuggestFamilyAddress | domain.WaiverSuggestFamilyLastName
 }
 
 // Who is the person the entry is for: the minor, or the signer.
@@ -99,6 +109,10 @@ func (s *Server) unmatchedWaivers(r *http.Request) ([]waiverEntryView, error) {
 	if err != nil {
 		return nil, err
 	}
+	prompts, err := s.store.ListWaiverPrompts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	linkedEntry := map[string]bool{} // waiver id + normalized minor name
 	sorted := map[string]bool{}      // members linked or exempt: no longer suggested
 	for _, l := range links {
@@ -116,6 +130,9 @@ func (s *Server) unmatchedWaivers(r *http.Request) ([]waiverEntryView, error) {
 		if !ok || linkedEntry[g.WaiverID+"\x00"+reconcile.NormName(g.MinorName)] {
 			continue
 		}
+		if g.MinorName == "" && prompts[g.WaiverID].Status == domain.WaiverPromptDismissed {
+			continue
+		}
 		key := g.WaiverID + "\x00" + g.MinorName
 		i, seen := index[key]
 		if !seen {
@@ -126,15 +143,26 @@ func (s *Server) unmatchedWaivers(r *http.Request) ([]waiverEntryView, error) {
 				Email: w.Email, SignedAt: w.SignedAt, Age: w.Age,
 			})
 		}
-		if g.Kind == domain.WaiverSuggestName && !sorted[g.MemberID] {
+		switch g.Kind {
+		case domain.WaiverSuggestName:
+			if !sorted[g.MemberID] {
+				if name, ok := names[g.MemberID]; ok {
+					out[i].Suggestions = append(out[i].Suggestions, waiverSuggestView{MemberID: g.MemberID, Name: name})
+				}
+			}
+		case domain.WaiverSuggestFamilyAddress, domain.WaiverSuggestFamilyLastName:
 			if name, ok := names[g.MemberID]; ok {
-				out[i].Suggestions = append(out[i].Suggestions, waiverSuggestView{MemberID: g.MemberID, Name: name})
+				out[i].FamilySuggestions = append(out[i].FamilySuggestions, waiverFamilySuggestView{
+					SponsorID: g.MemberID, Name: name, Kind: g.Kind,
+				})
 			}
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if (len(out[i].Suggestions) > 0) != (len(out[j].Suggestions) > 0) {
-			return len(out[i].Suggestions) > 0
+		hasI := len(out[i].Suggestions) > 0 || len(out[i].FamilySuggestions) > 0
+		hasJ := len(out[j].Suggestions) > 0 || len(out[j].FamilySuggestions) > 0
+		if hasI != hasJ {
+			return hasI
 		}
 		return strings.ToLower(out[i].Who()) < strings.ToLower(out[j].Who())
 	})
@@ -227,10 +255,11 @@ func (s *Server) redirectAfterWaiver(w http.ResponseWriter, r *http.Request, mem
 }
 
 var waiverNoticeText = map[string]string{
-	"linked":     "Waiver linked.",
-	"unlinked":   "Waiver link removed.",
-	"exempted":   "Exempted from the waiver requirement.",
-	"unexempted": "Waiver exemption removed.",
+	"linked":        "Waiver linked.",
+	"family_linked": "Family member added and waiver linked.",
+	"unlinked":      "Waiver link removed.",
+	"exempted":      "Exempted from the waiver requirement.",
+	"unexempted":    "Waiver exemption removed.",
 }
 
 // waiverNotice turns redirectAfterWaiver's query into the confirmation shown
@@ -310,7 +339,73 @@ func (s *Server) handleWaiverLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordAudit(r, "waiver.link", m.ID, fmt.Sprintf("linked %s to %s", memberLabel(m), waiverEntryLabel(wv, minor)))
+	_ = s.store.UpsertWaiverPrompt(ctx, domain.WaiverPrompt{
+		WaiverID: waiverID, Status: domain.WaiverPromptLinked, ActedBy: actor, ActedAt: s.now(),
+	})
 	s.redirectAfterWaiver(w, r, m.ID, "linked")
+}
+
+// handleWaiverFamilyLink provisions a brand-new family dependent under sponsor
+// {id} from an unmatched adult waiver and links the waiver to them.
+func (s *Server) handleWaiverFamilyLink(w http.ResponseWriter, r *http.Request) {
+	if s.reconciler == nil {
+		http.Error(w, readOnlyMessage, http.StatusForbidden)
+		return
+	}
+	sv, ok := s.lookupSponsor(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	waiverID := strings.TrimSpace(r.FormValue("waiver_id"))
+	snap, err := s.store.LoadWaivers(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var wv *domain.Waiver
+	for i := range snap.Waivers {
+		if snap.Waivers[i].ID == waiverID {
+			wv = &snap.Waivers[i]
+		}
+	}
+	if wv == nil {
+		http.Error(w, "that waiver isn't in the last pull from WaiverForever (revoked, or the page is stale): reload the page", http.StatusConflict)
+		return
+	}
+	first, last := wv.FirstName, wv.LastName
+	if first == "" {
+		first = "(unknown)"
+	}
+	if last == "" {
+		last = "(unknown)"
+	}
+	dep, err := s.reconciler.Do(ctx, reconcile.ProvisionDependent(reconcile.DependentOptions{
+		SponsorID: sv.Member.ID, First: first, Last: last, PersonalEmail: wv.Email, WithUnifi: true,
+	}))
+	if err != nil {
+		if errors.Is(err, reconcile.ErrBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	actor, _, _ := r.BasicAuth()
+	now := s.now()
+	if err := s.store.LinkWaiver(ctx, domain.WaiverLink{
+		MemberID: dep.ID, WaiverID: wv.ID, LinkedBy: actor, LinkedAt: now,
+	}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	_ = s.store.UpsertWaiverPrompt(ctx, domain.WaiverPrompt{
+		WaiverID: wv.ID, Status: domain.WaiverPromptLinked, ActedBy: actor, ActedAt: now,
+	})
+	s.recordAudit(r, "member.create_dependent", dep.ID,
+		fmt.Sprintf("created family dependent %s from %s, sponsored by %s",
+			memberLabel(dep), waiverEntryLabel(wv, ""), memberLabel(sv.Member)))
+	s.redirectAfterWaiver(w, r, sv.Member.ID, "family_linked")
 }
 
 // waiverEntryLabel describes a waiver (or a minor on it) for the audit log:

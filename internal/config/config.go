@@ -125,6 +125,11 @@ type Config struct {
 	// whose UniFi door user has no PIN gets the waiver's PIN. Off (the
 	// default), they're only planned. Env WAIVER_PIN_SYNC (on|off).
 	WaiverPINSync bool
+	// FamilyPlanNames lists Wix plan names eligible to sponsor family members
+	// in family-matching and Discord linking (env FAMILY_PLAN_NAMES,
+	// comma-separated, case-insensitive). Empty defaults to any plan name
+	// containing "family".
+	FamilyPlanNames []string
 
 	// HeartbeatURL is an optional dead-man's-switch URL (e.g. a healthchecks.io
 	// check's ping URL). After each scheduled pass in check/sync mode, serve
@@ -319,6 +324,7 @@ func loadRaw() (*Config, []string) {
 			Address: strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_ADDRESS")),
 			PIN:     strings.TrimSpace(os.Getenv("WAIVERFOREVER_FIELD_PIN")),
 		},
+		FamilyPlanNames: parseList(os.Getenv("FAMILY_PLAN_NAMES")),
 	}
 
 	c.fromEnv = map[string]bool{}
@@ -396,6 +402,16 @@ func integrationVars(c *Config) integrationVarState {
 		}
 	}
 	return st
+}
+
+func parseList(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func envOr(key, def string) string {

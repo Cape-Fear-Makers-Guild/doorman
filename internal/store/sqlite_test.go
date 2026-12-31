@@ -633,7 +633,7 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	if err := s.SaveReconcileRun(ctx, domain.ReconcileRun{
-		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12, RoleOnly: 7, WithheldPINs: 31,
+		StartedAt: time.Now(), WithheldCreations: 84, WithheldSuspensions: 12, RoleOnly: 7, WithheldPINs: 31, ActiveMembers: 42,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -649,6 +649,9 @@ func TestSQLite_WithheldCountsRoundTrip(t *testing.T) {
 	}
 	if runs[0].WithheldPINs != 31 {
 		t.Errorf("withheld pins = %d, want 31", runs[0].WithheldPINs)
+	}
+	if runs[0].ActiveMembers != 42 {
+		t.Errorf("active members = %d, want 42", runs[0].ActiveMembers)
 	}
 }
 
@@ -1120,5 +1123,100 @@ func TestSQLite_TempStoreIsMemory(t *testing.T) {
 	}
 	if tempStore != 2 { // 2 = MEMORY
 		t.Errorf("PRAGMA temp_store = %d, want 2 (MEMORY)", tempStore)
+	}
+}
+
+func TestSQLite_WaiverPromptsRoundTripAndPreserve(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	p := domain.WaiverPrompt{
+		WaiverID:          "w-1",
+		Status:            domain.WaiverPromptNotified,
+		DiscordChannelID:  "ch-1",
+		DiscordMessageID:  "msg-1",
+		SuggestedMemberID: "m-sponsor",
+		MatchKind:         domain.WaiverSuggestFamilyAddress,
+		CreatedAt:         now,
+	}
+	if err := s.UpsertWaiverPrompt(ctx, p); err != nil {
+		t.Fatalf("UpsertWaiverPrompt: %v", err)
+	}
+
+	// Updating status to dismissed preserves message/suggested ids when left empty.
+	actedAt := now.Add(5 * time.Minute)
+	if err := s.UpsertWaiverPrompt(ctx, domain.WaiverPrompt{
+		WaiverID: "w-1",
+		Status:   domain.WaiverPromptDismissed,
+		ActedBy:  "discord:alice (1)",
+		ActedAt:  actedAt,
+	}); err != nil {
+		t.Fatalf("UpsertWaiverPrompt update: %v", err)
+	}
+
+	got, err := s.ListWaiverPrompts(ctx)
+	if err != nil {
+		t.Fatalf("ListWaiverPrompts: %v", err)
+	}
+	wp, ok := got["w-1"]
+	if !ok {
+		t.Fatalf("missing w-1 in %+v", got)
+	}
+	if wp.Status != domain.WaiverPromptDismissed || wp.DiscordChannelID != "ch-1" ||
+		wp.DiscordMessageID != "msg-1" || wp.SuggestedMemberID != "m-sponsor" ||
+		wp.MatchKind != domain.WaiverSuggestFamilyAddress || wp.ActedBy != "discord:alice (1)" ||
+		!wp.ActedAt.Equal(actedAt) {
+		t.Errorf("round-trip mismatch: %+v", wp)
+	}
+}
+
+func TestSQLite_Migration024BaselinesExistingWaivers(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pre024.db")
+	// Apply all migrations up through 023, insert an existing waiver, then re-open
+	// via OpenSQLite to verify 024 baselines it.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := fstest.MapFS{}
+	entries, err := fs.ReadDir(migrationFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Name() >= "024_" {
+			continue
+		}
+		b, err := fs.ReadFile(migrationFS, "migrations/"+e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub["migrations/"+e.Name()] = &fstest.MapFile{Data: b}
+	}
+	pre := &SQLite{db: db}
+	if err := pre.migrate(ctx, sub); err != nil {
+		t.Fatalf("pre-024 migrate: %v", err)
+	}
+	if err := pre.SaveWaivers(ctx, domain.WaiverSnapshot{
+		PulledAt: time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC),
+		Waivers:  []domain.Waiver{{ID: "w-old", SignedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), FirstName: "Old", LastName: "Guest", Age: domain.WaiverAgeAdult}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := OpenSQLite(path)
+	if err != nil {
+		t.Fatalf("OpenSQLite (runs 024): %v", err)
+	}
+	defer s.Close()
+	prompts, err := s.ListWaiverPrompts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prompts["w-old"].Status != domain.WaiverPromptBaselined {
+		t.Errorf("w-old prompt = %+v, want baselined", prompts["w-old"])
 	}
 }

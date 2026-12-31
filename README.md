@@ -668,6 +668,9 @@ stays together in Discord's picker as more subcommands land.
 | `/doorman status` | Bot uptime + gateway latency + build, the process's [run mode](#run-modes), the last sync pass (when, read-only vs applied, what it did, how many actions are pending), and member/problem counts |
 | `/doorman check` | Starts a read-only check, the same as the dashboard's **Run read-only check**. Changes nothing. |
 | `/doorman sync` | Starts a full sync pass, the same as the dashboard's **Run full sync**: it applies changes to UniFi, even in `check` mode (the mode only governs the periodic loop). Recorded in the audit log with the Discord user as the actor. |
+| `/doorman family link` | Links an unmatched adult waiver (creating a family dependent + UniFi door user) or an existing lapsed/manual member to an active Family-plan sponsor, with live Discord autocomplete on both `person` and `sponsor`. Triggers a full sync pass in `sync` mode so their door PIN is applied right away. |
+| `/doorman family pending` | Lists recent unmatched adult waivers with a dropdown to link any of them to an active Family-plan sponsor. |
+| `/doorman family list` | Shows active Family-plan sponsors and their linked dependents (optionally filtered by one sponsor via autocomplete). Works in `viewer` mode too. |
 
 `/doorman check` and `/doorman sync` reply straight away with whether the pass
 started; if one is already running, nothing new starts and the reply says so.
@@ -712,6 +715,29 @@ action can be checked. Error lines are the same text the dashboard shows, which
 identifies the member by email where that's all the error has.
 Family members link to their sponsor's subscription; people with no
 subscription at all aren't linked.
+
+### Waiver & family linking cards
+
+When signed waivers are enabled, each sync pass checks newly unmatched adult
+waivers and posts interactive Discord cards (once per waiver — existing waivers
+present at upgrade time are baselined so the channel is never flooded):
+
+- **Possible typo for an existing waiverless member:** if the signer's name is
+  within 2 edits of an existing member who has no waiver, Doorman skips family
+  suggestions and posts a mismatch card linking directly to **both** the signed
+  waiver in WaiverForever and the subscriber in Wix, with a 1-click **Link
+  waiver** button (plus a **Link as family member instead** fallback and
+  **Dismiss**).
+- **Possible family member:** otherwise Doorman matches the waiver against
+  active Family-plan sponsors (`FAMILY_PLAN_NAMES`, defaulting to any plan name
+  containing `"family"`): first by **in-memory fuzzy address matching** (exact
+  house number and unit, normalized suffixes/directionals/ZIP, never stored or
+  posted to Discord), falling back to **shared last name**. The card includes
+  1-click confirm, **Pick another sponsor** (select menu for ≤ 25 family
+  sponsors, search modal if more), and **Not a member** buttons.
+- **Zero-signal waivers** (guests, class attendees, or different-surname family
+  members whose address didn't match) are not auto-posted; handle family cases
+  anytime via `/doorman family link` (live autocomplete) or `/doorman family pending`.
 
 Posting never holds up a pass: reports are queued (up to 32, dropping the
 oldest if Discord is unreachable for long enough to fill the queue) and sent in
@@ -792,6 +818,7 @@ All config comes from the environment; required values are validated at startup.
 | `WAIVERFOREVER_TEMPLATE_ID` | – | the WaiverForever template whose approved waivers are pulled. |
 | `WAIVERFOREVER_FIELD_NAME`, `_DOB`, `_EMAIL`, `_ADDRESS`, `_PIN` | – | the waiver template's field titles, if they differ from `Name`, `DOB`, `Email`, `Address`, and `Select a six-digit numeric PIN number for door access`. Matched case-insensitively. |
 | `WAIVER_PIN_SYNC` | – | `on` sets a door PIN from the member's waiver for UniFi door users with no PIN; default `off`, which only plans them. See [Door PINs from waivers](#door-pins-from-waivers). |
+| `FAMILY_PLAN_NAMES` | – | comma-separated Wix plan names eligible as Family-plan sponsors in family matching and Discord linking (case-insensitive). Unset defaults to any plan name containing `"family"`. |
 | `HEARTBEAT_URL` | – | dead-man's-switch ping URL, e.g. a healthchecks.io check. In `check`/`sync` mode, each scheduled sync pass that finishes with no errors GETs it; failed passes send nothing. A failed ping is logged and ignored. Unset: no pings. Treat it as a secret. See [Heartbeat](#heartbeat). |
 
 The three `DISCORD_*` rows are needed **together** — set all three to get a bot,
